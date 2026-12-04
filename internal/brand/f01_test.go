@@ -1,0 +1,426 @@
+package brand_test
+
+// F-01 acceptance tests for the core repo (slice C1). Criteria that need the apps,
+// the website or the paddlesync tool (AC2, and the other repos' halves of AC1) are
+// tested in those repos. AC4 (brand-literal check) is tested once the product
+// submodule pointer includes that check.
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// ---- AC1: renaming flows through every core output ----
+
+func TestF01_A1_renameFlowsThroughCoreOutputs(t *testing.T) {
+	orig := loadProd(t, root)
+	dir := newCopy(t)
+	editProduct(t, dir, func(m map[string]any) {
+		m["name"] = "Zephyr"
+		m["slug"] = "zephyr"
+		m["identifiers"].(map[string]any)["url_scheme"] = "zephyr"
+	})
+	commitAll(t, dir)
+
+	out, err := sh(dir, "go", "run", "./product/gen", "-repo", "core", "-out", ".")
+	mustPass(t, "gen -repo core", out, err)
+
+	changed := strings.Fields(git(t, dir, "diff", "--name-only"))
+	slices.Sort(changed)
+	want := slices.Clone(coreOutputs)
+	slices.Sort(want)
+	if !slices.Equal(changed, want) {
+		t.Fatalf("regenerated files = %v, want exactly %v", changed, want)
+	}
+
+	banned := []string{orig.Name, orig.Slug}
+	if orig.Identifiers.URLScheme != nil {
+		banned = append(banned, *orig.Identifiers.URLScheme)
+	}
+	for _, f := range coreOutputs {
+		low := strings.ToLower(readFile(t, dir, f))
+		for _, b := range banned {
+			if strings.Contains(low, strings.ToLower(b)) {
+				t.Errorf("%s still contains %q (any case)", f, b)
+			}
+		}
+	}
+
+	pkg, got := parseBrand(t, dir)
+	if pkg != "brand" {
+		t.Errorf("package = %q, want brand", pkg)
+	}
+	for k, v := range derive(loadProd(t, dir)) {
+		if got[k] != v {
+			t.Errorf("%s = %q, want %q", k, got[k], v)
+		}
+	}
+	for _, f := range []string{"LICENSE", "CLA.md"} {
+		if !strings.Contains(readFile(t, dir, f), "Zephyr") {
+			t.Errorf("%s does not carry the new name", f)
+		}
+	}
+}
+
+// ---- AC3: release check ----
+
+func TestF01_A3_releaseCheckListsEveryNull(t *testing.T) {
+	data := readFile(t, root, "product/product.json")
+	var doc any
+	if err := json.Unmarshal([]byte(data), &doc); err != nil {
+		t.Fatal(err)
+	}
+	nulls := nullPaths(doc, "")
+	out, err := sh(root, "go", "run", "./product/check", "--release")
+	if len(nulls) == 0 { // release-ready file: the check must pass
+		mustPass(t, "check --release", out, err)
+		return
+	}
+	mustFail(t, "check --release", out, err)
+	for _, n := range nulls {
+		if !regexp.MustCompile(`(?m)(^|[\s:])` + regexp.QuoteMeta(n) + `\s*$`).MatchString(out) {
+			t.Errorf("output does not name null field %q:\n%s", n, out)
+		}
+	}
+}
+
+func TestF01_A3_plainCheckExitsZeroWithNulls(t *testing.T) {
+	out, err := sh(root, "go", "run", "./product/check")
+	mustPass(t, "check", out, err)
+}
+
+func TestF01_A3_releaseCheckNamesTheMissingField(t *testing.T) {
+	dir := newCopy(t)
+	editProduct(t, dir, func(m map[string]any) { fill(m, "") })
+	out, err := sh(dir, "go", "run", "./product/check", "--release")
+	mustPass(t, "check --release with every field set", out, err)
+
+	editProduct(t, dir, func(m map[string]any) { m["security_email"] = nil })
+	out, err = sh(dir, "go", "run", "./product/check", "--release")
+	mustFail(t, "check --release with one null", out, err)
+	if !strings.Contains(out, "security_email") {
+		t.Errorf("output does not name security_email:\n%s", out)
+	}
+	if strings.Contains(out, "support_email") || strings.Contains(out, "legal_entity") {
+		t.Errorf("output names a field that is set:\n%s", out)
+	}
+	out, err = sh(dir, "go", "run", "./product/check")
+	mustPass(t, "check with one null", out, err)
+}
+
+// fill replaces every null by a value of the right type.
+func fill(v any, key string) any {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, c := range x {
+			x[k] = fill(c, k)
+		}
+	case []any:
+		for i, c := range x {
+			x[i] = fill(c, key)
+		}
+	case nil:
+		if strings.HasPrefix(key, "price_") {
+			return json.Number("9")
+		}
+		return "set"
+	}
+	return v
+}
+
+// ---- Edge case: slugs are restricted to [a-z][a-z0-9-]{1,30} ----
+
+func TestF01_E1_slugIsRestricted(t *testing.T) {
+	dir := newCopy(t)
+	good := readFile(t, dir, "product/product.json")
+	gen, check := tool(t, "./product/gen"), tool(t, "./product/check")
+	for _, c := range []struct {
+		slug string
+		ok   bool
+	}{
+		{"zephyr", true}, {"z9-x", true}, {"a" + strings.Repeat("b", 30), true},
+		{"Zephyr", false}, {"1zephyr", false}, {"z", false}, {"a" + strings.Repeat("b", 31), false},
+		{"zeph_yr", false}, {"", false},
+	} {
+		writeFile(t, dir, "product/product.json", good)
+		editProduct(t, dir, func(m map[string]any) { m["slug"] = c.slug })
+		o1, e1 := sh(dir, gen, "-repo", "core", "-out", ".")
+		o2, e2 := sh(dir, check)
+		if c.ok {
+			mustPass(t, "gen slug "+c.slug, o1, e1)
+			mustPass(t, "check slug "+c.slug, o2, e2)
+		} else {
+			mustFail(t, "gen slug "+c.slug, o1, e1)
+			mustFail(t, "check slug "+c.slug, o2, e2)
+		}
+	}
+	writeFile(t, dir, "product/product.json", good)
+	out, err := sh(dir, "make", "check")
+	mustPass(t, "make check with a good slug", out, err)
+	editProduct(t, dir, func(m map[string]any) { m["slug"] = "Bad_Slug" })
+	out, err = sh(dir, "make", "check")
+	mustFail(t, "make check with a bad slug", out, err)
+}
+
+// ---- make product ----
+
+func TestF01_C1_makeProductCleanTree(t *testing.T) {
+	dir := newCopy(t)
+	for _, f := range coreOutputs { // make product must write them back, identical to the committed ones
+		os.Remove(filepath.Join(dir, filepath.FromSlash(f)))
+	}
+	out, err := sh(dir, "make", "product")
+	mustPass(t, "make product", out, err)
+	for _, f := range coreOutputs {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(f))); err != nil {
+			t.Errorf("make product did not write %s", f)
+		}
+	}
+	if s := git(t, dir, "status", "--porcelain"); s != "" {
+		t.Errorf("make product changed a clean tree:\n%s", s)
+	}
+}
+
+func TestF01_C1_makeProductRegeneratesAllThreeOutputs(t *testing.T) {
+	dir := newCopy(t)
+	want := map[string]string{}
+	for _, f := range coreOutputs {
+		want[f] = readFile(t, dir, f)
+		writeFile(t, dir, f, "hand edited\n")
+	}
+	out, err := sh(dir, "make", "product")
+	mustPass(t, "make product", out, err)
+	for _, f := range coreOutputs {
+		if got := readFile(t, dir, f); got != want[f] {
+			t.Errorf("%s was not regenerated", f)
+		}
+	}
+}
+
+func TestF01_C1_makeProductFailsWhenProductJSONChangedWithoutRegenerating(t *testing.T) {
+	dir := newCopy(t)
+	editProduct(t, dir, func(m map[string]any) { m["name"] = "Zephyr" })
+	commitAll(t, dir)
+	out, err := sh(dir, "make", "product")
+	mustFail(t, "make product with stale outputs", out, err)
+
+	commitAll(t, dir) // the regenerated files
+	out, err = sh(dir, "make", "product")
+	mustPass(t, "make product after committing the regenerated files", out, err)
+}
+
+func TestF01_C1_makeProductFailsWhenAGeneratedFileIsStale(t *testing.T) {
+	for _, f := range coreOutputs {
+		t.Run(f, func(t *testing.T) {
+			dir := newCopy(t)
+			writeFile(t, dir, f, readFile(t, dir, f)+"stale edit\n")
+			commitAll(t, dir)
+			out, err := sh(dir, "make", "product")
+			mustFail(t, "make product with stale "+f, out, err)
+		})
+	}
+}
+
+// ---- Generated files: marker and content ----
+
+func TestF01_C1_generatedFilesCarryTheMarker(t *testing.T) {
+	marker := regexp.MustCompile(`Code generated by .+\. DO NOT EDIT\.`)
+	for _, f := range coreOutputs {
+		first, _, _ := strings.Cut(readFile(t, root, f), "\n")
+		if !marker.MatchString(first) {
+			t.Errorf("%s: first line %q has no generated marker", f, first)
+		}
+	}
+	first, _, _ := strings.Cut(readFile(t, root, "internal/brand/brand_gen.go"), "\n")
+	if !strings.HasPrefix(first, "// ") {
+		t.Errorf("brand_gen.go marker is not a Go comment: %q", first)
+	}
+}
+
+func TestF01_C1_brandConstantsAreDerivedFromProductJSON(t *testing.T) {
+	pkg, got := parseBrand(t, root)
+	if pkg != "brand" {
+		t.Errorf("package = %q, want brand", pkg)
+	}
+	for k, want := range derive(loadProd(t, root)) {
+		if g, ok := got[k]; !ok || g != want {
+			t.Errorf("%s = %q (present %v), want %q", k, g, ok, want)
+		}
+	}
+}
+
+func TestF01_C1_licenseHasTheCopyrightBlockAndAGPLText(t *testing.T) {
+	p := loadProd(t, root)
+	lic := readFile(t, root, "LICENSE")
+	if !strings.Contains(lic, "\n"+p.Name+"\n") {
+		t.Errorf("LICENSE does not carry the product name on its own line")
+	}
+	if !regexp.MustCompile(`(?m)^Copyright \(C\) \d{4} ` + regexp.QuoteMeta(p.entity()) + `$`).MatchString(lic) {
+		t.Errorf("LICENSE has no copyright line for %q", p.entity())
+	}
+	if !strings.Contains(lic, "\nSPDX-License-Identifier: AGPL-3.0-only\n") {
+		t.Error("LICENSE has no SPDX AGPL-3.0-only line")
+	}
+	for _, s := range []string{"GNU AFFERO GENERAL PUBLIC LICENSE", "Version 3, 19 November 2007", "END OF TERMS AND CONDITIONS"} {
+		if !strings.Contains(lic, s) {
+			t.Errorf("LICENSE lacks %q", s)
+		}
+	}
+	// The licence text is the verbatim one the generator embeds.
+	agpl := strings.TrimSpace(readFile(t, root, "product/gen/templates/agpl.txt"))
+	if !strings.Contains(lic, agpl) {
+		t.Error("LICENSE does not contain the verbatim AGPL-3.0 text")
+	}
+}
+
+func TestF01_C1_claIsAPlaceholderWithTheLegalEntityLine(t *testing.T) {
+	p := loadProd(t, root)
+	cla := readFile(t, root, "CLA.md")
+	if !strings.Contains(strings.ToLower(cla), "placeholder") {
+		t.Error("CLA.md does not say it is a placeholder")
+	}
+	if !strings.Contains(cla, "\nLegal entity: "+p.entity()+"\n") {
+		t.Errorf("CLA.md has no line %q", "Legal entity: "+p.entity())
+	}
+	if !strings.Contains(cla, p.Name) {
+		t.Error("CLA.md does not carry the product name")
+	}
+}
+
+// ---- Skeleton files ----
+
+func TestF01_C1_goMod(t *testing.T) {
+	mod := readFile(t, root, "go.mod")
+	for _, re := range []string{`(?m)^module example\.invalid/core\s*$`, `(?m)^go 1\.27\.4\s*$`} {
+		if !regexp.MustCompile(re).MatchString(mod) {
+			t.Errorf("go.mod does not match %s:\n%s", re, mod)
+		}
+	}
+}
+
+func TestF01_C1_goWork(t *testing.T) {
+	work := readFile(t, root, "go.work")
+	if !regexp.MustCompile(`(?m)^go 1\.27\.4\s*$`).MatchString(work) {
+		t.Errorf("go.work has no go 1.27.4 directive:\n%s", work)
+	}
+	var uses []string
+	in := false
+	for _, l := range strings.Split(work, "\n") {
+		l, _, _ = strings.Cut(l, "//")
+		l = strings.TrimSpace(l)
+		switch {
+		case in && l == ")":
+			in = false
+		case in && l != "":
+			uses = append(uses, l)
+		case l == "use (":
+			in = true
+		case strings.HasPrefix(l, "use "):
+			uses = append(uses, strings.TrimSpace(strings.TrimPrefix(l, "use ")))
+		}
+	}
+	slices.Sort(uses)
+	if !slices.Equal(uses, []string{".", "./product"}) {
+		t.Errorf("go.work uses %v, want [. ./product]", uses)
+	}
+}
+
+func TestF01_C1_versionsDocNamesGo(t *testing.T) {
+	if !regexp.MustCompile(`(?im)^.*\bgo\b.*1\.27\.4.*$`).MatchString(readFile(t, root, "docs/VERSIONS.md")) {
+		t.Error("docs/VERSIONS.md has no line that pins Go 1.27.4")
+	}
+}
+
+func TestF01_C1_makefileTargets(t *testing.T) {
+	mk := readFile(t, root, "Makefile")
+	for _, target := range []string{"product", "check", "gate"} {
+		if !regexp.MustCompile(`(?m)^` + target + `:`).MatchString(mk) {
+			t.Errorf("Makefile has no %q target", target)
+		}
+	}
+	// A directory named product exists, so without .PHONY make says "Nothing to be done".
+	if !regexp.MustCompile(`(?m)^\.PHONY:.*\bproduct\b`).MatchString(mk) {
+		t.Error("Makefile does not declare product as .PHONY")
+	}
+}
+
+func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func TestF01_C1_makefileRecipes(t *testing.T) {
+	out, err := sh(root, "make", "-n", "product")
+	mustPass(t, "make -n product", out, err)
+	for _, s := range []string{"./product/gen", "-repo core", "git diff --exit-code"} {
+		if !strings.Contains(squash(out), s) {
+			t.Errorf("make product does not run %q:\n%s", s, out)
+		}
+	}
+	out, err = sh(root, "make", "-n", "check")
+	mustPass(t, "make -n check", out, err)
+	if !strings.Contains(squash(out), "go run ./product/check") {
+		t.Errorf("make check does not run go run ./product/check:\n%s", out)
+	}
+	// The core gate lines that apply at M0 (SPEC 9, PLAN C1), without recursing into the tests.
+	out, err = sh(root, "make", "-n", "gate")
+	mustPass(t, "make -n gate", out, err)
+	for _, s := range []string{
+		"./product/gen", "git diff --exit-code", "gofmt -l", "go vet ./...", "go build ./...",
+		"go test -race -count=1 ./...", "go run ./product/check", "CGO_ENABLED=0", "./cmd/...", "git grep",
+	} {
+		if !strings.Contains(squash(out), s) {
+			t.Errorf("make gate does not run %q:\n%s", s, out)
+		}
+	}
+}
+
+func TestF01_C1_makeCheckOnACleanCopy(t *testing.T) {
+	dir := newCopy(t)
+	out, err := sh(dir, "make", "check")
+	mustPass(t, "make check", out, err)
+}
+
+// ---- The M0 gate lines that touch the skeleton ----
+
+// The SPEC 9 cross-compile loop, verbatim. A-12 assumed it exits 0 while cmd/ does
+// not exist; with Go 1.27.4 it needs the directory to exist.
+func TestF01_C1_crossCompileLoopExitsZero(t *testing.T) {
+	loop := `for os in linux darwin windows; do for arch in amd64 arm64; do ` +
+		`GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -o /dev/null ./cmd/... || exit 1; done; done`
+	out, err := sh(root, "sh", "-c", loop)
+	mustPass(t, "cross-compile loop", out, err)
+}
+
+// No leftover markers outside docs/, *.md and the product submodule. The words are
+// built from pieces so this file passes the check it implements.
+func TestF01_C1_noLeftoverMarkers(t *testing.T) {
+	re := regexp.MustCompile(`\b(?:` + strings.Join([]string{"TO" + "DO", "FIX" + "ME", "X" + "XX", "HA" + "CK"}, "|") + `)\b`)
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, p)
+		switch {
+		case d.IsDir() && (rel == ".git" || rel == "product" || rel == "docs"):
+			return filepath.SkipDir
+		case d.IsDir() || filepath.Ext(p) == ".md" || !d.Type().IsRegular():
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		for i, l := range strings.Split(string(data), "\n") {
+			if re.MatchString(l) {
+				t.Errorf("%s:%d holds a leftover marker", rel, i+1)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
