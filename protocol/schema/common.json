@@ -1,0 +1,99 @@
+{
+  "$defs": {
+    "ulid": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$", "description": "Row id the daemon creates: ULID, Crockford base32, uppercase."},
+    "push_registration_id": {"type": "string", "pattern": "^pr_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Push registration id."},
+    "attachment_id": {"type": "string", "pattern": "^att_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Attachment id."},
+    "upload_id": {"type": "string", "pattern": "^u_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Upload id."},
+    "download_id": {"type": "string", "pattern": "^d_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Download id."},
+    "blob_id": {"type": "string", "pattern": "^b_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Blob id."},
+    "tunnel_id": {"type": "string", "pattern": "^t_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Tunnel id."},
+    "connection_id": {"type": "string", "pattern": "^c_[0-9A-HJKMNP-TV-Z]{26}$", "description": "Relay connection id."},
+    "session_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", "description": "Session id: UUID v4, lowercase, hyphenated."},
+    "server_id": {"type": "string", "pattern": "^srv_[a-z2-7]{26}$", "description": "Server id: srv_ and 26 lowercase base32 characters."},
+    "rpc_id": {"type": "integer", "minimum": 0, "maximum": 9007199254740991, "description": "JSON-RPC request id."},
+    "time_ms": {"type": "integer", "description": "Integer milliseconds since the Unix epoch, UTC."},
+    "base64": {"type": "string", "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "description": "Bytes as Base64, RFC 4648 section 4, with padding."},
+    "nonce": {"type": "string", "pattern": "^[A-Za-z0-9+/]{43}=$", "description": "A 32-byte nonce as Base64."},
+    "ecdsa_signature": {"type": "string", "pattern": "^([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$", "minLength": 1, "maxLength": 96, "description": "A DER ECDSA signature of at most 72 bytes as Base64."},
+    "error_data": {
+      "type": "object",
+      "properties": {
+        "code": {"enum": ["unauthenticated", "permission_denied", "not_found", "conflict", "invalid_argument", "failed_precondition", "resource_exhausted", "unavailable", "agent_not_signed_in", "agent_missing", "integration_missing", "main_checkout_dirty", "proof_required", "internal"]},
+        "required_role": {"enum": ["pairing", "viewer", "member", "admin", "owner"]}
+      },
+      "required": ["code"],
+      "additionalProperties": {},
+      "description": "The error detail; features add members, clients act on code only."
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "code": {"type": "integer", "enum": [-32700, -32600, -32601, -32602, -32000]},
+        "message": {"type": "string"},
+        "data": {"$ref": "#/$defs/error_data"}
+      },
+      "required": ["code", "message", "data"],
+      "additionalProperties": false,
+      "description": "The JSON-RPC error object."
+    }
+  },
+  "messages": {
+    "rpc.request": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {"const": "2.0"},
+        "id": {"$ref": "#/$defs/rpc_id"},
+        "method": {"type": "string"},
+        "params": {"type": "object", "additionalProperties": {}},
+        "proof": {
+          "type": "object",
+          "properties": {
+            "nonce": {"$ref": "#/$defs/nonce"},
+            "sig": {"$ref": "#/$defs/ecdsa_signature"}
+          },
+          "required": ["nonce", "sig"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["jsonrpc", "id", "method", "params"],
+      "additionalProperties": false,
+      "description": "A request on channel 0; the app sends requests only."
+    },
+    "rpc.response": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {"const": "2.0"},
+            "id": {"$ref": "#/$defs/rpc_id"},
+            "result": {"type": "object", "additionalProperties": {}}
+          },
+          "required": ["jsonrpc", "id", "result"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "jsonrpc": {"const": "2.0"},
+            "id": {"oneOf": [{"$ref": "#/$defs/rpc_id"}, {"type": "null"}]},
+            "error": {"$ref": "#/$defs/error"}
+          },
+          "required": ["jsonrpc", "id", "error"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "A response: a result, or an error whose id is null when the request id is unknown."
+    },
+    "rpc.notification": {
+      "type": "object",
+      "properties": {
+        "jsonrpc": {"const": "2.0"},
+        "method": {"type": "string"},
+        "params": {"type": "object", "additionalProperties": {}}
+      },
+      "required": ["jsonrpc", "method", "params"],
+      "additionalProperties": false,
+      "description": "A notification: an event the server sends, with no id."
+    }
+  }
+}

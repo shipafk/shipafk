@@ -1,0 +1,45 @@
+{
+  "messages": {
+    "open": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "terminal"}, "ref": {"$ref": "common.json#/$defs/ulid"}},
+          "required": ["kind", "ref"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "upload"}, "ref": {"$ref": "common.json#/$defs/upload_id"}},
+          "required": ["kind", "ref"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "download"}, "ref": {"$ref": "common.json#/$defs/download_id"}},
+          "required": ["kind", "ref"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "tunnel"}, "ref": {"$ref": "common.json#/$defs/tunnel_id"}},
+          "required": ["kind", "ref"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "blob"}, "ref": {"$ref": "common.json#/$defs/blob_id"}},
+          "required": ["kind", "ref"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"kind": {"const": "log"}, "ref": {"$ref": "common.json#/$defs/ulid"}},
+          "required": ["kind", "ref"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "OPEN frame payload: one branch per channel kind, each ref announced by an earlier RPC result."
+    }
+  }
+}

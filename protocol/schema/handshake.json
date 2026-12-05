@@ -1,0 +1,80 @@
+{
+  "messages": {
+    "handshake.init": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "v": {"type": "integer", "const": 1},
+            "device_id": {"$ref": "common.json#/$defs/ulid"},
+            "pair_token": {"type": "null"},
+            "app": {
+              "type": "object",
+              "properties": {
+                "platform": {"enum": ["ios", "android", "macos"]},
+                "version": {"type": "string"},
+                "protocol": {"type": "integer", "minimum": 1}
+              },
+              "required": ["platform", "version", "protocol"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["v", "device_id", "pair_token", "app"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "v": {"type": "integer", "const": 1},
+            "device_id": {"type": "null"},
+            "pair_token": {"type": "string", "pattern": "^[0-9A-HJKMNP-TV-Z]{26}\\.[a-z2-7]{26}$"},
+            "app": {"$ref": "#/messages/handshake.init/oneOf/0/properties/app"}
+          },
+          "required": ["v", "device_id", "pair_token", "app"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Noise message 1 payload: a device connection sends device_id, a pairing connection sends pair_token; exactly one is non-null."
+    },
+    "handshake.accept": {
+      "type": "object",
+      "properties": {
+        "v": {"type": "integer", "const": 1},
+        "ok": {"const": true},
+        "device_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+        "server_time": {"$ref": "common.json#/$defs/time_ms"},
+        "protocol": {"type": "integer", "minimum": 1}
+      },
+      "required": ["v", "ok", "device_id", "server_time", "protocol"],
+      "additionalProperties": false,
+      "description": "Noise message 2 payload on success; device_id is null on a pairing connection."
+    },
+    "handshake.reject": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "v": {"type": "integer", "const": 1},
+            "ok": {"const": false},
+            "code": {"const": "protocol_unsupported"},
+            "min": {"type": "integer", "minimum": 1},
+            "max": {"type": "integer", "minimum": 1}
+          },
+          "required": ["v", "ok", "code", "min", "max"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "v": {"type": "integer", "const": 1},
+            "ok": {"const": false},
+            "code": {"enum": ["device_unknown", "device_revoked", "pair_token_invalid", "pair_token_expired"]}
+          },
+          "required": ["v", "ok", "code"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Noise message 2 payload on rejection; the five codes are closed, and min and max accompany protocol_unsupported only."
+    }
+  }
+}
