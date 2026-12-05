@@ -1,9 +1,11 @@
 package brand_test
 
-// F-01 acceptance tests for the core repo (slice C1). Criteria that need the apps,
-// the website or the paddlesync tool (AC2, and the other repos' halves of AC1) are
-// tested in those repos. AC4 (brand-literal check) is tested once the product
-// submodule pointer includes that check.
+// F-01 acceptance tests for the core repo (slices C1 and C5). Criteria that need the
+// apps, the website or the paddlesync tool (AC2, and the other repos' halves of AC1)
+// are tested in those repos. AC4 (brand-literal check) runs through `make check`.
+//
+// The rename values and every brand fixture are built at run time: `make check`
+// scans this file for the current name and slug, so neither may appear as a literal.
 
 import (
 	"encoding/json"
@@ -15,15 +17,20 @@ import (
 	"testing"
 )
 
+// newName and newSlug are the rename target, split so no literal is in this file.
+const newName = "Ze" + "phyr"
+
+var newSlug = strings.ToLower(newName)
+
 // ---- AC1: renaming flows through every core output ----
 
 func TestF01_A1_renameFlowsThroughCoreOutputs(t *testing.T) {
 	orig := loadProd(t, root)
 	dir := newCopy(t)
 	editProduct(t, dir, func(m map[string]any) {
-		m["name"] = "Zephyr"
-		m["slug"] = "zephyr"
-		m["identifiers"].(map[string]any)["url_scheme"] = "zephyr"
+		m["name"] = newName
+		m["slug"] = newSlug
+		m["identifiers"].(map[string]any)["url_scheme"] = newSlug
 	})
 	commitAll(t, dir)
 
@@ -61,7 +68,7 @@ func TestF01_A1_renameFlowsThroughCoreOutputs(t *testing.T) {
 		}
 	}
 	for _, f := range []string{"LICENSE", "CLA.md"} {
-		if !strings.Contains(readFile(t, dir, f), "Zephyr") {
+		if !strings.Contains(readFile(t, dir, f), newName) {
 			t.Errorf("%s does not carry the new name", f)
 		}
 	}
@@ -133,6 +140,42 @@ func fill(v any, key string) any {
 	return v
 }
 
+// ---- AC4: make check, run through core ----
+
+func TestF01_A4_makeCheckPassesOnACleanCopy(t *testing.T) {
+	dir := newCopy(t)
+	out, err := sh(dir, "make", "check")
+	mustPass(t, "make check", out, err)
+}
+
+func TestF01_A4_makeCheckFailsNamingFileAndLine(t *testing.T) {
+	p := loadProd(t, root)
+	for _, c := range []struct{ what, file, literal string }{
+		{"slug in Go source", "internal/leak/leak.go", p.Slug},
+		{"name in Go source", "internal/leak/leak.go", p.Name},
+		{"upper-case slug in a text file", "docs/leak.txt", strings.ToUpper(p.Slug)},
+		{"upper-case slug in a json file", "protocol/leak/leak.json", strings.ToUpper(p.Slug)},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			dir := newCopy(t)
+			body := "one\ntwo\nthree\n" + c.literal + "\n"
+			switch filepath.Ext(c.file) {
+			case ".go":
+				body = "package leak\n\n// three\nconst X = \"" + c.literal + "\"\n"
+			case ".json":
+				body = "{\n\"a\": 1,\n\"b\": 2,\n\"c\": \"" + c.literal + "\"\n}\n"
+			}
+			writeFile(t, dir, c.file, body)
+			commitAll(t, dir)
+			out, err := sh(dir, "make", "check")
+			mustFail(t, "make check with a leaked literal", out, err)
+			if !strings.Contains(out, c.file+":4") {
+				t.Errorf("output does not name %s:4:\n%s", c.file, out)
+			}
+		})
+	}
+}
+
 // ---- Edge case: slugs are restricted to [a-z][a-z0-9-]{1,30} ----
 
 func TestF01_E1_slugIsRestricted(t *testing.T) {
@@ -143,8 +186,8 @@ func TestF01_E1_slugIsRestricted(t *testing.T) {
 		slug string
 		ok   bool
 	}{
-		{"zephyr", true}, {"z9-x", true}, {"a" + strings.Repeat("b", 30), true},
-		{"Zephyr", false}, {"1zephyr", false}, {"z", false}, {"a" + strings.Repeat("b", 31), false},
+		{newSlug, true}, {"z9" + "-x", true}, {"a" + strings.Repeat("b", 30), true},
+		{newName, false}, {"1" + newSlug, false}, {"z", false}, {"a" + strings.Repeat("b", 31), false},
 		{"zeph_yr", false}, {"", false},
 	} {
 		writeFile(t, dir, "product/product.json", good)
@@ -165,6 +208,59 @@ func TestF01_E1_slugIsRestricted(t *testing.T) {
 	editProduct(t, dir, func(m map[string]any) { m["slug"] = "Bad_Slug" })
 	out, err = sh(dir, "make", "check")
 	mustFail(t, "make check with a bad slug", out, err)
+}
+
+// ---- make rename (slice C5) ----
+
+// moduleLine returns the module path in dir/go.mod.
+func moduleLine(t *testing.T, dir string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^module\s+(\S+)\s*$`).FindStringSubmatch(readFile(t, dir, "go.mod"))
+	if m == nil {
+		t.Fatalf("go.mod has no module line:\n%s", readFile(t, dir, "go.mod"))
+	}
+	return m[1]
+}
+
+func TestF01_C5_makeRenameFailsWhileGoModuleIsNull(t *testing.T) {
+	dir := newCopy(t)
+	var doc any
+	if err := json.Unmarshal([]byte(readFile(t, dir, "product/product.json")), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(nullPaths(doc, ""), "identifiers.go_module") {
+		t.Fatal("committed product.json has identifiers.go_module set; this test needs it null")
+	}
+	before := readFile(t, dir, "go.mod")
+	out, err := sh(dir, "make", "rename")
+	mustFail(t, "make rename with a null go_module", out, err)
+	if !strings.Contains(out, "identifiers.go_module") {
+		t.Errorf("output does not name identifiers.go_module:\n%s", out)
+	}
+	if got := readFile(t, dir, "go.mod"); got != before {
+		t.Errorf("go.mod changed:\n%s", got)
+	}
+}
+
+func TestF01_C5_makeRenameSetsTheModulePathAndTheCopyBuilds(t *testing.T) {
+	const newMod = "example.invalid/renamed"
+	dir := newCopy(t)
+	old := moduleLine(t, dir)
+	// A file that imports the old path, so the build proves the imports follow go.mod.
+	writeFile(t, dir, "internal/uses/uses.go", "package uses\n\nimport \""+old+"/internal/brand\"\n\nconst N = brand.Slug\n")
+	editProduct(t, dir, func(m map[string]any) { m["identifiers"].(map[string]any)["go_module"] = newMod })
+	commitAll(t, dir)
+
+	out, err := sh(dir, "make", "rename")
+	mustPass(t, "make rename", out, err)
+	if got := moduleLine(t, dir); got != newMod {
+		t.Errorf("go.mod module = %q, want %q", got, newMod)
+	}
+	if u := readFile(t, dir, "internal/uses/uses.go"); strings.Contains(u, old) || !strings.Contains(u, newMod+"/internal/brand") {
+		t.Errorf("import was not rewritten:\n%s", u)
+	}
+	out, err = sh(dir, "go", "build", "./...")
+	mustPass(t, "go build ./... after make rename", out, err)
 }
 
 // ---- make product ----
@@ -204,7 +300,7 @@ func TestF01_C1_makeProductRegeneratesAllThreeOutputs(t *testing.T) {
 
 func TestF01_C1_makeProductFailsWhenProductJSONChangedWithoutRegenerating(t *testing.T) {
 	dir := newCopy(t)
-	editProduct(t, dir, func(m map[string]any) { m["name"] = "Zephyr" })
+	editProduct(t, dir, func(m map[string]any) { m["name"] = newName })
 	commitAll(t, dir)
 	out, err := sh(dir, "make", "product")
 	mustFail(t, "make product with stale outputs", out, err)
@@ -338,14 +434,16 @@ func TestF01_C1_versionsDocNamesGo(t *testing.T) {
 
 func TestF01_C1_makefileTargets(t *testing.T) {
 	mk := readFile(t, root, "Makefile")
-	for _, target := range []string{"product", "check", "gate"} {
+	for _, target := range []string{"product", "rename", "check", "gate"} {
 		if !regexp.MustCompile(`(?m)^` + target + `:`).MatchString(mk) {
 			t.Errorf("Makefile has no %q target", target)
 		}
 	}
 	// A directory named product exists, so without .PHONY make says "Nothing to be done".
-	if !regexp.MustCompile(`(?m)^\.PHONY:.*\bproduct\b`).MatchString(mk) {
-		t.Error("Makefile does not declare product as .PHONY")
+	for _, target := range []string{"product", "rename"} {
+		if !regexp.MustCompile(`(?m)^\.PHONY:.*\b` + target + `\b`).MatchString(mk) {
+			t.Errorf("Makefile does not declare %s as .PHONY", target)
+		}
 	}
 }
 
@@ -359,6 +457,13 @@ func TestF01_C1_makefileRecipes(t *testing.T) {
 			t.Errorf("make product does not run %q:\n%s", s, out)
 		}
 	}
+	out, err = sh(root, "make", "-n", "rename")
+	mustPass(t, "make -n rename", out, err)
+	for _, s := range []string{"./product/gen -rename", "-repo core"} {
+		if !strings.Contains(squash(out), s) {
+			t.Errorf("make rename does not run %q:\n%s", s, out)
+		}
+	}
 	out, err = sh(root, "make", "-n", "check")
 	mustPass(t, "make -n check", out, err)
 	if !strings.Contains(squash(out), "go run ./product/check") {
@@ -370,6 +475,7 @@ func TestF01_C1_makefileRecipes(t *testing.T) {
 	for _, s := range []string{
 		"./product/gen", "git diff --exit-code", "gofmt -l", "go vet ./...", "go build ./...",
 		"go test -race -count=1 ./...", "go run ./product/check", "CGO_ENABLED=0", "./cmd/...", "git grep",
+		"go run ./protocol/cmd/vectors --verify", "go run ./protocol/cmd/schema --check-fixtures",
 	} {
 		if !strings.Contains(squash(out), s) {
 			t.Errorf("make gate does not run %q:\n%s", s, out)

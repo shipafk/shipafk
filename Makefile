@@ -1,11 +1,16 @@
 GENERATED = internal/brand/brand_gen.go LICENSE CLA.md
 
-.PHONY: product check gate
+.PHONY: product rename check gate
 
 # Regenerate the brand outputs, then fail if they differ from the committed files.
 product:
 	go run ./product/gen -repo core -out .
 	git diff --exit-code -- $(GENERATED)
+
+# Set the Go module path from product.json, then regenerate the brand outputs; commit the result.
+rename:
+	go run ./product/gen -rename
+	go run ./product/gen -repo core -out .
 
 check:
 	go run ./product/check
@@ -16,6 +21,8 @@ gate:
 	go vet ./...
 	go build ./...
 	go test -race -count=1 ./...
+	go run ./protocol/cmd/vectors --verify
+	go run ./protocol/cmd/schema --check-fixtures
 	go run ./product/check
 	for os in linux darwin windows; do for arch in amd64 arm64; do GOOS=$$os GOARCH=$$arch CGO_ENABLED=0 go build -o /dev/null ./cmd/... || exit 1; done; done
 	! git grep -nwE 'TO''DO|FIX''ME|XX''X|HA''CK' -- . ':!docs/' ':!*.md'
