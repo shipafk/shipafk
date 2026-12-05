@@ -1,1 +1,1 @@
-{"project_id":"01J0000000000000000000000E","name":"rate limiter","isolated":false,"base_branch":null,"permission_mode":"plan","model":"sonnet","prompt":"Add a token-bucket rate limiter to the API","attachments":[]}
+{"project_id":"01J0000000000000000000000E","name":"rate limiter","isolated":false,"base_branch":null,"permission_mode":"plan","model":"sonnet","prompt":"Add a token-bucket rate limiter to the API"}

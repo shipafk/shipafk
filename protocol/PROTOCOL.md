@@ -179,7 +179,7 @@ OPEN payload: an object with required `kind` and `ref` and no other members; the
 | `kind` | `ref` pattern | Announced by |
 |---|---|---|
 | `terminal` | `^[0-9A-HJKMNP-TV-Z]{26}$` (terminal id) | `terminal.attach` |
-| `upload` | `^u_[0-9A-HJKMNP-TV-Z]{26}$` | `fs.upload.begin`, `session.attach.begin` |
+| `upload` | `^u_[0-9A-HJKMNP-TV-Z]{26}$` | `fs.upload.begin`, `fs.write.begin`, `session.attach.begin` |
 | `download` | `^d_[0-9A-HJKMNP-TV-Z]{26}$` | `fs.download.begin` |
 | `tunnel` | `^t_[0-9A-HJKMNP-TV-Z]{26}$` | `preview.dial` |
 | `blob` | `^b_[0-9A-HJKMNP-TV-Z]{26}$` | `fs.read`, `session.event.blob` |

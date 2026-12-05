@@ -45,6 +45,7 @@ project.archive admin never project
 fs.list viewer never project
 fs.read viewer never project
 fs.write member never project
+fs.write.begin member never project
 fs.mkdir member never project
 fs.rename member never project
 fs.delete member never project
@@ -375,7 +376,7 @@ func c3bMethodField(e c3bEntry, key string) string {
 
 // ---- tests ----
 
-// The table itself: 115 methods in 22 namespaces, no name twice.
+// The table itself: 116 methods in 22 namespaces, no name twice.
 func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 	rows := c3bRows(t)
 	seen := map[string]bool{}
@@ -387,8 +388,8 @@ func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 		seen[r.name] = true
 		ns[c3bFile(r.name)] = true
 	}
-	if len(rows) != 115 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
-		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 115, 22, 12, 19",
+	if len(rows) != 116 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
+		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 116, 22, 12, 19",
 			len(rows), len(ns), len(c3bEvents), len(c3bKinds))
 	}
 }
@@ -413,7 +414,7 @@ func TestF02_M0_c3b_schema_files(t *testing.T) {
 	c3bDiff(t, "schema files", got, want)
 }
 
-// Rule 1: the set of method names is the 115 rows.
+// Rule 1: the set of method names is the 116 rows.
 func TestF02_M0_c3b_method_set(t *testing.T) {
 	tr := c3bLoad(t)
 	var want []string

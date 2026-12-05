@@ -101,15 +101,66 @@
           "root": {"$ref": "common.json#/$defs/root"},
           "path": {"type": "string"},
           "content": {"type": "string"},
+          "upload": {"$ref": "common.json#/$defs/upload_id"},
           "if_match": {"oneOf": [{"$ref": "common.json#/$defs/etag"}, {"type": "null"}]}
         },
-        "required": ["project_id", "root", "path", "content", "if_match"],
-        "additionalProperties": false
+        "required": ["project_id", "root", "path", "if_match"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "project_id": {"$ref": "common.json#/$defs/ulid"},
+              "root": {"$ref": "common.json#/$defs/root"},
+              "path": {"type": "string"},
+              "content": {"type": "string"},
+              "if_match": {"oneOf": [{"$ref": "common.json#/$defs/etag"}, {"type": "null"}]}
+            },
+            "required": ["project_id", "root", "path", "content", "if_match"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "project_id": {"$ref": "common.json#/$defs/ulid"},
+              "root": {"$ref": "common.json#/$defs/root"},
+              "path": {"type": "string"},
+              "upload": {"$ref": "common.json#/$defs/upload_id"},
+              "if_match": {"oneOf": [{"$ref": "common.json#/$defs/etag"}, {"type": "null"}]}
+            },
+            "required": ["project_id", "root", "path", "upload", "if_match"],
+            "additionalProperties": false
+          }
+        ]
       },
       "result": {
         "type": "object",
         "properties": {"etag": {"$ref": "common.json#/$defs/etag"}},
         "required": ["etag"],
+        "additionalProperties": false
+      }
+    },
+    "fs.write.begin": {
+      "description": "Open an upload channel for saving a file of at most 2 MiB that does not fit in one control message; finish with fs.write naming the upload.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"},
+          "size": {"type": "integer", "maximum": 2097152},
+          "if_match": {"oneOf": [{"$ref": "common.json#/$defs/etag"}, {"type": "null"}]}
+        },
+        "required": ["project_id", "root", "path", "size", "if_match"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"upload": {"$ref": "common.json#/$defs/upload_id"}},
+        "required": ["upload"],
         "additionalProperties": false
       }
     },

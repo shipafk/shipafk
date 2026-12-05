@@ -71,10 +71,9 @@
           "base_branch": {"type": ["string", "null"]},
           "permission_mode": {"type": ["string", "null"]},
           "model": {"type": ["string", "null"]},
-          "prompt": {"type": "string"},
-          "attachments": {"type": "array", "items": {"$ref": "common.json#/$defs/attachment_id"}}
+          "prompt": {"type": ["string", "null"]}
         },
-        "required": ["project_id", "name", "isolated", "base_branch", "permission_mode", "model", "prompt", "attachments"],
+        "required": ["project_id", "name", "isolated", "base_branch", "permission_mode", "model", "prompt"],
         "additionalProperties": false
       },
       "result": {
