@@ -1,0 +1,58 @@
+{
+  "vectors": [
+    {
+      "name": "accept",
+      "handshake": "accept",
+      "messages": [
+        {
+          "sender": "init",
+          "nonce": 0,
+          "plaintext": "01000000017b226b696e64223a227465726d696e616c222c22726566223a2230314a3030303030303030303030303030303030303030303043227d",
+          "ciphertext": "7688e72a3a5af2abfb271100280acac7f2a5181ece7952789124866c624b5444d76e021c03256b60f28da53d7a5c8a0b5213a37abe0bb6b1ef9779f6107ead90a06bfcd9e054d4fffef292"
+        },
+        {
+          "sender": "init",
+          "nonce": 1,
+          "plaintext": "02000000007b226a736f6e727063223a22322e30222c226964223a312c226d6574686f64223a227465726d696e616c2e726573697a65222c22706172616d73223a7b227465726d696e616c5f6964223a2230314a3030303030303030303030303030303030303030303043222c22636f6c73223a38302c22726f7773223a32347d7d",
+          "ciphertext": "80147946c06dee27f06005bb800a0f4607a0e915ed524220b3b5f22dd0d20b527c7a49250ceb8e90f98fd652026c162b11012e663addb18b06bcd7c842effdb81cb1b25d904cf89598b85827b5a9da5a03847d66981f621dee980a8e4f021ffcf3883d589c32ac4becac50b70b00ec5b5ceaf204a1f4d0cf26fd922db24b51394459356c3ee73431362627fc5f3fdca575ab"
+        },
+        {
+          "sender": "resp",
+          "nonce": 0,
+          "plaintext": "02000000012420",
+          "ciphertext": "f92d8df9065c4731f158e64ab36bd74d68e115c9c0ecc9"
+        },
+        {
+          "sender": "resp",
+          "nonce": 1,
+          "plaintext": "02000000007b226a736f6e727063223a22322e30222c226964223a312c22726573756c74223a7b7d7d",
+          "ciphertext": "62b89946500479797a4d3a9915508656f8e170eb7edf6cee6227023244fee6e28ff738731d9df0e7836d7c41dc162c559375dfb60bc6908720"
+        },
+        {
+          "sender": "init",
+          "nonce": 2,
+          "plaintext": "02000000016c730d",
+          "ciphertext": "56868a80420c3785de4a3ad4734fce54f81ab9f35f505ec1"
+        },
+        {
+          "sender": "resp",
+          "nonce": 2,
+          "plaintext": "030000000100000003",
+          "ciphertext": "189888f2fad5a067706d33134bfec91497328c965ef696f216"
+        },
+        {
+          "sender": "init",
+          "nonce": 3,
+          "plaintext": "0600000000",
+          "ciphertext": "f16cec0086c3525d141e7204a11405b71caa9ac6ab"
+        },
+        {
+          "sender": "resp",
+          "nonce": 3,
+          "plaintext": "0700000000",
+          "ciphertext": "4890c0948c76766c9e78dfa63440d77adc5fe70756"
+        }
+      ]
+    }
+  ]
+}
