@@ -1,0 +1,1 @@
+{"hunks":[{"header":"@@ -1,4 +1,9 @@","lines":[{"t":" ","s":"import { clock } from \"./clock\";"},{"t":"-","s":"export const limit = 10;"},{"t":"+","s":"export class Bucket {"}]}],"binary":false}

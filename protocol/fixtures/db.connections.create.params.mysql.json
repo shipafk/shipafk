@@ -1,0 +1,1 @@
+{"project_id":"01J0000000000000000000000E","name":"reports","engine":"mysql","kind":"remote","host":"db.example.com","port":3306,"database":"app","username":"ro","password":"example-password","ssl_mode":"preferred"}

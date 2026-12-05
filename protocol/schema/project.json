@@ -1,0 +1,150 @@
+{
+  "$defs": {
+    "project": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "slug": {"$ref": "common.json#/$defs/project_slug"},
+        "name": {"type": "string"},
+        "default_branch": {"type": "string"},
+        "landing": {"$ref": "common.json#/$defs/landing_mode"},
+        "sessions_active": {"type": "integer"},
+        "adopted": {"type": "boolean"},
+        "remote_url": {"type": ["string", "null"]},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "archived_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]}
+      },
+      "required": [
+        "id", "slug", "name", "default_branch", "landing", "sessions_active", "adopted", "remote_url",
+        "created_at", "archived_at"
+      ],
+      "additionalProperties": false,
+      "description": "A project; the server path is never sent."
+    }
+  },
+  "methods": {
+    "project.list": {
+      "description": "Projects the calling member may open.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"projects": {"type": "array", "items": {"$ref": "#/$defs/project"}}},
+        "required": ["projects"],
+        "additionalProperties": false
+      }
+    },
+    "project.create": {
+      "description": "Create a project from a GitHub repo, a git URL, an existing server folder, or empty; job_id is null when nothing is cloned.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "source": {"enum": ["github", "url", "adopt", "empty"]},
+          "repo": {"type": "string"},
+          "url": {"type": "string"},
+          "path": {"type": "string"},
+          "name": {"type": "string"}
+        },
+        "required": ["source"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"source": {"const": "github"}, "repo": {"type": "string"}},
+            "required": ["source", "repo"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {"source": {"const": "url"}, "url": {"type": "string"}},
+            "required": ["source", "url"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {"source": {"const": "adopt"}, "path": {"type": "string"}},
+            "required": ["source", "path"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {"source": {"const": "empty"}, "name": {"type": "string"}},
+            "required": ["source", "name"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "project": {"$ref": "#/$defs/project"},
+          "job_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]}
+        },
+        "required": ["project", "job_id"],
+        "additionalProperties": false
+      }
+    },
+    "project.get": {
+      "description": "One project.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"project": {"$ref": "#/$defs/project"}},
+        "required": ["project"],
+        "additionalProperties": false
+      }
+    },
+    "project.update": {
+      "description": "Change project settings; only the landing mode is settable.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "landing": {"$ref": "common.json#/$defs/landing_mode"}
+        },
+        "required": ["project_id", "landing"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"project": {"$ref": "#/$defs/project"}},
+        "required": ["project"],
+        "additionalProperties": false
+      }
+    },
+    "project.archive": {
+      "description": "Archive a project; its sessions end and it leaves the default list.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"project": {"$ref": "#/$defs/project"}},
+        "required": ["project"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

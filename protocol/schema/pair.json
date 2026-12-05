@@ -1,0 +1,33 @@
+{
+  "methods": {
+    "pair.complete": {
+      "description": "Complete pairing on a pairing connection: register the new device keys and receive the device certificate.",
+      "x-min-role": "pairing",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "device_name": {"type": "string"},
+          "platform": {"$ref": "common.json#/$defs/platform"},
+          "sign_pubkey": {"$ref": "common.json#/$defs/p256_spki"},
+          "proof_pubkey": {"$ref": "common.json#/$defs/p256_spki"},
+          "display_name": {"$ref": "common.json#/$defs/display_name"}
+        },
+        "required": ["device_name", "platform", "sign_pubkey", "proof_pubkey"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "member_id": {"$ref": "common.json#/$defs/ulid"},
+          "device_id": {"$ref": "common.json#/$defs/ulid"},
+          "role": {"$ref": "common.json#/$defs/role"},
+          "device_cert": {"$ref": "common.json#/$defs/device_cert"}
+        },
+        "required": ["member_id", "device_id", "role", "device_cert"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

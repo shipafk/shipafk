@@ -1,0 +1,68 @@
+{
+  "methods": {
+    "approval.decide": {
+      "description": "Decide a pending tool approval; the handler resolves the session from the approval.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "approval_id": {"$ref": "common.json#/$defs/ulid"},
+          "decision": {"enum": ["allow", "allow_always", "deny", "defer_to_terminal"]},
+          "input": {"type": "object", "additionalProperties": {}},
+          "suggestion": {"type": "integer"},
+          "message": {"type": "string"},
+          "stop": {"type": "boolean"}
+        },
+        "required": ["approval_id", "decision"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "approval_id": {"$ref": "common.json#/$defs/ulid"},
+              "decision": {"const": "allow"},
+              "input": {"type": "object", "additionalProperties": {}}
+            },
+            "required": ["approval_id", "decision"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "approval_id": {"$ref": "common.json#/$defs/ulid"},
+              "decision": {"const": "allow_always"},
+              "suggestion": {"type": "integer"}
+            },
+            "required": ["approval_id", "decision", "suggestion"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "approval_id": {"$ref": "common.json#/$defs/ulid"},
+              "decision": {"const": "deny"},
+              "message": {"type": "string"},
+              "stop": {"type": "boolean"}
+            },
+            "required": ["approval_id", "decision", "stop"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {"approval_id": {"$ref": "common.json#/$defs/ulid"}, "decision": {"const": "defer_to_terminal"}},
+            "required": ["approval_id", "decision"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"enum": ["allowed", "denied", "deferred"]}},
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

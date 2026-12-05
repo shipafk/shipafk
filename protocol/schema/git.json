@@ -1,0 +1,299 @@
+{
+  "$defs": {
+    "branch": {
+      "type": "object",
+      "properties": {"name": {"type": "string"}, "current": {"type": "boolean"}, "upstream": {"type": ["string", "null"]}},
+      "required": ["name", "current", "upstream"],
+      "additionalProperties": false,
+      "description": "A local branch."
+    },
+    "hunk": {
+      "type": "object",
+      "properties": {
+        "header": {"type": "string"},
+        "lines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"t": {"enum": ["+", "-", " "]}, "s": {"type": "string"}},
+            "required": ["t", "s"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["header", "lines"],
+      "additionalProperties": false,
+      "description": "One diff hunk; t is the line marker."
+    }
+  },
+  "methods": {
+    "git.status": {
+      "description": "Branch, ahead and behind counts and changed files of a checkout.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "root": {"$ref": "common.json#/$defs/root"}},
+        "required": ["project_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "branch": {"type": ["string", "null"]},
+          "ahead": {"type": "integer"},
+          "behind": {"type": "integer"},
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"path": {"type": "string"}, "index": {"type": "string"}, "worktree": {"type": "string"}},
+              "required": ["path", "index", "worktree"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["branch", "ahead", "behind", "files"],
+        "additionalProperties": false
+      }
+    },
+    "git.diff": {
+      "description": "The diff of one file, staged or not.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"},
+          "staged": {"type": "boolean"}
+        },
+        "required": ["project_id", "root", "path", "staged"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"hunks": {"type": "array", "items": {"$ref": "#/$defs/hunk"}}, "binary": {"type": "boolean"}},
+        "required": ["hunks", "binary"],
+        "additionalProperties": false
+      }
+    },
+    "git.stage": {
+      "description": "Stage paths.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "paths": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["project_id", "root", "paths"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "git.unstage": {
+      "description": "Unstage paths.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "paths": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["project_id", "root", "paths"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "git.discard": {
+      "description": "Discard the changes of paths.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "paths": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["project_id", "root", "paths"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "git.commit": {
+      "description": "Commit the staged changes.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "message": {"type": "string"}
+        },
+        "required": ["project_id", "root", "message"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "properties": {"sha": {"type": "string"}}, "required": ["sha"], "additionalProperties": false}
+    },
+    "git.log": {
+      "description": "Recent commits, at most 200.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "limit": {"type": "integer", "maximum": 200}
+        },
+        "required": ["project_id", "root", "limit"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "commits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sha": {"type": "string"},
+                "subject": {"type": "string"},
+                "author": {"type": "string"},
+                "ts": {"$ref": "common.json#/$defs/time_ms"}
+              },
+              "required": ["sha", "subject", "author", "ts"],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          }
+        },
+        "required": ["commits"],
+        "additionalProperties": false
+      }
+    },
+    "git.branches": {
+      "description": "Local branches of the main checkout.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"branches": {"type": "array", "items": {"$ref": "#/$defs/branch"}}},
+        "required": ["branches"],
+        "additionalProperties": false
+      }
+    },
+    "git.branch.create": {
+      "description": "Create a branch in the main checkout.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "name": {"type": "string"}},
+        "required": ["project_id", "name"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"branches": {"type": "array", "items": {"$ref": "#/$defs/branch"}}},
+        "required": ["branches"],
+        "additionalProperties": false
+      }
+    },
+    "git.checkout": {
+      "description": "Check out a branch in the main checkout.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "name": {"type": "string"}},
+        "required": ["project_id", "name"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"branches": {"type": "array", "items": {"$ref": "#/$defs/branch"}}},
+        "required": ["branches"],
+        "additionalProperties": false
+      }
+    },
+    "git.fetch": {
+      "description": "Fetch from the remote as a job.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "root": {"$ref": "common.json#/$defs/root"}},
+        "required": ["project_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"job_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["job_id"],
+        "additionalProperties": false
+      }
+    },
+    "git.pull": {
+      "description": "Pull from the remote as a job.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "root": {"$ref": "common.json#/$defs/root"}},
+        "required": ["project_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"job_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["job_id"],
+        "additionalProperties": false
+      }
+    },
+    "git.push": {
+      "description": "Push to the remote as a job.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "root": {"$ref": "common.json#/$defs/root"}},
+        "required": ["project_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"job_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["job_id"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

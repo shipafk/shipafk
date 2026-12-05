@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "device": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "name": {"type": "string"},
+        "platform": {"$ref": "common.json#/$defs/platform"},
+        "app_version": {"type": ["string", "null"]},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "last_seen_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]},
+        "current": {"type": "boolean"}
+      },
+      "required": ["id", "name", "platform", "app_version", "created_at", "last_seen_at", "current"],
+      "additionalProperties": false,
+      "description": "One of the calling member's devices."
+    }
+  },
+  "methods": {
+    "device.list": {
+      "description": "The calling member's own devices.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"devices": {"type": "array", "items": {"$ref": "#/$defs/device"}, "maxItems": 10}},
+        "required": ["devices"],
+        "additionalProperties": false
+      }
+    },
+    "device.revoke": {
+      "description": "Revoke one of the calling member's own devices; it is disconnected.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"device_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["device_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "device.push.register": {
+      "description": "Register the calling device's push registration id.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"push_reg_id": {"$ref": "common.json#/$defs/push_registration_id"}},
+        "required": ["push_reg_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "device.invite": {
+      "description": "Create a pairing link for another device of the calling member.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"invite_uri": {"type": "string"}, "expires_at": {"$ref": "common.json#/$defs/time_ms"}},
+        "required": ["invite_uri", "expires_at"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

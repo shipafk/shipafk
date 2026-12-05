@@ -1,0 +1,1 @@
+{"agent":"claude-code","scope":"project","project_id":"01J0000000000000000000000E","id":"skill:deploy","content":"---\nname: deploy\ndescription: Deploy the API\n---\nRun the deploy action.\n"}

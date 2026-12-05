@@ -1,0 +1,1 @@
+{"session_id":"550e8400-e29b-41d4-a716-446655440000","tool":"Bash","input":{"command":"rm -rf node_modules"},"suggestions":[{"label":"Always allow: rm -rf node_modules","index":0}],"cwd":"/home/asha/code/api"}

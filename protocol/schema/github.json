@@ -1,0 +1,254 @@
+{
+  "$defs": {
+    "pr": {
+      "type": "object",
+      "properties": {
+        "number": {"type": "integer"},
+        "title": {"type": "string"},
+        "state": {"enum": ["open", "closed", "merged"]},
+        "head": {"type": "string"},
+        "base": {"type": "string"},
+        "author": {"type": "string"},
+        "url": {"type": "string"}
+      },
+      "required": ["number", "title", "state", "head", "base", "author", "url"],
+      "additionalProperties": false,
+      "description": "A pull request in a list."
+    },
+    "pr_detail": {
+      "type": "object",
+      "properties": {
+        "number": {"type": "integer"},
+        "title": {"type": "string"},
+        "state": {"enum": ["open", "closed", "merged"]},
+        "head": {"type": "string"},
+        "base": {"type": "string"},
+        "author": {"type": "string"},
+        "url": {"type": "string"},
+        "body": {"type": "string"},
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "status": {"type": "string"}, "conclusion": {"type": ["string", "null"]}},
+            "required": ["name", "status", "conclusion"],
+            "additionalProperties": false
+          }
+        },
+        "reviews": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"author": {"type": "string"}, "state": {"type": "string"}, "body": {"type": "string"}},
+            "required": ["author", "state", "body"],
+            "additionalProperties": false
+          }
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "author": {"type": "string"},
+              "body": {"type": "string"},
+              "ts": {"$ref": "common.json#/$defs/time_ms"}
+            },
+            "required": ["author", "body", "ts"],
+            "additionalProperties": false
+          }
+        },
+        "merge_methods": {"type": "array", "items": {"enum": ["merge", "squash", "rebase"]}}
+      },
+      "required": [
+        "number",
+        "title",
+        "state",
+        "head",
+        "base",
+        "author",
+        "url",
+        "body",
+        "checks",
+        "reviews",
+        "comments",
+        "merge_methods"
+      ],
+      "additionalProperties": false,
+      "description": "A pull request with its checks, reviews and comments."
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "integer"},
+        "name": {"type": "string"},
+        "status": {"type": "string"},
+        "conclusion": {"type": ["string", "null"]}
+      },
+      "required": ["id", "name", "status", "conclusion"],
+      "additionalProperties": false,
+      "description": "A workflow run in a list."
+    },
+    "run_detail": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "integer"},
+        "name": {"type": "string"},
+        "status": {"type": "string"},
+        "conclusion": {"type": ["string", "null"]},
+        "log_tail": {"type": ["string", "null"]}
+      },
+      "required": ["id", "name", "status", "conclusion", "log_tail"],
+      "additionalProperties": false,
+      "description": "A workflow run with the tail of its log."
+    }
+  },
+  "methods": {
+    "github.pr.list": {
+      "description": "A project's pull requests.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"pull_requests": {"type": "array", "items": {"$ref": "#/$defs/pr"}}},
+        "required": ["pull_requests"],
+        "additionalProperties": false
+      }
+    },
+    "github.pr.get": {
+      "description": "One pull request with checks, reviews and comments.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "number": {"type": "integer"}},
+        "required": ["project_id", "number"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"pull_request": {"$ref": "#/$defs/pr_detail"}},
+        "required": ["pull_request"],
+        "additionalProperties": false
+      }
+    },
+    "github.pr.create": {
+      "description": "Create the pull request of a session, with an edited title and body.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "title": {"type": "string"},
+          "body": {"type": "string"}
+        },
+        "required": ["session_id", "title", "body"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing": {"$ref": "landing.json#/$defs/landing"}},
+        "required": ["landing"],
+        "additionalProperties": false
+      }
+    },
+    "github.pr.review": {
+      "description": "Review a pull request.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "number": {"type": "integer"},
+          "event": {"enum": ["comment", "approve", "request_changes"]},
+          "body": {"type": ["string", "null"]}
+        },
+        "required": ["project_id", "number", "event", "body"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "github.pr.merge": {
+      "description": "Merge a pull request.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "number": {"type": "integer"},
+          "method": {"enum": ["merge", "squash", "rebase"]}
+        },
+        "required": ["project_id", "number", "method"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"merged": {"type": "boolean"}, "sha": {"type": ["string", "null"]}},
+        "required": ["merged", "sha"],
+        "additionalProperties": false
+      }
+    },
+    "github.runs.list": {
+      "description": "A project's workflow runs, optionally of one branch.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "branch": {"type": ["string", "null"]}},
+        "required": ["project_id", "branch"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"runs": {"type": "array", "items": {"$ref": "#/$defs/run"}}},
+        "required": ["runs"],
+        "additionalProperties": false
+      }
+    },
+    "github.runs.get": {
+      "description": "One workflow run with the tail of its log.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "run_id": {"type": "integer"}},
+        "required": ["project_id", "run_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"run": {"$ref": "#/$defs/run_detail"}},
+        "required": ["run"],
+        "additionalProperties": false
+      }
+    },
+    "github.runs.rerun": {
+      "description": "Re-run a workflow run.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "run_id": {"type": "integer"}},
+        "required": ["project_id", "run_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    }
+  }
+}

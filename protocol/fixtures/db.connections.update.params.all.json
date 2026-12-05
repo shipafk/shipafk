@@ -1,0 +1,1 @@
+{"connection_id":"01J0000000000000000000000D","name":"staging-eu","host":"db.eu.example.com","port":6432,"database":"app_eu","username":"rw","password":"new-example-password","ssl_mode":"verify-full"}

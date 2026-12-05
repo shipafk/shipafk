@@ -1,0 +1,1 @@
+{"schemas":[{"name":"public","tables":[{"name":"users","columns":[{"name":"id","type":"uuid","pk":"true"}]}]}]}

@@ -1,0 +1,1 @@
+{"service":{"id":"01J0000000000000000000000S","project_id":"01J0000000000000000000000E","action_id":"dev","root":"550e8400-e29b-41d4-a716-446655440000","state":"running","port":3000,"restarts":1,"terminal_id":"01J0000000000000000000000T","started_at":1765000000000,"stopped_at":null}}

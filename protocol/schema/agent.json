@@ -1,0 +1,239 @@
+{
+  "$defs": {
+    "agent_id": {
+      "type": "string",
+      "description": "An agent adapter id; the daemon answers agent_missing for one it does not know."
+    }
+  },
+  "methods": {
+    "agent.auth.status": {
+      "description": "The agent's install and sign-in state.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"agent": {"$ref": "#/$defs/agent_id"}},
+        "required": ["agent"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "installed": {"type": ["string", "null"]},
+          "required": {"type": "string"},
+          "signed_in": {"type": "boolean"},
+          "method": {"type": ["string", "null"]},
+          "identity": {"type": ["string", "null"]},
+          "expires": {"type": ["string", "null"]}
+        },
+        "required": ["installed", "required", "signed_in", "method", "identity", "expires"],
+        "additionalProperties": false
+      }
+    },
+    "agent.auth.login.start": {
+      "description": "Open a terminal that runs the agent's sign-in flow.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"agent": {"$ref": "#/$defs/agent_id"}},
+        "required": ["agent"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"terminal_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["terminal_id"],
+        "additionalProperties": false
+      }
+    },
+    "agent.config.list": {
+      "description": "List an agent's configuration files, global or of one project.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "agent": {"$ref": "#/$defs/agent_id"},
+          "scope": {"enum": ["global", "project"]},
+          "project_id": {"$ref": "common.json#/$defs/ulid"}
+        },
+        "required": ["agent", "scope"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"agent": {"$ref": "#/$defs/agent_id"}, "scope": {"const": "global"}},
+            "required": ["agent", "scope"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "agent": {"$ref": "#/$defs/agent_id"},
+              "scope": {"const": "project"},
+              "project_id": {"$ref": "common.json#/$defs/ulid"}
+            },
+            "required": ["agent", "scope", "project_id"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"id": {"type": "string"}, "path": {"type": "string"}, "exists": {"type": "boolean"}},
+              "required": ["id", "path", "exists"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["files"],
+        "additionalProperties": false
+      }
+    },
+    "agent.config.read": {
+      "description": "Read one agent configuration file.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "agent": {"$ref": "#/$defs/agent_id"},
+          "scope": {"enum": ["global", "project"]},
+          "id": {"type": "string"},
+          "project_id": {"$ref": "common.json#/$defs/ulid"}
+        },
+        "required": ["agent", "scope", "id"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"agent": {"$ref": "#/$defs/agent_id"}, "scope": {"const": "global"}, "id": {"type": "string"}},
+            "required": ["agent", "scope", "id"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "agent": {"$ref": "#/$defs/agent_id"},
+              "scope": {"const": "project"},
+              "project_id": {"$ref": "common.json#/$defs/ulid"},
+              "id": {"type": "string"}
+            },
+            "required": ["agent", "scope", "project_id", "id"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {"content": {"type": "string"}, "etag": {"$ref": "common.json#/$defs/etag"}},
+        "required": ["content", "etag"],
+        "additionalProperties": false
+      }
+    },
+    "agent.config.write": {
+      "description": "Write one agent configuration file; a project file lands through a landing.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "agent": {"$ref": "#/$defs/agent_id"},
+          "scope": {"enum": ["global", "project"]},
+          "id": {"type": "string"},
+          "content": {"type": "string"},
+          "project_id": {"$ref": "common.json#/$defs/ulid"}
+        },
+        "required": ["agent", "scope", "id", "content"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "agent": {"$ref": "#/$defs/agent_id"},
+              "scope": {"const": "global"},
+              "id": {"type": "string"},
+              "content": {"type": "string"}
+            },
+            "required": ["agent", "scope", "id", "content"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "agent": {"$ref": "#/$defs/agent_id"},
+              "scope": {"const": "project"},
+              "project_id": {"$ref": "common.json#/$defs/ulid"},
+              "id": {"type": "string"},
+              "content": {"type": "string"}
+            },
+            "required": ["agent", "scope", "project_id", "id", "content"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "etag": {"$ref": "common.json#/$defs/etag"},
+          "landing_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]}
+        },
+        "required": ["etag", "landing_id"],
+        "additionalProperties": false
+      }
+    },
+    "agent.config.delete": {
+      "description": "Delete one agent configuration file; a project file lands through a landing.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "agent": {"$ref": "#/$defs/agent_id"},
+          "scope": {"enum": ["global", "project"]},
+          "id": {"type": "string"},
+          "project_id": {"$ref": "common.json#/$defs/ulid"}
+        },
+        "required": ["agent", "scope", "id"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"agent": {"$ref": "#/$defs/agent_id"}, "scope": {"const": "global"}, "id": {"type": "string"}},
+            "required": ["agent", "scope", "id"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "agent": {"$ref": "#/$defs/agent_id"},
+              "scope": {"const": "project"},
+              "project_id": {"$ref": "common.json#/$defs/ulid"},
+              "id": {"type": "string"}
+            },
+            "required": ["agent", "scope", "project_id", "id"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]}},
+        "required": ["landing_id"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

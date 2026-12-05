@@ -1,0 +1,363 @@
+{
+  "$defs": {
+    "db_connection": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "project_id": {"$ref": "common.json#/$defs/ulid"},
+        "name": {"type": "string"},
+        "engine": {"enum": ["postgres", "mysql"]},
+        "kind": {"enum": ["local", "remote"]},
+        "host": {"type": ["string", "null"]},
+        "port": {"type": ["integer", "null"]},
+        "database": {"type": ["string", "null"]},
+        "username": {"type": ["string", "null"]},
+        "ssl_mode": {"type": ["string", "null"]},
+        "read_only": {"type": "boolean"},
+        "image": {"type": ["string", "null"]},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "unlocked_until": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]}
+      },
+      "required": [
+        "id",
+        "project_id",
+        "name",
+        "engine",
+        "kind",
+        "host",
+        "port",
+        "database",
+        "username",
+        "ssl_mode",
+        "read_only",
+        "image",
+        "created_at",
+        "unlocked_until"
+      ],
+      "additionalProperties": false,
+      "description": "A database connection; the password is never sent."
+    }
+  },
+  "methods": {
+    "db.connections.list": {
+      "description": "A project's database connections.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"connections": {"type": "array", "items": {"$ref": "#/$defs/db_connection"}}},
+        "required": ["connections"],
+        "additionalProperties": false
+      }
+    },
+    "db.connections.create": {
+      "description": "Add a remote database connection.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "name": {"type": "string"},
+          "engine": {"enum": ["postgres", "mysql"]},
+          "kind": {"enum": ["remote"]},
+          "host": {"type": "string"},
+          "port": {"type": "integer"},
+          "database": {"type": "string"},
+          "username": {"type": "string"},
+          "password": {"type": "string"},
+          "ssl_mode": {"type": "string"}
+        },
+        "required": ["project_id", "name", "engine", "kind", "host", "port", "database", "username", "password", "ssl_mode"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"connection": {"$ref": "#/$defs/db_connection"}},
+        "required": ["connection"],
+        "additionalProperties": false
+      }
+    },
+    "db.connections.update": {
+      "description": "Change a connection; the handler resolves the project from the connection.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "connection_id": {"$ref": "common.json#/$defs/ulid"},
+          "name": {"type": "string"},
+          "host": {"type": "string"},
+          "port": {"type": "integer"},
+          "database": {"type": "string"},
+          "username": {"type": "string"},
+          "password": {"type": "string"},
+          "ssl_mode": {"type": "string"}
+        },
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"connection": {"$ref": "#/$defs/db_connection"}},
+        "required": ["connection"],
+        "additionalProperties": false
+      }
+    },
+    "db.connections.delete": {
+      "description": "Delete a connection and return it.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"connection": {"$ref": "#/$defs/db_connection"}},
+        "required": ["connection"],
+        "additionalProperties": false
+      }
+    },
+    "db.connections.test": {
+      "description": "Test a connection; a failure is an error carrying the driver's message.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"connection": {"$ref": "#/$defs/db_connection"}},
+        "required": ["connection"],
+        "additionalProperties": false
+      }
+    },
+    "db.local.start": {
+      "description": "Start a local database container.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"enum": ["running", "stopped", "starting"]}, "port": {"type": ["integer", "null"]}},
+        "required": ["state", "port"],
+        "additionalProperties": false
+      }
+    },
+    "db.local.stop": {
+      "description": "Stop a local database container.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"enum": ["running", "stopped", "starting"]}, "port": {"type": ["integer", "null"]}},
+        "required": ["state", "port"],
+        "additionalProperties": false
+      }
+    },
+    "db.local.status": {
+      "description": "The state of a local database container.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"enum": ["running", "stopped", "starting"]}, "port": {"type": ["integer", "null"]}},
+        "required": ["state", "port"],
+        "additionalProperties": false
+      }
+    },
+    "db.schema": {
+      "description": "The schemas, tables and columns of a database.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["connection_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "schemas": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "tables": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {"type": "string"},
+                      "columns": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "pk": {"type": "boolean"}},
+                          "required": ["name", "type", "pk"],
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    "required": ["name", "columns"],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": ["name", "tables"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["schemas"],
+        "additionalProperties": false
+      }
+    },
+    "db.table.rows": {
+      "description": "A page of one table's rows, at most 1000.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "connection_id": {"$ref": "common.json#/$defs/ulid"},
+          "table": {"type": "string"},
+          "limit": {"type": "integer", "maximum": 1000},
+          "offset": {"type": "integer"},
+          "order_by": {"type": ["string", "null"]}
+        },
+        "required": ["connection_id", "table", "limit", "offset", "order_by"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "columns": {"type": "array", "items": {"type": "string"}},
+          "rows": {"type": "array", "items": {"type": "array", "items": {}}, "maxItems": 1000},
+          "more": {"type": "boolean"}
+        },
+        "required": ["columns", "rows", "more"],
+        "additionalProperties": false
+      }
+    },
+    "db.query": {
+      "description": "Run a query, at most 1000 rows back.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "sql": {"type": "string"}},
+        "required": ["connection_id", "sql"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "columns": {"type": "array", "items": {"type": "string"}},
+          "rows": {"type": "array", "items": {"type": "array", "items": {}}, "maxItems": 1000},
+          "elapsed_ms": {"type": "integer"},
+          "truncated": {"type": "boolean"},
+          "rows_affected": {"type": ["integer", "null"]}
+        },
+        "required": ["columns", "rows", "elapsed_ms", "truncated", "rows_affected"],
+        "additionalProperties": false
+      }
+    },
+    "db.unlock": {
+      "description": "Allow writes on a connection for up to 15 minutes; needs a fresh proof.",
+      "x-min-role": "admin",
+      "x-proof": "always",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "minutes": {"type": "integer", "maximum": 15}},
+        "required": ["connection_id", "minutes"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"unlocked_until": {"$ref": "common.json#/$defs/time_ms"}},
+        "required": ["unlocked_until"],
+        "additionalProperties": false
+      }
+    },
+    "db.export": {
+      "description": "Dump a database to a file of the main checkout as a job.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "path": {"type": "string"}},
+        "required": ["connection_id", "path"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"job_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["job_id"],
+        "additionalProperties": false
+      }
+    },
+    "db.import": {
+      "description": "Load a file of the main checkout into a database as a job.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "path": {"type": "string"}},
+        "required": ["connection_id", "path"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"job_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["job_id"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

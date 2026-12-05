@@ -1,0 +1,1 @@
+{"actions":[{"id":"deploy-prod","label":"Deploy to production","kind":"job","environment":"production","protected":true,"command":"./scripts/deploy.sh","min_role":"admin","require_clean_main":true,"port":null}]}

@@ -1,0 +1,1 @@
+{"events":[{"session_id":"550e8400-e29b-41d4-a716-446655440000","seq":166,"ts":1765000166000,"kind":"tool_paused","payload":{"tool_use_id":"toolu_01A","tool":"Bash","input":{"command":"npm test"}}}],"last_seq":166}

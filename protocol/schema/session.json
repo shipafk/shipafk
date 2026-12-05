@@ -1,0 +1,331 @@
+{
+  "$defs": {
+    "session_state": {
+      "enum": ["starting", "working", "awaiting_approval", "awaiting_input", "parked", "ended", "failed"],
+      "description": "A session's state."
+    },
+    "session": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/session_id"},
+        "project_id": {"$ref": "common.json#/$defs/ulid"},
+        "project": {"$ref": "common.json#/$defs/project_slug"},
+        "member_id": {"$ref": "common.json#/$defs/ulid"},
+        "member": {"$ref": "common.json#/$defs/display_name"},
+        "agent": {"$ref": "agent.json#/$defs/agent_id"},
+        "name": {"type": "string"},
+        "state": {"$ref": "#/$defs/session_state"},
+        "isolated": {"type": "boolean"},
+        "branch": {"type": ["string", "null"]},
+        "base_branch": {"type": ["string", "null"]},
+        "base_commit": {"type": ["string", "null"]},
+        "permission_mode": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "terminal_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+        "pending_approval": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+        "last_seq": {"type": "integer"},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "updated_at": {"$ref": "common.json#/$defs/time_ms"},
+        "ended_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]},
+        "end_reason": {"type": ["string", "null"]}
+      },
+      "required": [
+        "id",
+        "project_id",
+        "project",
+        "member_id",
+        "member",
+        "agent",
+        "name",
+        "state",
+        "isolated",
+        "branch",
+        "base_branch",
+        "base_commit",
+        "permission_mode",
+        "model",
+        "terminal_id",
+        "pending_approval",
+        "last_seq",
+        "created_at",
+        "updated_at",
+        "ended_at",
+        "end_reason"
+      ],
+      "additionalProperties": false,
+      "description": "A session as the apps list it."
+    }
+  },
+  "methods": {
+    "session.start": {
+      "description": "Start an agent session in a project, in a worktree or the main checkout.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "name": {"type": "string"},
+          "isolated": {"type": "boolean"},
+          "base_branch": {"type": ["string", "null"]},
+          "permission_mode": {"type": ["string", "null"]},
+          "model": {"type": ["string", "null"]},
+          "prompt": {"type": "string"},
+          "attachments": {"type": "array", "items": {"$ref": "common.json#/$defs/attachment_id"}}
+        },
+        "required": ["project_id", "name", "isolated", "base_branch", "permission_mode", "model", "prompt", "attachments"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"session": {"$ref": "#/$defs/session"}},
+        "required": ["session"],
+        "additionalProperties": false
+      }
+    },
+    "session.list": {
+      "description": "List sessions the caller can see, optionally of one project and of some states.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+          "states": {"type": "array", "items": {"$ref": "#/$defs/session_state"}}
+        },
+        "required": ["project_id", "states"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"sessions": {"type": "array", "items": {"$ref": "#/$defs/session"}}},
+        "required": ["sessions"],
+        "additionalProperties": false
+      }
+    },
+    "session.get": {
+      "description": "One session with its landing and the files other sessions also touch.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}},
+        "required": ["session_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "session": {"$ref": "#/$defs/session"},
+          "landing": {"oneOf": [{"$ref": "landing.json#/$defs/landing"}, {"type": "null"}]},
+          "overlap": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "session_id": {"$ref": "common.json#/$defs/session_id"},
+                "files": {"type": "array", "items": {"type": "string"}}
+              },
+              "required": ["session_id", "files"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["session", "landing", "overlap"],
+        "additionalProperties": false
+      }
+    },
+    "session.events": {
+      "description": "Page through a session's stored events, forward after a seq or backward before one.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "after_seq": {"type": "integer"},
+          "limit": {"type": "integer"},
+          "before_seq": {"type": "integer"}
+        },
+        "required": ["session_id", "limit"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "session_id": {"$ref": "common.json#/$defs/session_id"},
+              "after_seq": {"type": "integer"},
+              "limit": {"type": "integer"}
+            },
+            "required": ["session_id", "after_seq", "limit"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "session_id": {"$ref": "common.json#/$defs/session_id"},
+              "before_seq": {"type": "integer"},
+              "limit": {"type": "integer"}
+            },
+            "required": ["session_id", "before_seq", "limit"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "events": {"type": "array", "items": {"$ref": "event-kinds.json#/$defs/session_event"}},
+          "last_seq": {"type": "integer"}
+        },
+        "required": ["events", "last_seq"],
+        "additionalProperties": false
+      }
+    },
+    "session.event.blob": {
+      "description": "Open the full input or output of one event as a blob.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "seq": {"type": "integer"},
+          "field": {"enum": ["input", "output"]}
+        },
+        "required": ["session_id", "seq", "field"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"blob": {"$ref": "common.json#/$defs/blob_id"}, "size": {"type": "integer"}},
+        "required": ["blob", "size"],
+        "additionalProperties": false
+      }
+    },
+    "session.attach.begin": {
+      "description": "Announce an attachment upload to a session.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "name": {"type": "string"},
+          "size": {"type": "integer", "maximum": 2147483648}
+        },
+        "required": ["session_id", "name", "size"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "attachment_id": {"$ref": "common.json#/$defs/attachment_id"},
+          "upload": {"$ref": "common.json#/$defs/upload_id"}
+        },
+        "required": ["attachment_id", "upload"],
+        "additionalProperties": false
+      }
+    },
+    "session.prompt": {
+      "description": "Send a prompt to the session's agent.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "text": {"type": "string"},
+          "attachments": {"type": "array", "items": {"$ref": "common.json#/$defs/attachment_id"}}
+        },
+        "required": ["session_id", "text", "attachments"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"seq": {"type": "integer"}},
+        "required": ["seq"],
+        "additionalProperties": false
+      }
+    },
+    "session.interrupt": {
+      "description": "Interrupt the agent's current turn.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}},
+        "required": ["session_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"$ref": "#/$defs/session_state"}},
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    },
+    "session.end": {
+      "description": "End the session.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}},
+        "required": ["session_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"$ref": "#/$defs/session_state"}},
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    },
+    "session.resume": {
+      "description": "Resume a parked session.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}},
+        "required": ["session_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"$ref": "#/$defs/session_state"}},
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    },
+    "session.rename": {
+      "description": "Rename the session.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}, "name": {"type": "string"}},
+        "required": ["session_id", "name"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"$ref": "#/$defs/session_state"}},
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

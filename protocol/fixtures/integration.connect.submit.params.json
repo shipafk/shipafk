@@ -1,0 +1,1 @@
+{"id":"cloudflare","method":"token","values":{"CLOUDFLARE_API_TOKEN":"example-token-value"},"scope":"member"}

@@ -1,0 +1,1 @@
+{"session_id":"550e8400-e29b-41d4-a716-446655440000","seq":166,"ts":1765000166000,"kind":"tool_finished","payload":{"tool_use_id":"toolu_01A","ok":true,"duration_ms":412,"summary":{"exit_code":0},"diff":null,"output":"PASS src/limits.test.ts\n","truncated":false}}

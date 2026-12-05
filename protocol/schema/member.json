@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "member": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "display_name": {"$ref": "common.json#/$defs/display_name"},
+        "role": {"$ref": "common.json#/$defs/role"},
+        "devices": {"type": "integer"},
+        "git_name": {"type": ["string", "null"]},
+        "git_email": {"type": ["string", "null"]},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "project_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/ulid"}}
+      },
+      "required": ["id", "display_name", "role", "devices", "git_name", "git_email", "created_at", "project_ids"],
+      "additionalProperties": false,
+      "description": "A member as the member list shows it; project_ids are the projects a member or viewer may open."
+    }
+  },
+  "methods": {
+    "member.list": {
+      "description": "All members of the server.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"members": {"type": "array", "items": {"$ref": "#/$defs/member"}, "maxItems": 25}},
+        "required": ["members"],
+        "additionalProperties": false
+      }
+    },
+    "member.invite": {
+      "description": "Invite a member; project_ids are required for member and viewer and empty for admin.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "role": {"$ref": "common.json#/$defs/invite_role"},
+          "project_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/ulid"}}
+        },
+        "required": ["role", "project_ids"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"invite_uri": {"type": "string"}, "expires_at": {"$ref": "common.json#/$defs/time_ms"}},
+        "required": ["invite_uri", "expires_at"],
+        "additionalProperties": false
+      }
+    },
+    "member.update": {
+      "description": "Change a member's role, project access or both; omitted members stay as they are.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "member_id": {"$ref": "common.json#/$defs/ulid"},
+          "role": {"$ref": "common.json#/$defs/invite_role"},
+          "project_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/ulid"}}
+        },
+        "required": ["member_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "member.remove": {
+      "description": "Remove a member and revoke all of their devices.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"member_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["member_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    }
+  }
+}

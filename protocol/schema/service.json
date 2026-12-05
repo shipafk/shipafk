@@ -1,0 +1,119 @@
+{
+  "$defs": {
+    "service": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "project_id": {"$ref": "common.json#/$defs/ulid"},
+        "action_id": {"type": "string"},
+        "root": {"$ref": "common.json#/$defs/root"},
+        "state": {"enum": ["running", "stopped", "crashed"]},
+        "port": {"type": ["integer", "null"]},
+        "restarts": {"type": "integer"},
+        "terminal_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+        "started_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]},
+        "stopped_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]}
+      },
+      "required": [
+        "id",
+        "project_id",
+        "action_id",
+        "root",
+        "state",
+        "port",
+        "restarts",
+        "terminal_id",
+        "started_at",
+        "stopped_at"
+      ],
+      "additionalProperties": false,
+      "description": "A long-running service of a project."
+    }
+  },
+  "methods": {
+    "service.list": {
+      "description": "A project's services.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"services": {"type": "array", "items": {"$ref": "#/$defs/service"}}},
+        "required": ["services"],
+        "additionalProperties": false
+      }
+    },
+    "service.start": {
+      "description": "Start a service; a protected environment needs a fresh proof.",
+      "x-min-role": "member",
+      "x-proof": "when_protected",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "action_id": {"type": "string"},
+          "root": {"$ref": "common.json#/$defs/root"}
+        },
+        "required": ["project_id", "action_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"service": {"$ref": "#/$defs/service"}},
+        "required": ["service"],
+        "additionalProperties": false
+      }
+    },
+    "service.stop": {
+      "description": "Stop a service.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "action_id": {"type": "string"},
+          "root": {"$ref": "common.json#/$defs/root"}
+        },
+        "required": ["project_id", "action_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"service": {"$ref": "#/$defs/service"}},
+        "required": ["service"],
+        "additionalProperties": false
+      }
+    },
+    "service.restart": {
+      "description": "Restart a service; a protected environment needs a fresh proof.",
+      "x-min-role": "member",
+      "x-proof": "when_protected",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "action_id": {"type": "string"},
+          "root": {"$ref": "common.json#/$defs/root"}
+        },
+        "required": ["project_id", "action_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"service": {"$ref": "#/$defs/service"}},
+        "required": ["service"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

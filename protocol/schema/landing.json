@@ -1,0 +1,144 @@
+{
+  "$defs": {
+    "landing_state": {
+      "enum": [
+        "queued",
+        "rebasing",
+        "conflict",
+        "resolving",
+        "awaiting_review",
+        "checking",
+        "checks_failed",
+        "pushing",
+        "pr_open",
+        "landed",
+        "cancelled",
+        "needs_attention"
+      ],
+      "description": "A landing's state."
+    },
+    "landing": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "state": {"$ref": "#/$defs/landing_state"},
+        "position": {"type": ["integer", "null"]},
+        "project_id": {"$ref": "common.json#/$defs/ulid"},
+        "session_id": {"$ref": "common.json#/$defs/session_id"},
+        "mode": {"$ref": "common.json#/$defs/landing_mode"},
+        "pr_number": {"type": ["integer", "null"]},
+        "attempts": {"type": "integer"},
+        "detail": {"type": "object", "additionalProperties": {}},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "updated_at": {"$ref": "common.json#/$defs/time_ms"}
+      },
+      "required": [
+        "id",
+        "state",
+        "position",
+        "project_id",
+        "session_id",
+        "mode",
+        "pr_number",
+        "attempts",
+        "detail",
+        "created_at",
+        "updated_at"
+      ],
+      "additionalProperties": false,
+      "description": "A session's landing."
+    }
+  },
+  "methods": {
+    "landing.enqueue": {
+      "description": "Queue a session's work to land.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}},
+        "required": ["session_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing": {"$ref": "#/$defs/landing"}},
+        "required": ["landing"],
+        "additionalProperties": false
+      }
+    },
+    "landing.list": {
+      "description": "A project's landings.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landings": {"type": "array", "items": {"$ref": "#/$defs/landing"}}},
+        "required": ["landings"],
+        "additionalProperties": false
+      }
+    },
+    "landing.cancel": {
+      "description": "Cancel a landing; the handler resolves the session from the landing.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"landing_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["landing_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing": {"$ref": "#/$defs/landing"}},
+        "required": ["landing"],
+        "additionalProperties": false
+      }
+    },
+    "landing.retry": {
+      "description": "Retry a landing; the handler resolves the session from the landing.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"landing_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["landing_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing": {"$ref": "#/$defs/landing"}},
+        "required": ["landing"],
+        "additionalProperties": false
+      }
+    },
+    "landing.resolution.approve": {
+      "description": "Approve or reject an agent's conflict resolution; the handler resolves the session from the landing.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"landing_id": {"$ref": "common.json#/$defs/ulid"}, "approve": {"type": "boolean"}},
+        "required": ["landing_id", "approve"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"state": {"$ref": "#/$defs/landing_state"}},
+        "required": ["state"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

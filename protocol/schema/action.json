@@ -1,0 +1,140 @@
+{
+  "$defs": {
+    "action_run": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "project_id": {"$ref": "common.json#/$defs/ulid"},
+        "action_id": {"type": "string"},
+        "member_id": {"$ref": "common.json#/$defs/ulid"},
+        "environment": {"type": ["string", "null"]},
+        "root": {"$ref": "common.json#/$defs/root"},
+        "commit_sha": {"type": ["string", "null"]},
+        "state": {"enum": ["running", "succeeded", "failed", "cancelled"]},
+        "exit_code": {"type": ["integer", "null"]},
+        "terminal_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+        "started_at": {"$ref": "common.json#/$defs/time_ms"},
+        "finished_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]}
+      },
+      "required": [
+        "id",
+        "project_id",
+        "action_id",
+        "member_id",
+        "environment",
+        "root",
+        "commit_sha",
+        "state",
+        "exit_code",
+        "terminal_id",
+        "started_at",
+        "finished_at"
+      ],
+      "additionalProperties": false,
+      "description": "One run of an action."
+    }
+  },
+  "methods": {
+    "action.list": {
+      "description": "The actions declared in the project's own file.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "string"},
+                "label": {"type": "string"},
+                "kind": {"enum": ["task", "service"]},
+                "environment": {"type": ["string", "null"]},
+                "protected": {"type": "boolean"},
+                "command": {"type": "string"},
+                "min_role": {"oneOf": [{"$ref": "common.json#/$defs/role"}, {"type": "null"}]},
+                "require_clean_main": {"type": "boolean"},
+                "port": {"type": ["integer", "null"]}
+              },
+              "required": [
+                "id",
+                "label",
+                "kind",
+                "environment",
+                "protected",
+                "command",
+                "min_role",
+                "require_clean_main",
+                "port"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["actions"],
+        "additionalProperties": false
+      }
+    },
+    "action.run": {
+      "description": "Run an action in a terminal; a protected environment needs a fresh proof.",
+      "x-min-role": "member",
+      "x-proof": "when_protected",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "action_id": {"type": "string"},
+          "root": {"$ref": "common.json#/$defs/root"}
+        },
+        "required": ["project_id", "action_id", "root"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"run_id": {"$ref": "common.json#/$defs/ulid"}, "terminal_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["run_id", "terminal_id"],
+        "additionalProperties": false
+      }
+    },
+    "action.cancel": {
+      "description": "Cancel a running action; the handler resolves the project from the run.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"run_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["run_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "action.runs": {
+      "description": "Recent action runs of a project, optionally of one action.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "action_id": {"type": ["string", "null"]}},
+        "required": ["project_id", "action_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"runs": {"type": "array", "items": {"$ref": "#/$defs/action_run"}}},
+        "required": ["runs"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

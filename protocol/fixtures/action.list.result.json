@@ -1,0 +1,1 @@
+{"actions":[{"id":"deploy-prod","label":"Deploy to production","kind":"task","environment":"production","protected":true,"command":"./scripts/deploy.sh","min_role":"admin","require_clean_main":true,"port":null},{"id":"dev","label":"Dev server","kind":"service","environment":null,"protected":false,"command":"npm run dev","min_role":null,"require_clean_main":false,"port":3000}]}

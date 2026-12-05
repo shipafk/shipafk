@@ -1,0 +1,1 @@
+{"connection":{"id":"01J0000000000000000000000D","project_id":"01J0000000000000000000000E","name":"staging-eu","engine":"postgres","kind":"remote","host":"db.example.com","port":5432,"database":"app","username":"ro","ssl_mode":"require","read_only":true,"image":null,"created_at":1765000000000,"unlocked_until":null}}

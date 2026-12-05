@@ -1,0 +1,405 @@
+{
+  "$defs": {
+    "session_event": {
+      "type": "object",
+      "properties": {
+        "session_id": {"$ref": "common.json#/$defs/session_id"},
+        "seq": {"type": "integer"},
+        "ts": {"$ref": "common.json#/$defs/time_ms"},
+        "kind": {
+          "enum": [
+            "session_started",
+            "user_prompt",
+            "assistant_delta",
+            "assistant_message",
+            "tool_started",
+            "tool_finished",
+            "tool_failed",
+            "approval_requested",
+            "approval_resolved",
+            "needs_input",
+            "turn_finished",
+            "turn_failed",
+            "subagent_started",
+            "subagent_finished",
+            "compacted",
+            "cwd_changed",
+            "parked",
+            "resumed",
+            "session_ended"
+          ]
+        },
+        "payload": {}
+      },
+      "required": ["session_id", "seq", "ts", "kind", "payload"],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "session_started"},
+            "payload": {"$ref": "#/kinds/session_started"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "user_prompt"},
+            "payload": {"$ref": "#/kinds/user_prompt"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "assistant_delta"},
+            "payload": {"$ref": "#/kinds/assistant_delta"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "assistant_message"},
+            "payload": {"$ref": "#/kinds/assistant_message"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "tool_started"},
+            "payload": {"$ref": "#/kinds/tool_started"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "tool_finished"},
+            "payload": {"$ref": "#/kinds/tool_finished"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "tool_failed"},
+            "payload": {"$ref": "#/kinds/tool_failed"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "approval_requested"},
+            "payload": {"$ref": "#/kinds/approval_requested"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "approval_resolved"},
+            "payload": {"$ref": "#/kinds/approval_resolved"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "needs_input"},
+            "payload": {"$ref": "#/kinds/needs_input"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "turn_finished"},
+            "payload": {"$ref": "#/kinds/turn_finished"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "turn_failed"},
+            "payload": {"$ref": "#/kinds/turn_failed"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "subagent_started"},
+            "payload": {"$ref": "#/kinds/subagent_started"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "subagent_finished"},
+            "payload": {"$ref": "#/kinds/subagent_finished"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "compacted"},
+            "payload": {"$ref": "#/kinds/compacted"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "cwd_changed"},
+            "payload": {"$ref": "#/kinds/cwd_changed"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "parked"},
+            "payload": {"$ref": "#/kinds/parked"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "resumed"},
+            "payload": {"$ref": "#/kinds/resumed"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "session_ended"},
+            "payload": {"$ref": "#/kinds/session_ended"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "A session event: its position and one of the kinds with the payload of that kind."
+    }
+  },
+  "kinds": {
+    "session_started": {
+      "type": "object",
+      "properties": {
+        "source": {"type": "string"},
+        "model": {"type": ["string", "null"]},
+        "permission_mode": {"type": ["string", "null"]}
+      },
+      "required": ["source", "model", "permission_mode"],
+      "additionalProperties": false
+    },
+    "user_prompt": {
+      "type": "object",
+      "properties": {
+        "text": {"type": "string"},
+        "attachments": {"type": "array", "items": {"$ref": "common.json#/$defs/attachment_id"}},
+        "by_device": {"type": ["string", "null"]},
+        "queued": {"type": "boolean"}
+      },
+      "required": ["text", "attachments", "by_device", "queued"],
+      "additionalProperties": false
+    },
+    "assistant_delta": {
+      "type": "object",
+      "properties": {
+        "message_id": {"type": "string"},
+        "index": {"type": "integer"},
+        "final": {"type": "boolean"},
+        "text": {"type": "string"}
+      },
+      "required": ["message_id", "index", "final", "text"],
+      "additionalProperties": false
+    },
+    "assistant_message": {
+      "type": "object",
+      "properties": {"text": {"type": "string"}},
+      "required": ["text"],
+      "additionalProperties": false
+    },
+    "tool_started": {
+      "type": "object",
+      "properties": {
+        "tool_use_id": {"type": "string"},
+        "tool": {"type": "string"},
+        "input": {"type": "object", "additionalProperties": {}}
+      },
+      "required": ["tool_use_id", "tool", "input"],
+      "additionalProperties": false
+    },
+    "tool_finished": {
+      "type": "object",
+      "properties": {
+        "tool_use_id": {"type": "string"},
+        "ok": {"type": "boolean"},
+        "duration_ms": {"type": "integer"},
+        "summary": {"type": "object", "additionalProperties": {}},
+        "diff": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {"path": {"type": "string"}, "hunks": {"type": "array", "items": {"$ref": "git.json#/$defs/hunk"}}},
+              "required": ["path", "hunks"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "output": {"type": ["string", "null"]},
+        "truncated": {"type": "boolean"}
+      },
+      "required": ["tool_use_id", "ok", "duration_ms", "summary", "diff", "output", "truncated"],
+      "additionalProperties": false
+    },
+    "tool_failed": {
+      "type": "object",
+      "properties": {"tool_use_id": {"type": "string"}, "error": {"type": "string"}},
+      "required": ["tool_use_id", "error"],
+      "additionalProperties": false
+    },
+    "approval_requested": {"$ref": "events.json#/events/approval.requested"},
+    "approval_resolved": {"$ref": "events.json#/events/approval.resolved"},
+    "needs_input": {
+      "type": "object",
+      "properties": {
+        "reason": {"enum": ["idle_prompt", "agent_needs_input", "elicitation_dialog"]},
+        "message": {"type": "string"},
+        "terminal_only": {"type": "boolean"}
+      },
+      "required": ["reason", "message", "terminal_only"],
+      "additionalProperties": false
+    },
+    "turn_finished": {"type": "object", "additionalProperties": false},
+    "turn_failed": {
+      "type": "object",
+      "properties": {"reason": {"type": "string"}},
+      "required": ["reason"],
+      "additionalProperties": false
+    },
+    "subagent_started": {
+      "type": "object",
+      "properties": {"agent_type": {"type": "string"}},
+      "required": ["agent_type"],
+      "additionalProperties": false
+    },
+    "subagent_finished": {
+      "type": "object",
+      "properties": {"agent_type": {"type": "string"}},
+      "required": ["agent_type"],
+      "additionalProperties": false
+    },
+    "compacted": {"type": "object", "additionalProperties": false},
+    "cwd_changed": {
+      "type": "object",
+      "properties": {"cwd": {"type": "string"}},
+      "required": ["cwd"],
+      "additionalProperties": false
+    },
+    "parked": {
+      "type": "object",
+      "properties": {"reason": {"type": "string"}},
+      "required": ["reason"],
+      "additionalProperties": false
+    },
+    "resumed": {
+      "type": "object",
+      "properties": {"reason": {"type": "string"}},
+      "required": ["reason"],
+      "additionalProperties": false
+    },
+    "session_ended": {
+      "type": "object",
+      "properties": {"reason": {"type": "string"}, "exit_code": {"type": ["integer", "null"]}},
+      "required": ["reason", "exit_code"],
+      "additionalProperties": false
+    }
+  }
+}

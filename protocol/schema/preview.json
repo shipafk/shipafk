@@ -1,0 +1,54 @@
+{
+  "methods": {
+    "preview.ports": {
+      "description": "The ports a project's services listen on.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "port": {"type": "integer"},
+                "source": {"type": "string"},
+                "root": {"$ref": "common.json#/$defs/root"}
+              },
+              "required": ["port", "source"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["ports"],
+        "additionalProperties": false
+      }
+    },
+    "preview.dial": {
+      "description": "Open a tunnel to one of the project's listed ports.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "port": {"type": "integer"}},
+        "required": ["project_id", "port"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"tunnel": {"$ref": "common.json#/$defs/tunnel_id"}},
+        "required": ["tunnel"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

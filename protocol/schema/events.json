@@ -1,0 +1,146 @@
+{
+  "events": {
+    "session.updated": {
+      "type": "object",
+      "properties": {
+        "session_id": {"$ref": "common.json#/$defs/session_id"},
+        "state": {"$ref": "session.json#/$defs/session_state"},
+        "updated_at": {"$ref": "common.json#/$defs/time_ms"}
+      },
+      "required": ["session_id", "state", "updated_at"],
+      "additionalProperties": false
+    },
+    "session.event": {"$ref": "event-kinds.json#/$defs/session_event"},
+    "approval.requested": {
+      "type": "object",
+      "properties": {
+        "approval_id": {"$ref": "common.json#/$defs/ulid"},
+        "session_id": {"$ref": "common.json#/$defs/session_id"},
+        "tool": {"type": "string"},
+        "input": {"type": "object", "additionalProperties": {}},
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"label": {"type": "string"}, "index": {"type": "integer"}},
+            "required": ["label", "index"],
+            "additionalProperties": false
+          }
+        },
+        "cwd": {"type": "string"}
+      },
+      "required": ["approval_id", "session_id", "tool", "input", "suggestions", "cwd"],
+      "additionalProperties": false
+    },
+    "approval.resolved": {
+      "type": "object",
+      "properties": {
+        "approval_id": {"$ref": "common.json#/$defs/ulid"},
+        "state": {"enum": ["allowed", "denied", "deferred", "expired"]},
+        "by_device": {"type": ["string", "null"]}
+      },
+      "required": ["approval_id", "state", "by_device"],
+      "additionalProperties": false
+    },
+    "landing.updated": {
+      "type": "object",
+      "properties": {
+        "landing_id": {"$ref": "common.json#/$defs/ulid"},
+        "state": {"$ref": "landing.json#/$defs/landing_state"},
+        "detail": {"type": "object", "additionalProperties": {}}
+      },
+      "required": ["landing_id", "state", "detail"],
+      "additionalProperties": false
+    },
+    "job.progress": {
+      "type": "object",
+      "properties": {
+        "job_id": {"$ref": "common.json#/$defs/ulid"},
+        "phase": {"type": "string"},
+        "pct": {"type": ["integer", "null"]},
+        "message": {"type": ["string", "null"]},
+        "state": {"enum": ["running", "succeeded", "failed"]},
+        "error": {"type": ["string", "null"]}
+      },
+      "required": ["job_id", "phase", "pct", "message", "state", "error"],
+      "additionalProperties": false
+    },
+    "action.finished": {
+      "type": "object",
+      "properties": {
+        "run_id": {"$ref": "common.json#/$defs/ulid"},
+        "state": {"enum": ["succeeded", "failed", "cancelled"]},
+        "exit_code": {"type": ["integer", "null"]}
+      },
+      "required": ["run_id", "state", "exit_code"],
+      "additionalProperties": false
+    },
+    "service.updated": {
+      "type": "object",
+      "properties": {
+        "service_id": {"$ref": "common.json#/$defs/ulid"},
+        "state": {"enum": ["running", "stopped", "crashed"]},
+        "restarts": {"type": "integer"}
+      },
+      "required": ["service_id", "state", "restarts"],
+      "additionalProperties": false
+    },
+    "integration.updated": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"},
+        "status": {"$ref": "integration.json#/$defs/integration_status"},
+        "identity": {"type": ["string", "null"]}
+      },
+      "required": ["id", "status", "identity"],
+      "additionalProperties": false
+    },
+    "member.updated": {
+      "type": "object",
+      "properties": {
+        "member_id": {"$ref": "common.json#/$defs/ulid"},
+        "display_name": {"$ref": "common.json#/$defs/display_name"},
+        "role": {"$ref": "common.json#/$defs/role"},
+        "project_ids": {"type": "array", "items": {"$ref": "common.json#/$defs/ulid"}},
+        "removed": {"type": "boolean"}
+      },
+      "required": ["member_id", "display_name", "role", "project_ids", "removed"],
+      "additionalProperties": false
+    },
+    "device.revoked": {
+      "type": "object",
+      "properties": {
+        "device_id": {"$ref": "common.json#/$defs/ulid"},
+        "member_id": {"$ref": "common.json#/$defs/ulid"},
+        "by": {"$ref": "common.json#/$defs/display_name"}
+      },
+      "required": ["device_id", "member_id", "by"],
+      "additionalProperties": false
+    },
+    "server.notice": {
+      "type": "object",
+      "properties": {
+        "notice": {"enum": ["update_available", "disk_low"]},
+        "version": {"type": "string"},
+        "disk_used": {"type": "integer"},
+        "disk_total": {"type": "integer"}
+      },
+      "required": ["notice"],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {"notice": {"const": "update_available"}, "version": {"type": "string"}},
+          "required": ["notice", "version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"notice": {"const": "disk_low"}, "disk_used": {"type": "integer"}, "disk_total": {"type": "integer"}},
+          "required": ["notice", "disk_used", "disk_total"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}

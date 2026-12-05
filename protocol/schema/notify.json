@@ -1,0 +1,61 @@
+{
+  "$defs": {
+    "notify_settings": {
+      "type": "object",
+      "properties": {
+        "categories": {
+          "type": "object",
+          "properties": {
+            "approval": {"type": "boolean"},
+            "needs_input": {"type": "boolean"},
+            "finished": {"type": "boolean"},
+            "failed": {"type": "boolean"},
+            "landing": {"type": "boolean"},
+            "action": {"type": "boolean"},
+            "agent_auth": {"type": "boolean"},
+            "member": {"type": "boolean"}
+          },
+          "required": ["approval", "needs_input", "finished", "failed", "landing", "action", "agent_auth", "member"],
+          "additionalProperties": false
+        },
+        "quiet": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "from": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+                "to": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+              },
+              "required": ["from", "to"],
+              "additionalProperties": false
+            },
+            {"type": "null"}
+          ]
+        },
+        "lock_screen_actions": {"type": "boolean"},
+        "tz": {"type": "string"}
+      },
+      "required": ["categories", "quiet", "lock_screen_actions", "tz"],
+      "additionalProperties": false,
+      "description": "Notification settings of the calling device; quiet hours are local times in the IANA zone tz."
+    }
+  },
+  "methods": {
+    "notify.settings.get": {
+      "description": "The calling device's notification settings.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {"$ref": "#/$defs/notify_settings"}
+    },
+    "notify.settings.set": {
+      "description": "Replace the calling device's notification settings.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"$ref": "#/$defs/notify_settings"},
+      "result": {"type": "object", "additionalProperties": false}
+    }
+  }
+}

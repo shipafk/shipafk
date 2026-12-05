@@ -1,0 +1,124 @@
+{
+  "$defs": {
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "common.json#/$defs/ulid"},
+        "kind": {"enum": ["shell", "agent", "login", "action", "service"]},
+        "title": {"type": "string"},
+        "state": {"enum": ["running", "exited"]},
+        "member_id": {"$ref": "common.json#/$defs/ulid"},
+        "project_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
+        "shell": {"type": ["string", "null"]},
+        "cols": {"type": "integer"},
+        "rows": {"type": "integer"},
+        "exit_code": {"type": ["integer", "null"]},
+        "created_at": {"$ref": "common.json#/$defs/time_ms"},
+        "exited_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]}
+      },
+      "required": [
+        "id", "kind", "title", "state", "member_id", "project_id", "shell", "cols", "rows", "exit_code",
+        "created_at", "exited_at"
+      ],
+      "additionalProperties": false,
+      "description": "A terminal; project_id is null for a login terminal and shell is null for the default shell."
+    }
+  },
+  "methods": {
+    "terminal.list": {
+      "description": "Terminals of a project that the calling member may see.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"terminals": {"type": "array", "items": {"$ref": "#/$defs/terminal"}}},
+        "required": ["terminals"],
+        "additionalProperties": false
+      }
+    },
+    "terminal.open": {
+      "description": "Open a shell terminal in a project root; a null shell is the project or OS default.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "shell": {"type": ["string", "null"]},
+          "cols": {"type": "integer"},
+          "rows": {"type": "integer"}
+        },
+        "required": ["project_id", "root", "shell", "cols", "rows"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"terminal_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["terminal_id"],
+        "additionalProperties": false
+      }
+    },
+    "terminal.attach": {
+      "description": "Attach to a terminal; replay asks for its buffered output first. A viewer attaches read-only.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "terminal_id": {"$ref": "common.json#/$defs/ulid"},
+          "cols": {"type": "integer"},
+          "rows": {"type": "integer"},
+          "replay": {"type": "boolean"}
+        },
+        "required": ["terminal_id", "cols", "rows", "replay"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"replay_bytes": {"type": "integer"}},
+        "required": ["replay_bytes"],
+        "additionalProperties": false
+      }
+    },
+    "terminal.resize": {
+      "description": "Resize a terminal.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "terminal_id": {"$ref": "common.json#/$defs/ulid"},
+          "cols": {"type": "integer"},
+          "rows": {"type": "integer"}
+        },
+        "required": ["terminal_id", "cols", "rows"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "terminal.close": {
+      "description": "Close a terminal and end its process.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"terminal_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["terminal_id"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    }
+  }
+}

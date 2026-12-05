@@ -1,0 +1,141 @@
+{
+  "$defs": {
+    "integration_status": {"enum": ["missing", "installed", "connected", "error"], "description": "An integration's state."},
+    "integration_scope": {
+      "enum": ["server", "member"],
+      "description": "Whether an integration is connected for the server or for a member."
+    },
+    "integration": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "status": {"$ref": "#/$defs/integration_status"},
+        "identity": {"type": ["string", "null"]},
+        "installed": {"type": ["string", "null"]},
+        "scope": {"$ref": "#/$defs/integration_scope"},
+        "detail": {"type": ["string", "null"]},
+        "checked_at": {"$ref": "common.json#/$defs/time_ms"}
+      },
+      "required": ["id", "name", "status", "identity", "installed", "scope", "detail", "checked_at"],
+      "additionalProperties": false,
+      "description": "One integration for one scope."
+    }
+  },
+  "methods": {
+    "integration.list": {
+      "description": "The integrations and their state.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"integrations": {"type": "array", "items": {"$ref": "#/$defs/integration"}}},
+        "required": ["integrations"],
+        "additionalProperties": false
+      }
+    },
+    "integration.install": {
+      "description": "Open a terminal that installs an integration's tool.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"terminal_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["terminal_id"],
+        "additionalProperties": false
+      }
+    },
+    "integration.connect.start": {
+      "description": "Begin connecting: a terminal to sign in, or fields to fill.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "method": {"type": "string"}},
+        "required": ["id", "method"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "terminal_id": {"$ref": "common.json#/$defs/ulid"},
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"key": {"type": "string"}, "label": {"type": "string"}, "secret": {"type": "boolean"}},
+              "required": ["key", "label", "secret"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {"terminal_id": {"$ref": "common.json#/$defs/ulid"}},
+            "required": ["terminal_id"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "fields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {"key": {"type": "string"}, "label": {"type": "string"}, "secret": {"type": "boolean"}},
+                  "required": ["key", "label", "secret"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["fields"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "integration.connect.submit": {
+      "description": "Submit the connect fields; needs a fresh proof.",
+      "x-min-role": "member",
+      "x-proof": "always",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "method": {"type": "string"},
+          "values": {"type": "object", "additionalProperties": {"type": "string"}},
+          "scope": {"$ref": "#/$defs/integration_scope"}
+        },
+        "required": ["id", "method", "values", "scope"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"status": {"$ref": "#/$defs/integration_status"}},
+        "required": ["status"],
+        "additionalProperties": false
+      }
+    },
+    "integration.disconnect": {
+      "description": "Disconnect an integration for one scope.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "scope": {"$ref": "#/$defs/integration_scope"}},
+        "required": ["id", "scope"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    }
+  }
+}

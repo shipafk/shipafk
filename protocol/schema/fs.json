@@ -1,0 +1,252 @@
+{
+  "methods": {
+    "fs.list": {
+      "description": "List one folder, at most 5,000 entries; truncated is true when more exist. An empty path is the root folder.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"}
+        },
+        "required": ["project_id", "root", "path"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "type": {"enum": ["file", "dir", "symlink"]},
+                "size": {"type": "integer"},
+                "mtime": {"$ref": "common.json#/$defs/time_ms"}
+              },
+              "required": ["name", "type", "size", "mtime"],
+              "additionalProperties": false
+            },
+            "maxItems": 5000
+          },
+          "truncated": {"type": "boolean"}
+        },
+        "required": ["entries", "truncated"],
+        "additionalProperties": false
+      }
+    },
+    "fs.read": {
+      "description": "Read a file: small text inline with its etag, anything else as a blob to download.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"}
+        },
+        "required": ["project_id", "root", "path"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "encoding": {"enum": ["utf8"]},
+          "content": {"type": "string"},
+          "etag": {"$ref": "common.json#/$defs/etag"},
+          "blob": {"$ref": "common.json#/$defs/blob_id"},
+          "size": {"type": "integer"}
+        },
+        "required": ["etag"],
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "encoding": {"enum": ["utf8"]},
+              "content": {"type": "string"},
+              "etag": {"$ref": "common.json#/$defs/etag"}
+            },
+            "required": ["encoding", "content", "etag"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "blob": {"$ref": "common.json#/$defs/blob_id"},
+              "size": {"type": "integer"},
+              "etag": {"$ref": "common.json#/$defs/etag"}
+            },
+            "required": ["blob", "size", "etag"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "fs.write": {
+      "description": "Write a file; if_match is the etag the caller read, or null to create a file that must not exist yet.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"},
+          "content": {"type": "string"},
+          "if_match": {"oneOf": [{"$ref": "common.json#/$defs/etag"}, {"type": "null"}]}
+        },
+        "required": ["project_id", "root", "path", "content", "if_match"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"etag": {"$ref": "common.json#/$defs/etag"}},
+        "required": ["etag"],
+        "additionalProperties": false
+      }
+    },
+    "fs.mkdir": {
+      "description": "Create a folder.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"}
+        },
+        "required": ["project_id", "root", "path"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "fs.rename": {
+      "description": "Rename or move a file or folder inside the root.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"},
+          "to": {"type": "string"}
+        },
+        "required": ["project_id", "root", "path", "to"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "fs.delete": {
+      "description": "Delete a file or folder.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"}
+        },
+        "required": ["project_id", "root", "path"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "fs.search": {
+      "description": "Search file names or file content, at most 200 matches; content matches carry line and text.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "query": {"type": "string"},
+          "mode": {"enum": ["name", "content"]},
+          "limit": {"type": "integer", "maximum": 200}
+        },
+        "required": ["project_id", "root", "query", "mode", "limit"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "matches": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {"path": {"type": "string"}, "line": {"type": "integer"}, "text": {"type": "string"}},
+              "required": ["path"],
+              "additionalProperties": false
+            },
+            "maxItems": 200
+          },
+          "truncated": {"type": "boolean"}
+        },
+        "required": ["matches", "truncated"],
+        "additionalProperties": false
+      }
+    },
+    "fs.upload.begin": {
+      "description": "Open an upload channel for a file of at most 2 GiB; offset resumes an interrupted upload.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"},
+          "size": {"type": "integer", "maximum": 2147483648},
+          "offset": {"type": "integer"}
+        },
+        "required": ["project_id", "root", "path", "size", "offset"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"upload": {"$ref": "common.json#/$defs/upload_id"}},
+        "required": ["upload"],
+        "additionalProperties": false
+      }
+    },
+    "fs.download.begin": {
+      "description": "Open a download channel for a file; offset resumes an interrupted download.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "path": {"type": "string"},
+          "offset": {"type": "integer"}
+        },
+        "required": ["project_id", "root", "path", "offset"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"download": {"$ref": "common.json#/$defs/download_id"}, "size": {"type": "integer"}},
+        "required": ["download", "size"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

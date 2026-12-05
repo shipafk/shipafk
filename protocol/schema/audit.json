@@ -1,0 +1,45 @@
+{
+  "methods": {
+    "audit.list": {
+      "description": "Audit log entries, newest first; before_id pages backwards, and member_id, action and before_ts narrow the list.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "before_id": {"type": ["integer", "null"]},
+          "limit": {"type": "integer"},
+          "member_id": {"$ref": "common.json#/$defs/ulid"},
+          "action": {"type": "string"},
+          "before_ts": {"$ref": "common.json#/$defs/time_ms"}
+        },
+        "required": ["before_id", "limit"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {"type": "integer"},
+                "ts": {"$ref": "common.json#/$defs/time_ms"},
+                "member": {"oneOf": [{"$ref": "common.json#/$defs/display_name"}, {"type": "null"}]},
+                "device": {"type": ["string", "null"]},
+                "action": {"type": "string"},
+                "target": {"type": ["string", "null"]}
+              },
+              "required": ["id", "ts", "member", "device", "action", "target"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["entries"],
+        "additionalProperties": false
+      }
+    }
+  }
+}

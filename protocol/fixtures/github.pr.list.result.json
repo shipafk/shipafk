@@ -1,0 +1,1 @@
+{"pull_requests":[{"number":42,"title":"Add rate limiter","state":"open","head":"example/rate-limiter-7f3a","base":"main","author":"asha","url":"https://github.com/acme/api/pull/42"},{"number":41,"title":"Fix flaky test","state":"merged","head":"example/fix-flaky-1c2d","base":"main","author":"ben","url":"https://github.com/acme/api/pull/41"}]}
