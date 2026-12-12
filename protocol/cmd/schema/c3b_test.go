@@ -52,7 +52,7 @@ fs.delete member never project
 fs.search viewer never project
 fs.upload.begin member never project
 fs.download.begin viewer never project
-terminal.list member never project
+terminal.list member never server
 terminal.open member never project
 terminal.attach viewer never server
 terminal.resize member never server
@@ -101,6 +101,7 @@ github.pr.merge member never project
 github.runs.list viewer never project
 github.runs.get viewer never project
 github.runs.rerun member never project
+github.repos.list member never server
 env.files member never project
 env.get member never project
 env.reveal member always project
@@ -377,7 +378,8 @@ func c3bMethodField(e c3bEntry, key string) string {
 
 // ---- tests ----
 
-// The table itself: 116 methods in 22 namespaces, no name twice.
+// The table itself: 117 methods in 22 namespaces, no name twice (116 plus the
+// S13 GitHub repository list; terminal.list is server scope since S13).
 func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 	rows := c3bRows(t)
 	seen := map[string]bool{}
@@ -389,8 +391,8 @@ func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 		seen[r.name] = true
 		ns[c3bFile(r.name)] = true
 	}
-	if len(rows) != 116 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
-		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 116, 22, 12, 19",
+	if len(rows) != 117 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
+		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 117, 22, 12, 19",
 			len(rows), len(ns), len(c3bEvents), len(c3bKinds))
 	}
 }
@@ -415,7 +417,7 @@ func TestF02_M0_c3b_schema_files(t *testing.T) {
 	c3bDiff(t, "schema files", got, want)
 }
 
-// Rule 1: the set of method names is the 116 rows.
+// Rule 1: the set of method names is the 117 rows.
 func TestF02_M0_c3b_method_set(t *testing.T) {
 	tr := c3bLoad(t)
 	var want []string

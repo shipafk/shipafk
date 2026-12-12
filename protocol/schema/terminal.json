@@ -26,13 +26,13 @@
   },
   "methods": {
     "terminal.list": {
-      "description": "Terminals of a project that the calling member may see.",
+      "description": "Terminals that the calling member may see: those of one project, or with a null project_id every one, login terminals included.",
       "x-min-role": "member",
       "x-proof": "never",
-      "x-scope": "project",
+      "x-scope": "server",
       "params": {
         "type": "object",
-        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "properties": {"project_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]}},
         "required": ["project_id"],
         "additionalProperties": false
       },

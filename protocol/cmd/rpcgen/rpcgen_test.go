@@ -238,3 +238,21 @@ func TestF27_B_makeProductRunsRpcgen(t *testing.T) {
 		t.Errorf("make product runs rpcgen after its git diff check")
 	}
 }
+
+// S13: the generator output carries the two rows the addendum changes. The
+// committed file must equal this output (TestF27_B_generatedFileFresh), so a
+// builder who forgets make product fails there; this test pins the content.
+func TestF10_S13_generatedTableHasTheAddendumRows(t *testing.T) {
+	got := string(generate(t))
+	for _, c := range []struct{ name, want string }{
+		{"terminal.list", `{Name: "terminal.list", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer}`},
+		{"github.repos.list", `{Name: "github.repos.list", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer}`},
+	} {
+		if !strings.Contains(got, c.want) {
+			t.Errorf("generated table has no row %s", c.want)
+		}
+	}
+	if n := strings.Count(got, `{Name: "`); n != 117 {
+		t.Errorf("generated table has %d method rows, want 117", n)
+	}
+}

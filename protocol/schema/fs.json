@@ -1,7 +1,7 @@
 {
   "methods": {
     "fs.list": {
-      "description": "List one folder, at most 5,000 entries; truncated is true when more exist. An empty path is the root folder.",
+      "description": "List one folder, at most 5,000 entries; truncated is true when more exist. An empty path is the root folder. A result that does not fit one frame carries next_cursor; the next call passes it as cursor.",
       "x-min-role": "viewer",
       "x-proof": "never",
       "x-scope": "project",
@@ -10,7 +10,8 @@
         "properties": {
           "project_id": {"$ref": "common.json#/$defs/ulid"},
           "root": {"$ref": "common.json#/$defs/root"},
-          "path": {"type": "string"}
+          "path": {"type": "string"},
+          "cursor": {"type": "string", "description": "The next_cursor of the previous result; absent for the first page."}
         },
         "required": ["project_id", "root", "path"],
         "additionalProperties": false
@@ -33,7 +34,8 @@
             },
             "maxItems": 5000
           },
-          "truncated": {"type": "boolean"}
+          "truncated": {"type": "boolean"},
+          "next_cursor": {"type": "string", "description": "Present when more entries follow; opaque to the app."}
         },
         "required": ["entries", "truncated"],
         "additionalProperties": false
@@ -217,7 +219,7 @@
       "result": {"type": "object", "additionalProperties": false}
     },
     "fs.search": {
-      "description": "Search file names or file content, at most 200 matches; content matches carry line and text.",
+      "description": "Search file names or file content, at most 200 matches; content matches carry line and text. A result that does not fit one frame carries next_cursor; the next call passes it as cursor.",
       "x-min-role": "viewer",
       "x-proof": "never",
       "x-scope": "project",
@@ -228,7 +230,8 @@
           "root": {"$ref": "common.json#/$defs/root"},
           "query": {"type": "string"},
           "mode": {"enum": ["name", "content"]},
-          "limit": {"type": "integer", "maximum": 200}
+          "limit": {"type": "integer", "maximum": 200},
+          "cursor": {"type": "string", "description": "The next_cursor of the previous result; absent for the first page."}
         },
         "required": ["project_id", "root", "query", "mode", "limit"],
         "additionalProperties": false
@@ -246,7 +249,8 @@
             },
             "maxItems": 200
           },
-          "truncated": {"type": "boolean"}
+          "truncated": {"type": "boolean"},
+          "next_cursor": {"type": "string", "description": "Present when more matches follow; opaque to the app."}
         },
         "required": ["matches", "truncated"],
         "additionalProperties": false
@@ -271,13 +275,16 @@
       },
       "result": {
         "type": "object",
-        "properties": {"upload": {"$ref": "common.json#/$defs/upload_id"}},
+        "properties": {
+          "upload": {"$ref": "common.json#/$defs/upload_id"},
+          "offset": {"type": "integer", "minimum": 0, "description": "Bytes already durable for this upload; the app sends the rest from here. Absent counts as 0."}
+        },
         "required": ["upload"],
         "additionalProperties": false
       }
     },
     "fs.download.begin": {
-      "description": "Open a download channel for a file; offset resumes an interrupted download.",
+      "description": "Open a download channel for a file; offset resumes an interrupted download. The result carries the file's etag; an app that resumes compares it with the etag it stored and starts over when the file changed.",
       "x-min-role": "viewer",
       "x-proof": "never",
       "x-scope": "project",
@@ -294,7 +301,11 @@
       },
       "result": {
         "type": "object",
-        "properties": {"download": {"$ref": "common.json#/$defs/download_id"}, "size": {"type": "integer"}},
+        "properties": {
+          "download": {"$ref": "common.json#/$defs/download_id"},
+          "size": {"type": "integer"},
+          "etag": {"$ref": "common.json#/$defs/etag"}
+        },
         "required": ["download", "size"],
         "additionalProperties": false
       }

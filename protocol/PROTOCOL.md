@@ -286,7 +286,7 @@ JSON-RPC 2.0, one message per DATA frame on channel 0; a message never spans fra
 - Request members: `jsonrpc` `"2.0"`; `id` an integer 0 to 9,007,199,254,740,991, unique among the app's requests in flight; `method`; `params` always present and always an object (`{}` when empty); `proof` (section 6.3) only on requests that carry one. No other members.
 - `result` is always an object. Responses may arrive in any order and interleave with notifications.
 - Batches (a JSON array) are not supported.
-- Large results are paged or moved to a `blob` channel (SPEC 6.1).
+- Large results are paged or moved to a `blob` channel (SPEC 6.1). A paged method (`fs.list`, `fs.search`) takes an optional `cursor` and returns `next_cursor` while more results follow; the cursor is an opaque string the app passes back unchanged and the last page carries none.
 
 ### 6.2 Errors
 
@@ -528,7 +528,7 @@ One case, `env_reveal`: method `env.reveal`; P = `{"project_id":"01J000000000000
   "signed": hex, "certificate": hex, "tampered": hex}]}
 ```
 
-One case, `device`: `device_id` is the device id constant; keys from labels `device/server_sign`, `device/noise`, `device/sign` and `device/proof`. `signed` is the section 2.4 signed bytes and `certificate` the 305-byte certificate; Ed25519 is deterministic, so implementations reproduce both byte-exact and verify `certificate` against `server_sign_public`. `tampered` is `certificate` with the byte at offset 27 XORed with `0x01`, and must fail verification.
+One case, `device`: `device_id` is the device id constant; keys from labels `device/server_sign`, `device/noise`, `device/sign` and `device/proof`. `signed` is the section 2.4 signed bytes and `certificate` the 305-byte certificate. Implementations verify `certificate` against `server_sign_public` and rebuild `signed` and the body (certificate bytes 0 to 240) byte-exact; reproducing the 64-byte Ed25519 signature (bytes 241 to 304) is required only of an implementation whose Ed25519 signing is deterministic (Go), because some platform libraries randomise it, and an implementation that signs itself never compares its signature with the vector. `tampered` is `certificate` with the byte at offset 27 XORed with `0x01`, and must fail verification.
 
 `relay.json`:
 
@@ -610,6 +610,11 @@ D-23 delegated A-18, A-21 and A-22 to this document. "Owner approved 2026-12-05"
 - **RELAY-MULTI (owner approved 2026-12-12, D-52):** a daemon keeps a control socket to every configured relay URL, the pairing string lists them, and the app tries them in order; relay instances share no state (sections 2.5, 10).
 - **RELAY-FAIRUSE (owner approved 2026-12-12, D-52; changes SPEC 6.1):** over the fair-use allowance the relay throttles instead of closing; 4403 is reserved and never sent in version 1; `connected` carries the additive `throttled` member (section 10.2).
 - **PUSH-WIRE (owner approved 2026-12-12, D-52; adds to the push gateway endpoints and F-08):** push gateway requests are signed over `push/1`, `0x00` and length-prefixed fields led by the request line, with `ts` within 5 minutes and no replay; `DELETE /v1/registrations/{id}` carries a JSON body naming its signer in `by`; other rule breaks answer `400`; `sealed` is HPKE base mode, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305, to the device Noise key with an AAD of `server_id` and that key, plaintext `{title, body, ids}`; additive `kind` `alert`|`withdraw` with `collapse` = the approval id (section 11).
+- **TERMINAL-LIST (owner approved 2026-12-12, D-52; changes SPEC 6.2):** `terminal.list` takes `project_id` as a ULID or `null`; `null` lists every terminal the caller may see, login terminals of the caller included; the method is `x-scope` `server` and the handler filters by what the caller may see (sections 6.3, 7).
+- **FS-LIST-FRAME (owner approved 2026-12-12, D-52; adds to SPEC 6.2):** `fs.list` and `fs.search` take an optional `cursor` and return an optional `next_cursor`, so a result that does not fit one control frame is paged (section 6.1).
+- **FS-RESUME (owner approved 2026-12-12, D-52; adds to SPEC 6.2):** the `fs.upload.begin` result carries an optional `offset`, the bytes already durable for that upload, from which the app sends the rest (absent counts as 0); the `fs.download.begin` result carries an optional `etag` in the `fs.read` form, which the app compares with the etag it stored before it resumes.
+- **GITHUB-PICKER (owner approved 2026-12-12, D-52; adds to SPEC 6.2):** one new method `github.repos.list` (`x-min-role` `member`, `x-proof` `never`, `x-scope` `server`) lists the repositories the calling member can clone through their own GitHub sign-in; the schemas then define 117 methods.
+- **APPS-SEC8 (owner approved 2026-12-12, D-52):** implementations verify `certificate.json` `certificate` and rebuild `signed` and the body byte-exact; only an implementation with deterministic Ed25519 signing must reproduce the signature (section 8). No vector byte changes.
 - **Vectors:** secrets are SHA-256 of `<case>/<key>` labels (the pairing secret takes the first 16 bytes); every other per-case value is a fixed constant in section 8; `server_sign_public` and `server_id` are added to the A-24 fields; `action` is added to `frames.json` (section 8).
 
 ## 10. Relay
