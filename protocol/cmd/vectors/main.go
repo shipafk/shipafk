@@ -26,7 +26,7 @@ import (
 const vectorDir = "protocol/vectors"
 
 var fileNames = []string{"handshake.json", "transport.json", "frames.json", "proof.json", "certificate.json",
-	"relay.json", "pairing.json"}
+	"relay.json", "pairing.json", pushFile}
 
 // Section 8 constants.
 const (
@@ -49,14 +49,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "vectors:", err)
 		os.Exit(1)
 	}
+	if *verify {
+		fmt.Println("vectors: " + pushFile + " sealed is decrypt-only (crypto/hpke takes no fixed ephemeral key): opened, not reproduced")
+	}
 }
 
 // Generate writes the vector files into dir, byte for byte the same on
-// every run.
+// every run. push.json keeps the sealed values of the push.json already in
+// dir while they open; into an empty dir it seals afresh (section 11.2).
 func Generate(dir string) error {
+	prev, _ := readPush(dir) // absent or unreadable: seal afresh
 	files, err := build(func(k *ecdsa.PrivateKey, digest []byte) ([]byte, error) {
 		return k.Sign(nil, digest, crypto.SHA256) // nil random: RFC 6979, deterministic
-	})
+	}, prev, true)
 	if err != nil {
 		return err
 	}
@@ -74,9 +79,13 @@ func Generate(dir string) error {
 // Verify recomputes every vector from the section 8 labels and constants,
 // decrypting each Noise message on both sides and requiring every negative
 // frame case to fail Decode with its action, and requires the files in dir to
-// equal the result byte for byte. The proof signature is verified, not
-// reproduced.
+// equal the result byte for byte. The proof signature, the P-256 push
+// signatures and the push sealed value are verified or opened, not reproduced.
 func Verify(dir string) error {
+	prev, err := readPush(dir)
+	if err != nil {
+		return err
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "proof.json"))
 	if err != nil {
 		return err
@@ -99,7 +108,7 @@ func Verify(dir string) error {
 			return nil, errors.New("proof.json: sig does not verify")
 		}
 		return sig, nil
-	})
+	}, prev, false)
 	if err != nil {
 		return err
 	}
@@ -118,8 +127,9 @@ func Verify(dir string) error {
 // signer returns the DER ECDSA signature for the proof vector.
 type signer func(k *ecdsa.PrivateKey, digest []byte) ([]byte, error)
 
-// build computes the vector files, keyed by name.
-func build(sign signer) (map[string][]byte, error) {
+// build computes the vector files, keyed by name; prev and fresh go to
+// pushVectors.
+func build(sign signer, prev map[string]pushVec, fresh bool) (map[string][]byte, error) {
 	hs, tx, err := noiseVectors()
 	if err != nil {
 		return nil, err
@@ -132,7 +142,7 @@ func build(sign signer) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	ce, err := certVector()
+	ce, err := certVector("device")
 	if err != nil {
 		return nil, err
 	}
@@ -140,11 +150,15 @@ func build(sign signer) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	pu, err := pushVectors(prev, fresh)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]byte{}
 	for name, vs := range map[string]any{
 		"handshake.json": hs, "transport.json": tx, "frames.json": fr,
 		"proof.json": []proofVec{pr}, "certificate.json": []certVec{ce},
-		"relay.json": []relayVec{relayVector()}, "pairing.json": pa,
+		"relay.json": []relayVec{relayVector()}, "pairing.json": pa, pushFile: pu,
 	} {
 		// No HTML escaping, so '&' in a pairing string stays literal; the
 		// five M0 files contain no '<', '>' or '&' and are unchanged by it.
@@ -238,19 +252,20 @@ type certVec struct {
 	Tampered         string `json:"tampered"`
 }
 
-// certVector builds the section 2.4 device certificate for case device.
-func certVector() (certVec, error) {
-	server := ed25519.NewKeyFromSeed(label("device", "server_sign"))
+// certVector builds the section 2.4 device certificate with the keys of the
+// named case (certificate.json uses case device).
+func certVector(name string) (certVec, error) {
+	server := ed25519.NewKeyFromSeed(label(name, "server_sign"))
 	serverPub := server.Public().(ed25519.PublicKey)
-	noiseKey, err := x25519Key("device", "noise")
+	noiseKey, err := x25519Key(name, "noise")
 	if err != nil {
 		return certVec{}, err
 	}
-	_, signPub, err := p256Public("device", "sign")
+	_, signPub, err := p256Public(name, "sign")
 	if err != nil {
 		return certVec{}, err
 	}
-	_, proofPub, err := p256Public("device", "proof")
+	_, proofPub, err := p256Public(name, "proof")
 	if err != nil {
 		return certVec{}, err
 	}
@@ -263,6 +278,6 @@ func certVector() (certVec, error) {
 	if len(cert) != 305 || ed25519.Verify(serverPub, signedOf(tampered[:241]), tampered[241:]) {
 		return certVec{}, errors.New("certificate: wrong length, or the tampered copy verifies")
 	}
-	return certVec{"device", hexOf(serverPub), idDevice, hexOf(noiseKey.Public), hexOf(signPub), hexOf(proofPub),
+	return certVec{name, hexOf(serverPub), idDevice, hexOf(noiseKey.Public), hexOf(signPub), hexOf(proofPub),
 		hexOf(signed), hexOf(cert), hexOf(tampered)}, nil
 }

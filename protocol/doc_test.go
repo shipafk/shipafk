@@ -464,3 +464,81 @@ func TestF02_A1_newFixturesAndVectorsNoBrandLiteral(t *testing.T) {
 		}
 	}
 }
+
+// Slice S11, protocol addendum B (PUSH-WIRE, D-52): the push wire section.
+func pushSection(t *testing.T) string {
+	t.Helper()
+	return section(t, "push wire", func(h string) bool { return strings.Contains(h, "push") })
+}
+
+func mustContainOne(t *testing.T, where, text string, alts ...string) {
+	t.Helper()
+	for _, s := range alts {
+		if strings.Contains(text, s) {
+			return
+		}
+	}
+	t.Errorf("%s contains none of %q", where, alts)
+}
+
+// F-08 AC5: signed bytes of the three endpoints, the push domain prefix, the
+// ts window (5 minutes) and the replay rule.
+func TestF08_A5_docPushSigningSection(t *testing.T) {
+	sec := pushSection(t)
+	mustContain(t, "push section", sec, "`push/1`", "707573682f31", "0x00", "Ed25519",
+		"POST /v1/registrations", "DELETE /v1/registrations/{id}", "POST /v1/push", "ts", "replay", "push.json")
+	mustContainOne(t, "push section (ts window)", sec, "5 minutes", "300 s", "300,000 ms", "300000 ms")
+}
+
+// F-08 AC3: sealed is HPKE base mode to the device Noise key, plaintext
+// {title, body, ids}, AAD binding server_id and the device key, a size cap,
+// and the HPKE implementation named.
+func TestF08_A3_docPushSealedSection(t *testing.T) {
+	sec := pushSection(t)
+	mustContain(t, "push section", sec, "sealed", "RFC 9180", "X25519", "HKDF-SHA256", "ChaCha20-Poly1305",
+		"title", "body", "ids", "AAD", "server_id", "Noise")
+	mustContainOne(t, "push section (HPKE implementation)", sec, "crypto/hpke", "golang.org/x/crypto")
+}
+
+// F-08 AC2: the additive withdraw field.
+func TestF08_A2_docPushWithdrawField(t *testing.T) {
+	mustContain(t, "push section", pushSection(t), "kind", "alert", "withdraw", "collapse")
+}
+
+// S09 nit: PROTOCOL.md cited SPEC 6.5 for the push/1 prefix, which SPEC never
+// contains; the citation must name the PROTOCOL.md push section instead.
+func TestF08_A5_docPushPrefixNotCitedToSpec(t *testing.T) {
+	for i, l := range strings.Split(doc(t), "\n") {
+		if strings.Contains(l, "push/1") && strings.Contains(l, "SPEC 6.5") {
+			t.Errorf("PROTOCOL.md line %d cites SPEC 6.5 for push/1", i+1)
+		}
+	}
+}
+
+func TestF08_A5_docPushVectorAndDecisionRecorded(t *testing.T) {
+	sec := section(t, "vector file format", func(h string) bool { return strings.HasPrefix(h, "## ") && strings.Contains(h, "vector") })
+	mustContain(t, "vector section", sec, "push.json")
+	dec := section(t, "decisions", func(h string) bool { return strings.HasPrefix(h, "## ") && strings.Contains(h, "decisions") })
+	mustContain(t, "decisions section", dec, "PUSH-WIRE")
+}
+
+func TestF08_A3_pushVectorNoBrandLiteral(t *testing.T) {
+	raw, err := os.ReadFile("../product/product.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct{ Name, Slug string }
+	if err := json.Unmarshal(raw, &p); err != nil || p.Name == "" || p.Slug == "" {
+		t.Fatalf("product.json name or slug missing: %v", err)
+	}
+	b, err := os.ReadFile("vectors/push.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	low := strings.ToLower(string(b))
+	for _, lit := range []string{p.Name, p.Slug, "out" + "post"} {
+		if strings.Contains(low, strings.ToLower(lit)) {
+			t.Errorf("vectors/push.json contains the brand literal %q", lit)
+		}
+	}
+}

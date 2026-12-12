@@ -22,8 +22,8 @@ import (
 
 var newVectorFiles = []string{"relay.json", "pairing.json"}
 
-// allVectorFiles is every file Generate writes after S09.
-var allVectorFiles = slices.Concat(vectorFiles, newVectorFiles)
+// allVectorFiles is every file Generate writes after S11 (push.json, s11_test.go).
+var allVectorFiles = slices.Concat(vectorFiles, newVectorFiles, []string{s11PushFile})
 
 // The five M0 files at commit ad6f22a. They never change (APPS-FREEZE).
 var frozenVectorSHA256 = map[string]string{
@@ -134,7 +134,7 @@ func TestF02_A1_existingVectorFilesFrozen(t *testing.T) {
 	}
 }
 
-func TestF02_A1_generateWritesExactlySevenFiles(t *testing.T) {
+func TestF02_A1_generateWritesExactlyEightFiles(t *testing.T) {
 	entries, err := os.ReadDir(gen(t))
 	if err != nil {
 		t.Fatal(err)
