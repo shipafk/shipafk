@@ -1,8 +1,12 @@
-package main
-
-// A stdlib-only validator for the JSON Schema keyword subset of PROTOCOL.md
-// section 7, and the fixture check built on it.
+// Package jsonschema is a stdlib-only validator for the JSON Schema keyword
+// subset of PROTOCOL.md section 7, and the fixture check built on it. The
+// schemas are loaded from any fs.FS; protocol.Schemas embeds the real ones.
 //
+// Validate sees untrusted input (handshake.init arrives before authentication),
+// so it refuses documents over maxDocBytes or nested deeper than maxDepth
+// before decoding them; both limits are far above any real document.
+package jsonschema
+
 // ponytail: duplicate member names in a document are not detected (the last
 // one wins), and patterns are only checked to be valid RE2, not to read the
 // same in ECMA-262. Add both checks if a fixture or schema ever needs them.
@@ -48,12 +52,22 @@ type node struct {
 	min, max                           *big.Rat
 }
 
-// schemaSet is every schema file of a directory, by validation target:
+// Set is every schema of one directory, by validation target:
 // "<method>.params", "<method>.result", "<event>.params", "<kind>.payload"
 // and "<message>.payload".
-type schemaSet struct {
-	targets map[string]*node
+type Set struct {
+	targets         map[string]*node
+	methods, events []string // sorted
 }
+
+const (
+	// maxDocBytes is one frame payload (PROTOCOL.md section 5): a JSON-RPC
+	// message never spans frames.
+	maxDocBytes = 65514
+	// maxDepth is the deepest nesting of objects and arrays a document may
+	// have; the deepest real one has 9.
+	maxDepth = 32
+)
 
 var (
 	typeNames = map[string]bool{"object": true, "array": true, "string": true, "integer": true, "number": true, "boolean": true, "null": true}
@@ -99,6 +113,8 @@ type loader struct {
 	reg     map[string]*node  // "file#/pointer" -> schema
 	refs    []*node           // every node with a $ref
 	names   map[string]string // method, event, kind and message names -> where defined
+	methods []string
+	events  []string
 	targets map[string]*node
 	objects map[string]*node // method params and result schemas, which must be objects
 	errs    []error
@@ -108,9 +124,24 @@ func (l *loader) errf(file, loc, format string, a ...any) {
 	l.errs = append(l.errs, fmt.Errorf("%s#%s: %s", file, loc, fmt.Sprintf(format, a...)))
 }
 
-// loadSchemas reads and checks every *.json file of dir, reporting every problem.
-func loadSchemas(dir string) (*schemaSet, error) {
-	ents, err := os.ReadDir(dir)
+// loadSchemas is Load for a directory on disk; an unreadable directory is
+// reported by its own path.
+func loadSchemas(dir string) (*Set, error) {
+	if _, err := os.ReadDir(dir); err != nil {
+		return nil, err
+	}
+	set, err := Load(os.DirFS(dir))
+	// DirFS reports a bare file name; the command line names the whole path.
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		pe.Path = filepath.Join(dir, pe.Path)
+	}
+	return set, err
+}
+
+// Load compiles every *.json file at the root of fsys and reports every problem.
+func Load(fsys fs.FS) (*Set, error) {
+	ents, err := fs.ReadDir(fsys, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +150,7 @@ func loadSchemas(dir string) (*schemaSet, error) {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := fs.ReadFile(fsys, e.Name())
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +171,9 @@ func loadSchemas(dir string) (*schemaSet, error) {
 	if len(l.errs) > 0 {
 		return nil, errors.Join(l.errs...)
 	}
-	return &schemaSet{targets: l.targets}, nil
+	slices.Sort(l.methods)
+	slices.Sort(l.events)
+	return &Set{targets: l.targets, methods: l.methods, events: l.events}, nil
 }
 
 func (l *loader) file(file string, top map[string]any) {
@@ -165,8 +198,10 @@ func (l *loader) file(file string, top map[string]any) {
 			case "$defs":
 				l.schema(file, loc, body[name])
 			case "methods":
+				l.methods = append(l.methods, name)
 				l.method(file, name, body[name])
 			case "events":
+				l.events = append(l.events, name)
 				l.targets[name+".params"] = l.schema(file, loc, body[name])
 			default:
 				l.targets[name+".payload"] = l.schema(file, loc, body[name])
@@ -408,17 +443,54 @@ func (l *loader) checkObjects() {
 
 // ---- validating ----
 
-// validate checks one JSON document against the schema named by target.
-func (s *schemaSet) validate(target string, doc []byte) error {
-	n, ok := s.targets[target]
+// Methods returns the sorted names of the methods the set defines.
+func (s *Set) Methods() []string { return slices.Clone(s.methods) }
+
+// Events returns the sorted names of the events the set defines.
+func (s *Set) Events() []string { return slices.Clone(s.events) }
+
+// Validate checks one JSON document against the schema named by def:
+// "<method>.params", "<method>.result", "<event>.params", "<kind>.payload" or
+// "<message>.payload". It never panics on hostile input.
+func (s *Set) Validate(def string, doc []byte) error {
+	n, ok := s.targets[def]
 	if !ok {
-		return fmt.Errorf("unknown target %q", target)
+		return fmt.Errorf("unknown target %q", def)
+	}
+	if err := checkLimits(doc); err != nil {
+		return err
 	}
 	v, err := parse(doc)
 	if err != nil {
 		return err
 	}
 	return n.check(v, "")
+}
+
+// checkLimits refuses a document that is too large or nested too deeply, with a
+// single pass over the bytes that allocates nothing and does not recurse. It
+// does not otherwise judge the document: unbalanced brackets only count.
+func checkLimits(doc []byte) error {
+	if len(doc) > maxDocBytes {
+		return fmt.Errorf("document is %d bytes, over the %d byte limit", len(doc), maxDocBytes)
+	}
+	depth, inString := 0, false
+	for i := 0; i < len(doc); i++ {
+		switch c := doc[i]; {
+		case inString && c == '\\':
+			i++
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '{' || c == '[':
+			if depth++; depth > maxDepth {
+				return fmt.Errorf("document is nested deeper than %d levels", maxDepth)
+			}
+		case c == '}' || c == ']':
+			depth--
+		}
+	}
+	return nil
 }
 
 func isType(v any, t string) bool {
@@ -575,107 +647,4 @@ func (n *node) check(v any, at string) error {
 		}
 	}
 	return nil
-}
-
-// ---- fixtures ----
-
-var (
-	partWords = map[string]bool{"params": true, "result": true, "payload": true}
-	caseRe    = regexp.MustCompile(`^[a-z0-9_-]+$`)
-)
-
-// fixtureTarget maps a fixture file name to its validation target.
-func fixtureTarget(file string, invalid bool) (string, error) {
-	segs := strings.Split(strings.TrimSuffix(file, ".json"), ".")
-	part := -1
-	for i, s := range segs {
-		if partWords[s] {
-			part = i
-		}
-	}
-	if part < 1 {
-		return "", errors.New("name must be <name>.<part>[.<case>].json with part params, result or payload")
-	}
-	rest := segs[part+1:]
-	switch {
-	case len(rest) > 1 || (len(rest) == 1 && !caseRe.MatchString(rest[0])):
-		return "", errors.New("the case must match ^[a-z0-9_-]+$")
-	case invalid && len(rest) == 0:
-		return "", errors.New("an invalid fixture needs a case")
-	}
-	return strings.Join(segs[:part+1], "."), nil
-}
-
-// checkFixtures checks every fixture of fixturesDir (and fixturesDir/invalid)
-// against the schemas of schemaDir and reports every problem.
-func checkFixtures(schemaDir, fixturesDir string) error {
-	set, err := loadSchemas(schemaDir)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	covered := map[string]bool{}
-	for _, invalid := range []bool{false, true} {
-		dir := fixturesDir
-		if invalid {
-			dir = filepath.Join(fixturesDir, "invalid")
-		}
-		ents, err := os.ReadDir(dir)
-		if invalid && errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		for _, e := range ents {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-				continue
-			}
-			label := e.Name()
-			if invalid {
-				label = "invalid/" + label
-			}
-			problem := func(format string, a ...any) {
-				errs = append(errs, fmt.Errorf("%s: %s", label, fmt.Sprintf(format, a...)))
-			}
-			target, err := fixtureTarget(e.Name(), invalid)
-			if err != nil {
-				problem("%v", err)
-				continue
-			}
-			schema, ok := set.targets[target]
-			if !ok {
-				problem("no schema for %s", target)
-				continue
-			}
-			b, err := os.ReadFile(filepath.Join(dir, e.Name()))
-			if err != nil {
-				return err
-			}
-			if bytes.Contains(b, []byte("…")) {
-				problem("contains an ellipsis (U+2026); fixtures are concrete")
-				continue
-			}
-			v, err := parse(b)
-			if err != nil {
-				problem("not valid JSON: %v", err)
-				continue
-			}
-			verr := schema.check(v, "")
-			switch {
-			case invalid && verr == nil:
-				problem("invalid fixture validates against %s", target)
-			case !invalid && verr != nil:
-				problem("%v", verr)
-			case !invalid:
-				covered[target] = true
-			}
-		}
-	}
-	for _, t := range slices.Sorted(maps.Keys(set.targets)) {
-		if !covered[t] {
-			errs = append(errs, fmt.Errorf("no valid fixture for %s", t))
-		}
-	}
-	return errors.Join(errs...)
 }

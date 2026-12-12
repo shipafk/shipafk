@@ -5,6 +5,8 @@ package main
 import (
 	"fmt"
 	"os"
+
+	"github.com/shipafk/shipafk/internal/jsonschema"
 )
 
 func main() {
@@ -12,7 +14,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: schema --check-fixtures")
 		os.Exit(2)
 	}
-	if err := checkFixtures("protocol/schema", "protocol/fixtures"); err != nil {
+	if err := jsonschema.CheckFixtures("protocol/schema", "protocol/fixtures"); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

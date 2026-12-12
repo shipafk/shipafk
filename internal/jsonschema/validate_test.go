@@ -1,4 +1,4 @@
-package main
+package jsonschema
 
 import (
 	"encoding/json"
@@ -65,7 +65,7 @@ func dirOf(t *testing.T, files map[string]string) string {
 	return d
 }
 
-func mustLoad(t *testing.T, files map[string]string) *schemaSet {
+func mustLoad(t *testing.T, files map[string]string) *Set {
 	t.Helper()
 	set, err := loadSchemas(dirOf(t, files))
 	if err != nil {
@@ -91,16 +91,16 @@ func loadFails(t *testing.T, over map[string]string, want string) {
 	}
 }
 
-func okDoc(t *testing.T, set *schemaSet, target, doc string) {
+func okDoc(t *testing.T, set *Set, target, doc string) {
 	t.Helper()
-	if err := set.validate(target, []byte(doc)); err != nil {
+	if err := set.Validate(target, []byte(doc)); err != nil {
 		t.Errorf("%s: %s should validate, got %v", target, doc, err)
 	}
 }
 
-func badDoc(t *testing.T, set *schemaSet, target, doc string) {
+func badDoc(t *testing.T, set *Set, target, doc string) {
 	t.Helper()
-	if err := set.validate(target, []byte(doc)); err == nil {
+	if err := set.Validate(target, []byte(doc)); err == nil {
 		t.Errorf("%s: %s should not validate", target, doc)
 	}
 }
@@ -782,7 +782,7 @@ var baseFixtures = map[string]string{
 
 func runCheck(t *testing.T, schema, fixtures map[string]string) error {
 	t.Helper()
-	return checkFixtures(dirOf(t, schema), dirOf(t, fixtures))
+	return CheckFixtures(dirOf(t, schema), dirOf(t, fixtures))
 }
 
 // checkFails checks that the base fixtures pass, then that base+over fails
@@ -956,13 +956,13 @@ func TestF02_M0_check_schema_errors_fail_the_check(t *testing.T) {
 func TestF02_M0_check_missing_directories(t *testing.T) {
 	sd := dirOf(t, baseSchema)
 	fd := dirOf(t, baseFixtures)
-	if err := checkFixtures(sd, fd); err != nil {
+	if err := CheckFixtures(sd, fd); err != nil {
 		t.Fatalf("the unmodified set must pass: %v", err)
 	}
-	if err := checkFixtures(sd, filepath.Join(t.TempDir(), "missing")); err == nil {
+	if err := CheckFixtures(sd, filepath.Join(t.TempDir(), "missing")); err == nil {
 		t.Error("a missing fixtures directory should fail")
 	}
-	if err := checkFixtures(filepath.Join(t.TempDir(), "missing"), fd); err == nil {
+	if err := CheckFixtures(filepath.Join(t.TempDir(), "missing"), fd); err == nil {
 		t.Error("a missing schema directory should fail")
 	}
 }
@@ -970,7 +970,7 @@ func TestF02_M0_check_missing_directories(t *testing.T) {
 // ---- 4. the real tree ----
 
 func TestF02_M0_real_fixtures_pass_check(t *testing.T) {
-	if err := checkFixtures("../../schema", "../../fixtures"); err != nil {
+	if err := CheckFixtures("../../protocol/schema", "../../protocol/fixtures"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -978,7 +978,7 @@ func TestF02_M0_real_fixtures_pass_check(t *testing.T) {
 // The seven C3a messages exist, each in the file PROTOCOL.md section 7 assigns it.
 // Other messages, methods, events and kinds may exist (C3b adds them).
 func TestF02_M0_real_schema_defines_c3a_messages_in_their_files(t *testing.T) {
-	if _, err := loadSchemas("../../schema"); err != nil {
+	if _, err := loadSchemas("../../protocol/schema"); err != nil {
 		t.Fatalf("loadSchemas: %v", err)
 	}
 	for file, names := range map[string][]string{
@@ -986,7 +986,7 @@ func TestF02_M0_real_schema_defines_c3a_messages_in_their_files(t *testing.T) {
 		"handshake.json": {"handshake.accept", "handshake.init", "handshake.reject"},
 		"channels.json":  {"open"},
 	} {
-		raw, err := os.ReadFile(filepath.Join("../../schema", file))
+		raw, err := os.ReadFile(filepath.Join("../../protocol/schema", file))
 		if err != nil {
 			t.Errorf("%s: %v", file, err)
 			continue
