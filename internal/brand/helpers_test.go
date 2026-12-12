@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -210,7 +211,13 @@ type prod struct {
 	Identifiers         struct {
 		URLScheme *string `json:"url_scheme"`
 		GoModule  *string `json:"go_module"`
+		GitHubOrg *string `json:"github_org"`
 	}
+	Hosts         struct{ Relay, Push string }
+	SelfHostRelay struct {
+		FreeGBMonth  int `json:"free_gb_month"`
+		ThrottleKbps int `json:"throttle_kbps"`
+	} `json:"self_host_relay"`
 }
 
 func loadProd(t *testing.T, dir string) prod {
@@ -263,6 +270,10 @@ func derive(p prod) map[string]string {
 		return d
 	}
 	domain := or(p.Domain, "example.invalid")
+	labels := strings.Split(domain, ".")
+	slices.Reverse(labels)
+	pipe := `\\.\pipe\` + p.Slug
+	org := or(p.Identifiers.GitHubOrg, "example-invalid")
 	return map[string]string{
 		"Name":           p.Name,
 		"Slug":           p.Slug,
@@ -284,10 +295,26 @@ func derive(p prod) map[string]string {
 		"LogFile":        p.Slug + "d.log",
 		"ProloguePrefix": p.Slug + "/1",
 		"ApprovalStatus": "Waiting for approval in " + p.Name,
+
+		// Names registered with the operating system, default endpoints, relay allowance (S03).
+		"SystemdUnit":               p.Slug + ".service",
+		"LaunchAgentLabel":          strings.Join(labels, ".") + "." + p.Slug + "d",
+		"ScheduledTaskName":         p.Slug + "d",
+		"WindowsServiceName":        p.Slug + "d",
+		"CtlPipe":                   pipe + "-ctl",
+		"HookPipe":                  pipe + "-hook",
+		"KeychainLabel":             p.Slug + "-master-key",
+		"DefaultRelayURL":           "wss://" + p.Hosts.Relay + "." + domain,
+		"PushGatewayURL":            "https://" + p.Hosts.Push + "." + domain,
+		"ReleaseAPIURL":             "https://api.github.com/repos/" + org + "/" + p.Slug + "/releases/latest",
+		"ReleaseDownloadURL":        "https://github.com/" + org + "/" + p.Slug + "/releases/download",
+		"SelfHostRelayFreeGBMonth":  strconv.Itoa(p.SelfHostRelay.FreeGBMonth),
+		"SelfHostRelayThrottleKbps": strconv.Itoa(p.SelfHostRelay.ThrottleKbps),
 	}
 }
 
-// parseBrand returns the package name and the string constants of a Go file.
+// parseBrand returns the package name and the string and integer constants of a Go file,
+// the integers as their decimal text.
 func parseBrand(t *testing.T, dir string) (string, map[string]string) {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, "internal", "brand", "brand_gen.go"), nil, 0)
@@ -306,12 +333,16 @@ func parseBrand(t *testing.T, dir string) (string, map[string]string) {
 				if i >= len(vs.Values) {
 					continue
 				}
-				if lit, ok := vs.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				lit, ok := vs.Values[i].(*ast.BasicLit)
+				switch {
+				case ok && lit.Kind == token.STRING:
 					v, err := strconv.Unquote(lit.Value)
 					if err != nil {
 						t.Fatal(err)
 					}
 					consts[n.Name] = v
+				case ok && lit.Kind == token.INT:
+					consts[n.Name] = lit.Value
 				}
 			}
 		}

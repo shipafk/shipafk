@@ -31,6 +31,7 @@ func TestF01_A1_renameFlowsThroughCoreOutputs(t *testing.T) {
 		m["name"] = newName
 		m["slug"] = newSlug
 		m["identifiers"].(map[string]any)["url_scheme"] = newSlug
+		m["identifiers"].(map[string]any)["github_org"] = newSlug // the release URLs carry the org
 	})
 	commitAll(t, dir)
 
@@ -452,6 +453,56 @@ func TestF01_C1_brandConstantsAreDerivedFromProductJSON(t *testing.T) {
 		if g, ok := got[k]; !ok || g != want {
 			t.Errorf("%s = %q (present %v), want %q", k, g, ok, want)
 		}
+	}
+}
+
+// The 13 constants S03 added (OS service names, pipes, default endpoints, release URLs, relay
+// allowance) are present, non-empty and follow product.json: the committed file, then a copy with
+// a domain, hosts, org and allowance changed, regenerated.
+func TestF01_C1_coreNameAndEndpointConstantsFollowProductJSON(t *testing.T) {
+	added := []string{
+		"SystemdUnit", "LaunchAgentLabel", "ScheduledTaskName", "WindowsServiceName", "CtlPipe", "HookPipe",
+		"KeychainLabel", "DefaultRelayURL", "PushGatewayURL", "ReleaseAPIURL", "ReleaseDownloadURL",
+		"SelfHostRelayFreeGBMonth", "SelfHostRelayThrottleKbps",
+	}
+	check := func(dir string) {
+		t.Helper()
+		_, got := parseBrand(t, dir)
+		want := derive(loadProd(t, dir))
+		for _, k := range added {
+			if got[k] == "" || got[k] != want[k] {
+				t.Errorf("%s = %q, want %q", k, got[k], want[k])
+			}
+		}
+	}
+	check(root)
+
+	dir := newCopy(t)
+	editProduct(t, dir, func(m map[string]any) {
+		m["domain"] = "example.test"
+		m["identifiers"].(map[string]any)["github_org"] = newSlug + "-org"
+		m["hosts"].(map[string]any)["relay"] = "rly"
+		m["hosts"].(map[string]any)["push"] = "psh"
+		m["self_host_relay"] = map[string]any{"free_gb_month": 7, "throttle_kbps": 128}
+	})
+	commitAll(t, dir)
+	out, err := sh(dir, "go", "run", "./product/gen", "-repo", "core", "-out", ".")
+	mustPass(t, "gen -repo core", out, err)
+	check(dir)
+	_, got := parseBrand(t, dir)
+	for k, want := range map[string]string{
+		"DefaultRelayURL": "wss://rly.example.test", "PushGatewayURL": "https://psh.example.test",
+		"SelfHostRelayFreeGBMonth": "7", "SelfHostRelayThrottleKbps": "128",
+	} {
+		if got[k] != want {
+			t.Errorf("%s = %q, want %q", k, got[k], want)
+		}
+	}
+	if !strings.HasPrefix(got["LaunchAgentLabel"], "test.example.") {
+		t.Errorf("LaunchAgentLabel = %q, want the reversed domain first", got["LaunchAgentLabel"])
+	}
+	if !strings.Contains(got["ReleaseAPIURL"], "/repos/"+newSlug+"-org/") {
+		t.Errorf("ReleaseAPIURL = %q does not carry the org", got["ReleaseAPIURL"])
 	}
 }
 

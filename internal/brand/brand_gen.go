@@ -25,3 +25,32 @@ const (
 	ProloguePrefix = "shipafk/1"
 	ApprovalStatus = "Waiting for approval in ShipAFK"
 )
+
+const (
+	// SystemdUnit is the systemd user unit name.
+	SystemdUnit = "shipafk.service"
+	// LaunchAgentLabel is the macOS LaunchAgent label: the reversed domain, then the daemon binary.
+	LaunchAgentLabel = "invalid.example.shipafkd"
+	// ScheduledTaskName is the Windows logon Scheduled Task name.
+	ScheduledTaskName = "shipafkd"
+	// WindowsServiceName is the Windows Service name, for the optional service mode.
+	WindowsServiceName = "shipafkd"
+	// CtlPipe is the Windows named pipe of the control channel; the platform code adds the user.
+	CtlPipe = "\\\\.\\pipe\\shipafk-ctl"
+	// HookPipe is the Windows named pipe of the hook endpoint; the platform code adds the user.
+	HookPipe = "\\\\.\\pipe\\shipafk-hook"
+	// KeychainLabel is the macOS Keychain item label of the master key.
+	KeychainLabel = "shipafk-master-key"
+	// DefaultRelayURL is the relay used when none is configured.
+	DefaultRelayURL = "wss://relay.example.invalid"
+	// PushGatewayURL is the push gateway.
+	PushGatewayURL = "https://push.example.invalid"
+	// ReleaseAPIURL is the GitHub API URL of the latest release of the core repo.
+	ReleaseAPIURL = "https://api.github.com/repos/shipafk/shipafk/releases/latest"
+	// ReleaseDownloadURL is the base URL of the release downloads: append /<tag>/<file>.
+	ReleaseDownloadURL = "https://github.com/shipafk/shipafk/releases/download"
+	// SelfHostRelayFreeGBMonth is the monthly traffic a self-hosted relay serves unthrottled, in GB.
+	SelfHostRelayFreeGBMonth = 5
+	// SelfHostRelayThrottleKbps is the speed limit of a self-hosted relay past that traffic, in kbit/s.
+	SelfHostRelayThrottleKbps = 256
+)
