@@ -1,0 +1,95 @@
+package conn
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+
+	"github.com/shipafk/shipafk/internal/rpc"
+)
+
+var errDeviceClosed = errors.New("conn: device connections closed")
+
+// Registry holds the live connections of the daemon and fans events out to them by
+// audience. It implements rpc.Notifier. A connection counts as its device's by the
+// principal it runs as now, so one switched by Promote belongs to its new device id;
+// a device may hold several connections.
+type Registry struct {
+	log *slog.Logger
+
+	mu    sync.Mutex
+	conns map[*served]struct{}
+}
+
+// NewRegistry returns an empty registry. A nil logger means slog.Default().
+func NewRegistry(log *slog.Logger) *Registry {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &Registry{log: log, conns: map[*served]struct{}{}}
+}
+
+// Serve runs Serve with the connection registered for its whole life: under its device
+// id, or under the new one once Promote switched it; unregistered on every close path
+// before it returns. A rejected handshake is never registered.
+func (r *Registry) Serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig) error {
+	return serve(ctx, sock, link, cfg, r)
+}
+
+// CloseDevice closes every registered connection of deviceID at once. They are
+// unregistered before it returns, so none of them receives another event.
+func (r *Registry) CloseDevice(deviceID string) {
+	var gone []*served
+	r.mu.Lock()
+	for s := range r.conns {
+		if c, ok := s.current().(rpc.Caller); ok && deviceID != "" && c.DeviceID() == deviceID {
+			delete(r.conns, s)
+			gone = append(gone, s)
+		}
+	}
+	r.mu.Unlock()
+	for _, s := range gone {
+		r.log.Info("conn: closing connection", "phase", "registry", "reason", errDeviceClosed.Error())
+		s.end(errDeviceClosed)
+	}
+}
+
+// Len reports the number of registered connections.
+func (r *Registry) Len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.conns)
+}
+
+func (r *Registry) add(s *served) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.conns[s] = struct{}{}
+}
+
+func (r *Registry) remove(s *served) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.conns, s)
+}
+
+func (r *Registry) snapshot() []*served {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]*served, 0, len(r.conns))
+	for s := range r.conns {
+		out = append(out, s)
+	}
+	return out
+}
+
+// LinkOf reports how the connection whose handler context is ctx reached the daemon;
+// false outside a handler context of a served connection.
+func LinkOf(ctx context.Context) (Link, bool) {
+	s, ok := servedFrom(ctx)
+	if !ok {
+		return 0, false
+	}
+	return s.sc.Link(), true
+}

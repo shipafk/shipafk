@@ -93,6 +93,12 @@ func Promote(ctx context.Context, deviceID string) error {
 // the connection. A rejected handshake returns its *noise.Reject. Nothing reaches the
 // router before the handshake is accepted.
 func Serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig) error {
+	return serve(ctx, sock, link, cfg, nil)
+}
+
+// serve is Serve; a non-nil reg holds the connection from the accepted handshake until
+// it has ended, so Serve never returns with the connection still registered.
+func serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig, reg *Registry) error {
 	if cfg.Responder == nil || cfg.Router == nil || cfg.Callers == nil {
 		_ = sock.Close()
 		return errServeConfig
@@ -127,6 +133,12 @@ func Serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig) error 
 		kick:      make(chan struct{}, 1),
 		slots:     make(chan struct{}, maxRequests),
 	}
+	ctx, s.cancel = context.WithCancelCause(ctx)
+	defer s.cancel(nil)
+	if reg != nil {
+		reg.add(s)
+		defer reg.remove(s)
+	}
 	return s.run(ctx)
 }
 
@@ -151,9 +163,8 @@ type served struct {
 
 // run pumps the connection until the reader, the writer, the keepalive or a reply ends
 // it, then waits for every goroutine, handlers included, and returns the first cause.
+// ctx is the connection's own context, cancelled by s.cancel.
 func (s *served) run(ctx context.Context) error {
-	ctx, s.cancel = context.WithCancelCause(ctx)
-	defer s.cancel(nil)
 	var wg sync.WaitGroup
 	wg.Go(func() { s.end(s.write(ctx)) })
 	wg.Go(func() { s.end(s.keepalive(ctx)) })
