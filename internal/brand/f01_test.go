@@ -508,15 +508,15 @@ func TestF01_C1_goMod(t *testing.T) {
 	if got := moduleLine(t, root); got != want {
 		t.Errorf("go.mod module = %q, want %q", got, want)
 	}
-	if !regexp.MustCompile(`(?m)^go 1\.27\.4\s*$`).MatchString(mod) {
-		t.Errorf("go.mod has no go 1.27.4 line:\n%s", mod)
+	if !regexp.MustCompile(`(?m)^go 1\.27\.5\s*$`).MatchString(mod) {
+		t.Errorf("go.mod has no go 1.27.5 line:\n%s", mod)
 	}
 }
 
 func TestF01_C1_goWork(t *testing.T) {
 	work := readFile(t, root, "go.work")
-	if !regexp.MustCompile(`(?m)^go 1\.27\.4\s*$`).MatchString(work) {
-		t.Errorf("go.work has no go 1.27.4 directive:\n%s", work)
+	if !regexp.MustCompile(`(?m)^go 1\.27\.5\s*$`).MatchString(work) {
+		t.Errorf("go.work has no go 1.27.5 directive:\n%s", work)
 	}
 	var uses []string
 	in := false
@@ -541,8 +541,8 @@ func TestF01_C1_goWork(t *testing.T) {
 }
 
 func TestF01_C1_versionsDocNamesGo(t *testing.T) {
-	if !regexp.MustCompile(`(?im)^.*\bgo\b.*1\.27\.4.*$`).MatchString(readFile(t, root, "docs/VERSIONS.md")) {
-		t.Error("docs/VERSIONS.md has no line that pins Go 1.27.4")
+	if !regexp.MustCompile(`(?im)^.*\bgo\b.*1\.27\.5.*$`).MatchString(readFile(t, root, "docs/VERSIONS.md")) {
+		t.Error("docs/VERSIONS.md has no line that pins Go 1.27.5")
 	}
 }
 
