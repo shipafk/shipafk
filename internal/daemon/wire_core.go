@@ -69,7 +69,7 @@ func initCore(d *Deps) error {
 	d.OnStop(db.Close)
 
 	clk := clock.Real{}
-	devices := &deviceStore{db: db}
+	devices := &deviceStore{db: db, clk: clk}
 	nr, err := noise.NewResponder(noise.ResponderConfig{
 		Static: noiseKey, ServerID: srv.ID(), Devices: devices, Tokens: pairTokens{d}, Clock: clk,
 	})
@@ -163,7 +163,10 @@ func closeConnections(d *Deps, reg *conn.Registry, db *sql.DB, clk clock.Clock) 
 
 // deviceStore reads the devices and members tables: it is the handshake's device lookup
 // and the connection server's caller lookup.
-type deviceStore struct{ db *sql.DB }
+type deviceStore struct {
+	db  *sql.DB
+	clk clock.Clock
+}
 
 // LookupNoiseKey finds the device holding noisePublic. A device whose member was removed
 // counts as revoked.
@@ -180,11 +183,18 @@ func (s *deviceStore) LookupNoiseKey(ctx context.Context, noisePublic []byte) (n
 	return dev, true, nil
 }
 
-// Caller returns the caller of an accepted device connection; a device that is not in the
-// table is an error, so its connection closes.
+// Caller returns the caller of an accepted device connection, or of a pairing connection
+// pair.complete promotes, and sets the device's last_seen_at (PAIR-EDGES: at accept) and,
+// when ctx carries the connection, its app_version as announced in the handshake. A
+// device that is not in the table is an error, so its connection closes.
 func (s *deviceStore) Caller(ctx context.Context, deviceID string) (rpc.Caller, error) {
+	var version any
+	if app, ok := conn.AppOf(ctx); ok && app.Version != "" {
+		version = app.Version
+	}
 	var member string
-	if err := s.db.QueryRowContext(ctx, `SELECT member_id FROM devices WHERE id = ?`, deviceID).Scan(&member); err != nil {
+	if err := s.db.QueryRowContext(ctx, `UPDATE devices SET last_seen_at = ?, app_version = coalesce(?, app_version)
+		WHERE id = ? RETURNING member_id`, s.clk.Now().UnixMilli(), version, deviceID).Scan(&member); err != nil {
 		return nil, err
 	}
 	return &caller{db: s.db, memberID: member, deviceID: deviceID}, nil
