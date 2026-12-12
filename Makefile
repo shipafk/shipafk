@@ -1,4 +1,4 @@
-GENERATED = internal/brand/brand_gen.go LICENSE CLA.md internal/rpc/permissions_gen.go
+GENERATED = internal/brand/brand_gen.go LICENSE CLA.md install/install.sh install/install.ps1 README.md internal/rpc/permissions_gen.go
 
 .PHONY: product rename check gate
 

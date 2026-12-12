@@ -33,8 +33,11 @@ var root = func() string {
 	return p
 }()
 
-// The three files `make product` generates in core (A-05).
-var coreOutputs = []string{"internal/brand/brand_gen.go", "LICENSE", "CLA.md"}
+// The files `make product` generates in core (A-05, and the installers and README of S03b).
+var coreOutputs = []string{
+	"internal/brand/brand_gen.go", "LICENSE", "CLA.md",
+	"install/install.sh", "install/install.ps1", "README.md",
+}
 
 // devEntity is the D-24 / A-06 text printed while legal_entity is null.
 const devEntity = "Legal entity not set (development build)"
@@ -208,6 +211,7 @@ type prod struct {
 	LegalEntity         *string `json:"legal_entity"`
 	SupportEmail        *string `json:"support_email"`
 	SecurityEmail       *string `json:"security_email"`
+	ReleasePublicKey    *string `json:"release_public_key"`
 	Identifiers         struct {
 		URLScheme *string `json:"url_scheme"`
 		GoModule  *string `json:"go_module"`
@@ -308,6 +312,7 @@ func derive(p prod) map[string]string {
 		"PushGatewayURL":            "https://" + p.Hosts.Push + "." + domain,
 		"ReleaseAPIURL":             "https://api.github.com/repos/" + org + "/" + p.Slug + "/releases/latest",
 		"ReleaseDownloadURL":        "https://github.com/" + org + "/" + p.Slug + "/releases/download",
+		"ReleasePublicKey":          or(p.ReleasePublicKey, ""),
 		"SelfHostRelayFreeGBMonth":  strconv.Itoa(p.SelfHostRelay.FreeGBMonth),
 		"SelfHostRelayThrottleKbps": strconv.Itoa(p.SelfHostRelay.ThrottleKbps),
 	}

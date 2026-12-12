@@ -49,6 +49,8 @@ const (
 	ReleaseAPIURL = "https://api.github.com/repos/shipafk/shipafk/releases/latest"
 	// ReleaseDownloadURL is the base URL of the release downloads: append /<tag>/<file>.
 	ReleaseDownloadURL = "https://github.com/shipafk/shipafk/releases/download"
+	// ReleasePublicKey is the Base64 Ed25519 key that verifies a release's signed SHA256SUMS; empty when product.json has none, and then nothing installs or updates.
+	ReleasePublicKey = ""
 	// SelfHostRelayFreeGBMonth is the monthly traffic a self-hosted relay serves unthrottled, in GB.
 	SelfHostRelayFreeGBMonth = 5
 	// SelfHostRelayThrottleKbps is the speed limit of a self-hosted relay past that traffic, in kbit/s.

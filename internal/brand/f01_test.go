@@ -8,6 +8,7 @@ package brand_test
 // scans this file for the current name and slug, so neither may appear as a literal.
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -135,6 +136,9 @@ func fill(v any, key string) any {
 	case nil:
 		if strings.HasPrefix(key, "price_") {
 			return json.Number("9")
+		}
+		if key == "release_public_key" { // the one field with a format: padded Base64 of 32 bytes
+			return base64.StdEncoding.EncodeToString(make([]byte, 32))
 		}
 		return "set"
 	}
