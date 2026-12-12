@@ -1,8 +1,9 @@
 // Package noise is the Noise_IK handshake of PROTOCOL.md section 3: the
 // initiator (app side, reused by the Go client) and the responder (server
 // side) with the handshake.init, handshake.accept and handshake.reject
-// payloads and protocol version negotiation. It is sans-IO: callers move the
-// two messages and apply StepTimeout while they wait for one.
+// payloads and protocol version negotiation, then the transport messages of
+// section 3.8 (Session.Seal and Session.Open). It is sans-IO: callers move the
+// messages and apply StepTimeout while they wait for a handshake message.
 package noise
 
 import (
@@ -15,6 +16,8 @@ import (
 	"io/fs"
 	"regexp"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	flynn "github.com/flynn/noise"
@@ -110,6 +113,9 @@ type Session struct {
 	RemoteStatic  []byte
 	HandshakeHash []byte
 	send, recv    *flynn.CipherState
+
+	sendMu, recvMu sync.Mutex  // one Seal and one Open at a time
+	closed         atomic.Bool // set by the first transport failure
 }
 
 func checkKeys(k Keypair, serverID string) error {
