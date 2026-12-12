@@ -138,6 +138,31 @@ func TestF05_B_daemonRefusesRootOrAdministratorUnlessForced(t *testing.T) {
 	}
 }
 
+// An elevated process (the Windows Administrator case, euid is -1 there) is refused like
+// root, with nothing started and the log directory untouched, unless forced.
+func TestF05_B_daemonRefusesAnElevatedProcessUnlessForced(t *testing.T) {
+	t.Cleanup(func() { platform.RegisterElevationCheck(nil) })
+	platform.RegisterElevationCheck(func() (bool, error) { return true, nil })
+	var r rec
+	l := layoutIn(t.TempDir())
+	opts := daemon.Options{Layout: l, Geteuid: func() int { return -1 }}
+	mods := []daemon.Module{mod(&r, "a", 10, nil, nil)}
+	err := daemon.Run(context.Background(), opts, mods)
+	if !errors.Is(err, platform.ErrRunAsRoot) || !strings.Contains(err.Error(), "force-root") {
+		t.Fatalf("Run elevated = %v, want platform.ErrRunAsRoot naming --force-root", err)
+	}
+	if ev := r.get(); len(ev) != 0 {
+		t.Errorf("a module started although the daemon refused: %v", ev)
+	}
+	if _, err := os.Stat(l.Logs); !os.IsNotExist(err) {
+		t.Errorf("refused daemon touched the log directory (stat err %v)", err)
+	}
+	opts.ForceRoot = true
+	if err := startDaemon(t, opts, mods)(); err != nil {
+		t.Fatalf("Run with force: %v", err)
+	}
+}
+
 func TestF05_B_daemonFlagsAndVersion(t *testing.T) {
 	opts, err := daemon.ParseFlags([]string{"--force-root"})
 	if err != nil || !opts.ForceRoot {

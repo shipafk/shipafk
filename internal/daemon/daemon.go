@@ -39,6 +39,9 @@ func Run(ctx context.Context, opts Options, mods []Module) (err error) {
 	if err := platform.CheckNotRoot(geteuid(), opts.ForceRoot); err != nil {
 		return err
 	}
+	if err := platform.CheckNotElevated(opts.ForceRoot); err != nil {
+		return err
+	}
 	ordered, err := Sorted(mods)
 	if err != nil {
 		return err

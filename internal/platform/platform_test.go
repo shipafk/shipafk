@@ -343,3 +343,39 @@ func TestF05_B_rootPackageImportsNoOSPackage(t *testing.T) {
 		}
 	}
 }
+
+// The Windows elevation check is registered by its OS package; the common layer only
+// decides what an answer means (fail closed, force overrides).
+func TestF05_B_checkNotElevatedHonoursTheRegisteredCheck(t *testing.T) {
+	t.Cleanup(func() { platform.RegisterElevationCheck(nil) })
+	boom := errors.New("token unreadable")
+	cases := []struct {
+		name     string
+		check    func() (bool, error)
+		force    bool
+		wantErr  error
+		wantNone bool
+	}{
+		{"nothing registered", nil, false, nil, true},
+		{"not elevated", func() (bool, error) { return false, nil }, false, nil, true},
+		{"elevated is refused", func() (bool, error) { return true, nil }, false, platform.ErrRunAsRoot, false},
+		{"elevated with force runs", func() (bool, error) { return true, nil }, true, nil, true},
+		{"unreadable token fails closed", func() (bool, error) { return false, boom }, false, boom, false},
+		{"unreadable token with force runs", func() (bool, error) { return false, boom }, true, nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			platform.RegisterElevationCheck(c.check)
+			err := platform.CheckNotElevated(c.force)
+			if c.wantNone {
+				if err != nil {
+					t.Fatalf("CheckNotElevated = %v, want nil", err)
+				}
+				return
+			}
+			if !errors.Is(err, c.wantErr) {
+				t.Fatalf("CheckNotElevated = %v, want %v", err, c.wantErr)
+			}
+		})
+	}
+}

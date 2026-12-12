@@ -121,6 +121,42 @@ func CheckNotRoot(euid int, force bool) error {
 	return nil
 }
 
+var elevation struct {
+	mu    sync.Mutex
+	check func() (bool, error)
+}
+
+// RegisterElevationCheck installs the OS check for a process running with administrator
+// rights (the Windows elevated token); nil removes it. Unix needs none: CheckNotRoot reads
+// the euid.
+func RegisterElevationCheck(f func() (bool, error)) {
+	elevation.mu.Lock()
+	defer elevation.mu.Unlock()
+	elevation.check = f
+}
+
+// CheckNotElevated refuses an elevated process unless force is set. It does nothing when
+// no check is registered, and it fails closed when the check cannot read the token.
+func CheckNotElevated(force bool) error {
+	if force {
+		return nil
+	}
+	elevation.mu.Lock()
+	f := elevation.check
+	elevation.mu.Unlock()
+	if f == nil {
+		return nil
+	}
+	elevated, err := f()
+	if err != nil {
+		return fmt.Errorf("platform: cannot tell whether the process is elevated: %w", err)
+	}
+	if elevated {
+		return fmt.Errorf("%w: run as a normal user, or pass --force-root", ErrRunAsRoot)
+	}
+	return nil
+}
+
 // ServiceCall is one recorded operation of the fake service manager.
 type ServiceCall struct {
 	Op   string
