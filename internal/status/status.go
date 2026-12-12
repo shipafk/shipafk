@@ -1,0 +1,88 @@
+// Package status holds the minimal server.status RPC (admin, link per connection) and the
+// report behind the status control command and its CLI rendering (SPEC 6.6, F-05, F-04).
+// The metrics and the pending update of server.status are owned by later features and stay
+// null until they exist.
+package status
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/transport/conn"
+	"github.com/shipafk/shipafk/internal/version"
+)
+
+// serverStatus is the server.status result as protocol/schema/server.json defines it. A nil
+// pointer encodes as the null the schema allows.
+type serverStatus struct {
+	CPUPct    *float64 `json:"cpu_pct"`
+	MemUsed   *int64   `json:"mem_used"`
+	MemTotal  *int64   `json:"mem_total"`
+	DiskUsed  *int64   `json:"disk_used"`
+	DiskTotal *int64   `json:"disk_total"`
+	UptimeS   int64    `json:"uptime_s"`
+	Version   string   `json:"version"`
+	Update    struct {
+		Available *string `json:"available"`
+	} `json:"update"`
+	Link string `json:"link"`
+}
+
+var errNoLink = errors.New("status: the request did not arrive on a served connection")
+
+// ServerStatus answers server.status for a daemon that started at start. Register it with
+// the router, which enforces the admin role of the schema before the handler runs. The link
+// is the one of the connection that asked.
+func ServerStatus(start time.Time) rpc.Handler {
+	return func(ctx context.Context, _ *rpc.Request) (any, error) {
+		link, ok := conn.LinkOf(ctx)
+		if !ok {
+			return nil, errNoLink
+		}
+		res := serverStatus{UptimeS: int64(time.Since(start) / time.Second), Version: version.Version}
+		switch link {
+		case conn.LinkRelay:
+			res.Link = "relay"
+		case conn.LinkDirect:
+			res.Link = "direct"
+		default:
+			return nil, errNoLink
+		}
+		return res, nil
+	}
+}
+
+// Report is the answer of the status control command. Server is the short server id; an
+// empty Agent, Sessions or Relay prints as "none".
+type Report struct {
+	Version  string `json:"version"`
+	OS       string `json:"os"`
+	Arch     string `json:"arch"`
+	Server   string `json:"server"`
+	Name     string `json:"name"`
+	Relay    string `json:"relay,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+	Sessions string `json:"sessions,omitempty"`
+	Paired   int    `json:"paired"`
+	Online   int    `json:"online"`
+}
+
+// Render prints r as the SPEC 6.6 block.
+func Render(w io.Writer, r Report) {
+	fmt.Fprintf(w, "%s %s (%s/%s)   server %s…   name %s\n", brand.Name, r.Version, r.OS, r.Arch, r.Server, r.Name)
+	fmt.Fprintf(w, "%-8s %s\n", "link", orNone(r.Relay, "relay "))
+	fmt.Fprintf(w, "%-8s %s\n", "agent", orNone(r.Agent, ""))
+	fmt.Fprintf(w, "%-8s %-28s devices %d paired, %d online\n", "sessions", orNone(r.Sessions, ""), r.Paired, r.Online)
+}
+
+func orNone(s, prefix string) string {
+	if s == "" {
+		return "none"
+	}
+	return prefix + s
+}

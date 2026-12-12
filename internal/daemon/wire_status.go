@@ -1,0 +1,47 @@
+package daemon
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"runtime"
+	"time"
+
+	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/config"
+	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/status"
+	"github.com/shipafk/shipafk/internal/transport/conn"
+	"github.com/shipafk/shipafk/internal/version"
+)
+
+func init() { Register(Module{Name: "status", Order: OrderStatus, Init: initStatus}) }
+
+// initStatus registers server.status on the router of the core module and the "status"
+// control command. The agent and the sessions of the report stay empty until the agent
+// features exist.
+func initStatus(d *Deps) error {
+	router, ok1 := Lookup[*rpc.Router](d)
+	db, ok2 := Lookup[*sql.DB](d)
+	srv, ok3 := Lookup[*identity.Server](d)
+	reg, ok4 := Lookup[*conn.Registry](d)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return errors.New("daemon: the status module needs the services of the core module")
+	}
+	router.Register("server.status", status.ServerStatus(time.Now()))
+	return HandleCtl(d, "status", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		rep := status.Report{
+			Version: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH,
+			Server: identity.Fingerprint(srv.ID()), Name: serverName(db),
+			Relay: brand.DefaultRelayURL, Online: reg.OnlineDevices(),
+		}
+		if cfg, err := config.Load(d.Layout.Config); err == nil {
+			rep.Relay = cfg.RelayURL
+		}
+		err := db.QueryRowContext(ctx, `SELECT count(*) FROM devices d JOIN members m ON m.id = d.member_id
+			WHERE d.revoked_at IS NULL AND m.removed_at IS NULL`).Scan(&rep.Paired)
+		return rep, err
+	})
+}

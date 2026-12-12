@@ -62,6 +62,21 @@ func (r *Registry) Len() int {
 	return len(r.conns)
 }
 
+// OnlineDevices reports how many distinct paired devices have at least one registered
+// connection: a device's second connection and pairing connections (no device yet) do
+// not count.
+func (r *Registry) OnlineDevices() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	seen := map[string]struct{}{}
+	for s := range r.conns {
+		if c, ok := s.current().(rpc.Caller); ok && !c.Pairing() && c.DeviceID() != "" {
+			seen[c.DeviceID()] = struct{}{}
+		}
+	}
+	return len(seen)
+}
+
 func (r *Registry) add(s *served) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
