@@ -1,0 +1,12 @@
+{
+  "vectors": [
+    {
+      "name": "relay_auth",
+      "server_sign_public": "4b2fe6c68db69b30cdb878c3b97a08d9eff33793e1340fb496cd0a1e45363aff",
+      "server_id": "srv_fhjgalbdreu7zrfcogstfun2be",
+      "nonce": "2b0581aa3e24b6d9f506429aab311b4f589b4345d8197e198233ce63abe19834",
+      "signed": "72656c61792f31002b0581aa3e24b6d9f506429aab311b4f589b4345d8197e198233ce63abe19834",
+      "sig": "f0b41f3f6e333d84711263aaa8cb58451d22a5e896003191def61adc8f1dbcf6b67ae54433ec68e3b763a9ac356edb8d38710cfde932fe539874bd01c8491e07"
+    }
+  ]
+}

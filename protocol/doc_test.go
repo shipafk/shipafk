@@ -1,8 +1,14 @@
 package protocol
 
 import (
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -211,6 +217,250 @@ func TestF02_M0_vector_files_named(t *testing.T) {
 	for _, f := range []string{"handshake.json", "transport.json", "frames.json", "proof.json", "certificate.json"} {
 		if !strings.Contains(sec, f) {
 			t.Errorf("vector section does not name %s", f)
+		}
+	}
+}
+
+// --- Slice S09, protocol addendum A ---
+
+// section returns the text under the first heading for which match (given the
+// lower-case heading) is true, up to the next heading of the same or a higher
+// level.
+func section(t *testing.T, what string, match func(h string) bool) string {
+	t.Helper()
+	lines := strings.Split(doc(t), "\n")
+	for i, l := range lines {
+		if !strings.HasPrefix(l, "#") || !match(strings.ToLower(l)) {
+			continue
+		}
+		level := len(l) - len(strings.TrimLeft(l, "#"))
+		end := len(lines)
+		for j := i + 1; j < len(lines); j++ {
+			if h := lines[j]; strings.HasPrefix(h, "#") && len(h)-len(strings.TrimLeft(h, "#")) <= level {
+				end = j
+				break
+			}
+		}
+		return strings.Join(lines[i+1:end], "\n")
+	}
+	t.Fatalf("no heading for %s", what)
+	return ""
+}
+
+func mustContain(t *testing.T, where, text string, subs ...string) {
+	t.Helper()
+	for _, s := range subs {
+		if !strings.Contains(text, s) {
+			t.Errorf("%s does not contain %q", where, s)
+		}
+	}
+}
+
+func TestF02_A1_docVectorSectionNamesNewFiles(t *testing.T) {
+	sec := section(t, "vector file format", func(h string) bool { return strings.HasPrefix(h, "## ") && strings.Contains(h, "vector") })
+	mustContain(t, "vector section", sec, "relay.json", "pairing.json", "relay_auth", "relay_only")
+}
+
+// PAIR-URI: the pairing string, its parameters, encodings, the server_id
+// check, the fingerprint and a QR size limit every vector respects.
+func TestF06_A1_docPairingStringSection(t *testing.T) {
+	sec := section(t, "pairing string", func(h string) bool { return strings.Contains(h, "pairing string") })
+	mustContain(t, "pairing string section", sec,
+		"`token`", "`noise`", "`sign`", "`name`", "`relay`", "`direct`",
+		"base64url", "SHA-256", "server_id", "QR")
+	if !strings.Contains(sec, "first 8 characters") {
+		t.Error("pairing string section does not define the fingerprint as the first 8 characters of server_id")
+	}
+	m := regexp.MustCompile(`([0-9][0-9,]*) bytes`).FindAllStringSubmatch(sec, -1)
+	limit := -1
+	for _, l := range strings.Split(sec, "\n") {
+		if strings.Contains(l, "QR") {
+			if s := regexp.MustCompile(`([0-9][0-9,]*) bytes`).FindStringSubmatch(l); s != nil {
+				limit, _ = strconv.Atoi(strings.ReplaceAll(s[1], ",", ""))
+				break
+			}
+		}
+	}
+	if limit <= 0 {
+		t.Fatalf("no line naming QR with a size limit in bytes (found %d byte counts)", len(m))
+	}
+	raw, err := os.ReadFile("vectors/pairing.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Vectors []struct {
+			Name string `json:"name"`
+			URI  string `json:"uri"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil || len(f.Vectors) == 0 {
+		t.Fatalf("vectors/pairing.json: %v", err)
+	}
+	for _, v := range f.Vectors {
+		if len(v.URI) > limit {
+			t.Errorf("pairing vector %s is %d bytes, over the %d-byte QR limit", v.Name, len(v.URI), limit)
+		}
+	}
+}
+
+// RELAY-AUTH: control and accept rounds sign "relay/1", 0x00, a 32-byte nonce.
+func TestF03_A1_docRelayAuthSection(t *testing.T) {
+	sec := section(t, "relay authentication", func(h string) bool { return strings.Contains(h, "relay") && strings.Contains(h, "auth") })
+	mustContain(t, "relay authentication section", sec,
+		"`relay/1`", "72656c61792f31", "0x00", "32", "/v1/server", "accept", "Ed25519", "server_id", "pubkey", "sig")
+}
+
+// RELAY-FAIRUSE, F-03 AC4 and edge cases: status messages, close codes and
+// the additive throttled member.
+func TestF03_A5_docRelayStatusSection(t *testing.T) {
+	sec := section(t, "relay status", func(h string) bool { return strings.Contains(h, "relay") && strings.Contains(h, "status") })
+	mustContain(t, "relay status section", sec, "waiting", "connected", "throttled", "4404", "4429", "4403")
+}
+
+var relayMessages = []string{"relay.challenge", "relay.auth", "relay.client", "relay.status"}
+
+// readFixtures returns the parsed fixtures in dir whose file names start with
+// message + ".payload".
+func readFixtures(t *testing.T, dir, message string) map[string]map[string]any {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(dir, message+".payload*.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]map[string]any{}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		if err := json.Unmarshal(raw, &v); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		out[filepath.Base(p)] = v
+	}
+	return out
+}
+
+// Each relay control and status message has a schema message (validated by
+// schema --check-fixtures) and valid and invalid fixtures; the connected
+// status carries the additive throttled member.
+func TestF03_A5_relayMessagesHaveSchemaAndFixtures(t *testing.T) {
+	paths, err := filepath.Glob("schema/*.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	have := map[string]bool{}
+	for _, p := range paths {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f struct {
+			Messages map[string]json.RawMessage `json:"messages"`
+		}
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		for m := range f.Messages {
+			have[m] = true
+		}
+	}
+	for _, m := range relayMessages {
+		if !have[m] {
+			t.Errorf("no schema message %s", m)
+		}
+		if len(readFixtures(t, "fixtures", m)) == 0 {
+			t.Errorf("no valid fixture fixtures/%s.payload*.json", m)
+		}
+		if len(readFixtures(t, "fixtures/invalid", m)) == 0 {
+			t.Errorf("no invalid fixture fixtures/invalid/%s.payload.*.json", m)
+		}
+	}
+	var waiting, connected, throttled bool
+	for _, v := range readFixtures(t, "fixtures", "relay.status") {
+		switch v["status"] {
+		case "waiting":
+			waiting = true
+		case "connected":
+			connected = connected || v["throttled"] == nil
+			throttled = throttled || v["throttled"] == true
+		}
+	}
+	if !waiting || !connected || !throttled {
+		t.Errorf("relay.status fixtures: waiting %v, connected without throttled %v, connected with throttled true %v; want all",
+			waiting, connected, throttled)
+	}
+}
+
+func b64Len(t *testing.T, where string, v any, n int) []byte {
+	t.Helper()
+	s, _ := v.(string)
+	b, err := base64.StdEncoding.Strict().DecodeString(s)
+	if err != nil || len(b) != n || base64.StdEncoding.EncodeToString(b) != s {
+		t.Errorf("%s: %q is not padded Base64 of %d bytes", where, s, n)
+	}
+	return b
+}
+
+// Valid relay fixtures are internally coherent: the nonce is 32 bytes, the
+// auth reply's server_id derives from its pubkey, the signature is 64 bytes,
+// and conn ids are c_ plus a ULID.
+func TestF03_A1_relayFixturesCoherent(t *testing.T) {
+	for name, v := range readFixtures(t, "fixtures", "relay.challenge") {
+		b64Len(t, name+" nonce", v["nonce"], 32)
+	}
+	for name, v := range readFixtures(t, "fixtures", "relay.auth") {
+		pub := b64Len(t, name+" pubkey", v["pubkey"], 32)
+		b64Len(t, name+" sig", v["sig"], 64)
+		sum := sha256.Sum256(pub)
+		want := "srv_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:16]))
+		if v["server_id"] != want {
+			t.Errorf("%s: server_id %v does not derive from pubkey (want %s)", name, v["server_id"], want)
+		}
+	}
+	conn := regexp.MustCompile(`^c_[0-9A-HJKMNP-TV-Z]{26}$`)
+	for name, v := range readFixtures(t, "fixtures", "relay.client") {
+		s, _ := v["conn"].(string)
+		if v["event"] != "client" || !conn.MatchString(s) {
+			t.Errorf("%s: want event client and a c_ ULID conn, got %v", name, v)
+		}
+	}
+}
+
+// D-19: the new fixtures and vectors carry no brand literal (placeholder
+// scheme "example").
+func TestF02_A1_newFixturesAndVectorsNoBrandLiteral(t *testing.T) {
+	raw, err := os.ReadFile("../product/product.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct{ Name, Slug string }
+	if err := json.Unmarshal(raw, &p); err != nil || p.Name == "" || p.Slug == "" {
+		t.Fatalf("product.json name or slug missing: %v", err)
+	}
+	var files []string
+	for _, g := range []string{"fixtures/relay.*.json", "fixtures/invalid/relay.*.json", "vectors/relay.json", "vectors/pairing.json"} {
+		m, err := filepath.Glob(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	if len(files) < 4 {
+		t.Fatalf("only %d S09 fixture and vector files found", len(files))
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		low := strings.ToLower(string(b))
+		for _, lit := range []string{p.Name, p.Slug, "out" + "post"} {
+			if strings.Contains(low, strings.ToLower(lit)) {
+				t.Errorf("%s contains the brand literal %q", f, lit)
+			}
 		}
 	}
 }

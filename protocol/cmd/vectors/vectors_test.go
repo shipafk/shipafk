@@ -621,8 +621,9 @@ func TestF02_C4_generate_is_deterministic(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if !slices.Equal(slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(vectorFiles))) {
-		t.Fatalf("Generate wrote %v, want exactly %v", names, vectorFiles)
+	// S09 adds relay.json and pairing.json (allVectorFiles, s09_test.go).
+	if !slices.Equal(slices.Sorted(slices.Values(names)), slices.Sorted(slices.Values(allVectorFiles))) {
+		t.Fatalf("Generate wrote %v, want exactly %v", names, allVectorFiles)
 	}
 	for _, f := range vectorFiles {
 		x, y := readFile(t, a, f), readFile(t, b, f)

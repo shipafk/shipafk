@@ -25,7 +25,8 @@ import (
 
 const vectorDir = "protocol/vectors"
 
-var fileNames = []string{"handshake.json", "transport.json", "frames.json", "proof.json", "certificate.json"}
+var fileNames = []string{"handshake.json", "transport.json", "frames.json", "proof.json", "certificate.json",
+	"relay.json", "pairing.json"}
 
 // Section 8 constants.
 const (
@@ -50,7 +51,7 @@ func main() {
 	}
 }
 
-// Generate writes the five vector files into dir, byte for byte the same on
+// Generate writes the vector files into dir, byte for byte the same on
 // every run.
 func Generate(dir string) error {
 	files, err := build(func(k *ecdsa.PrivateKey, digest []byte) ([]byte, error) {
@@ -117,7 +118,7 @@ func Verify(dir string) error {
 // signer returns the DER ECDSA signature for the proof vector.
 type signer func(k *ecdsa.PrivateKey, digest []byte) ([]byte, error)
 
-// build computes the five files, keyed by name.
+// build computes the vector files, keyed by name.
 func build(sign signer) (map[string][]byte, error) {
 	hs, tx, err := noiseVectors()
 	if err != nil {
@@ -135,18 +136,28 @@ func build(sign signer) (map[string][]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	pa, err := pairingVectors()
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]byte{}
 	for name, vs := range map[string]any{
 		"handshake.json": hs, "transport.json": tx, "frames.json": fr,
 		"proof.json": []proofVec{pr}, "certificate.json": []certVec{ce},
+		"relay.json": []relayVec{relayVector()}, "pairing.json": pa,
 	} {
-		b, err := json.MarshalIndent(struct {
+		// No HTML escaping, so '&' in a pairing string stays literal; the
+		// five M0 files contain no '<', '>' or '&' and are unchanged by it.
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(struct {
 			Vectors any `json:"vectors"`
-		}{vs}, "", "  ")
-		if err != nil {
+		}{vs}); err != nil {
 			return nil, err
 		}
-		out[name] = append(b, '\n')
+		out[name] = b.Bytes()
 	}
 	return out, nil
 }

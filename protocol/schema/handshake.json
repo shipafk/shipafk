@@ -75,6 +75,58 @@
         }
       ],
       "description": "Noise message 2 payload on rejection; the five codes are closed, and min and max accompany protocol_unsupported only."
+    },
+    "relay.challenge": {
+      "type": "object",
+      "properties": {
+        "nonce": {"$ref": "common.json#/$defs/nonce"}
+      },
+      "required": ["nonce"],
+      "additionalProperties": false,
+      "description": "Relay to daemon, first text message on GET /v1/server and GET /v1/server/accept/{conn}: a fresh 32-byte nonce (PROTOCOL.md section 10.1)."
+    },
+    "relay.auth": {
+      "type": "object",
+      "properties": {
+        "server_id": {"$ref": "common.json#/$defs/server_id"},
+        "pubkey": {"type": "string", "pattern": "^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$", "description": "The server's Ed25519 public key, 32 bytes as Base64."},
+        "sig": {"type": "string", "pattern": "^[A-Za-z0-9+/]{85}[AQgw]==$", "description": "Ed25519 signature, 64 bytes as Base64, over relay/1, 0x00 and the nonce."}
+      },
+      "required": ["server_id", "pubkey", "sig"],
+      "additionalProperties": false,
+      "description": "Daemon to relay, the reply to relay.challenge; server_id derives from pubkey (PROTOCOL.md section 10.1)."
+    },
+    "relay.client": {
+      "type": "object",
+      "properties": {
+        "event": {"const": "client"},
+        "conn": {"$ref": "common.json#/$defs/connection_id"}
+      },
+      "required": ["event", "conn"],
+      "additionalProperties": false,
+      "description": "Relay to daemon on the control socket: a client waits on connection conn (PROTOCOL.md section 10.1)."
+    },
+    "relay.status": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "waiting"}
+          },
+          "required": ["status"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {"const": "connected"},
+            "throttled": {"type": "boolean"}
+          },
+          "required": ["status"],
+          "additionalProperties": false
+        }
+      ],
+      "description": "Relay to app on GET /v1/client/{server_id}: waiting, then connected; throttled is additive and absent means false (PROTOCOL.md section 10.2)."
     }
   }
 }

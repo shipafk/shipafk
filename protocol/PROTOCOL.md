@@ -1,6 +1,6 @@
 # Protocol, version 1
 
-Normative. Sources: SPEC 3.5, 6.1, 8.2 and F-02; choices the SPEC leaves open are listed under "Decisions" (section 9). `<slug>` is `slug` from `product.json` (D-19). The JSON Schemas in `schema/` are the normative definition of every RPC, event and payload; this document defines everything around them. Relay and direct endpoints are specified in SPEC 6.1 (F-03, F-04); once an endpoint is connected, both carry the binary WebSocket messages defined here.
+Normative. Sources: SPEC 3.5, 6.1, 8.2 and F-02; choices the SPEC leaves open are listed under "Decisions" (section 9). `<slug>` is `slug` from `product.json` (D-19). The JSON Schemas in `schema/` are the normative definition of every RPC, event and payload; this document defines everything around them. Relay and direct endpoints are specified in SPEC 6.1 (F-03, F-04) with the additions of section 10; once an endpoint is connected, both carry the binary WebSocket messages defined here.
 
 ## 1. Encodings
 
@@ -41,7 +41,7 @@ In JSON every key, signature and nonce is Base64 of the wire form.
 
 ### 2.1 Server identities
 
-At install the server generates an Ed25519 signing key and an X25519 Noise key (SPEC 3.5). The app obtains the server's Noise public key and `server_id` at pairing (F-06) and stores both per server.
+At install the server generates an Ed25519 signing key and an X25519 Noise key (SPEC 3.5). The app obtains the server's Noise public key, its Ed25519 public key and `server_id` from the pairing string (section 2.5, F-06) and stores them per server.
 
 ### 2.2 server_id derivation
 
@@ -67,6 +67,35 @@ Issued by `pair.complete` (`device_cert`, Base64). Fixed length, 305 bytes:
 | 241 | 64 | Ed25519 signature by the server signing key |
 
 Signed bytes: ASCII `device-cert/1` (`6465766963652d636572742f31`), one `0x00` byte, then certificate bytes 0 to 240. A verifier rejects any other length, a version other than `0x01`, a malformed key, or a bad signature. The certificate has no expiry; push registration and wake requests (SPEC 6.5) verify it against the server's signing public key.
+
+### 2.5 Pairing string
+
+`<cli> pair` prints the pairing string as text and as a QR code (F-06). It gives the app everything it needs before the pairing handshake (PAIR-URI):
+
+```
+<scheme>://pair?token=…&noise=…&sign=…&name=…&relay=…&relay=…&direct=…
+```
+
+`<scheme>` is the brand URL scheme generated from `product.json` (F-01); vectors and fixtures use the placeholder `example`. The host is `pair`; there is no path, user, port or fragment. Parameters, written in this order:
+
+| Parameter | Count | Value |
+|---|---|---|
+| `token` | exactly 1 | `pair_token` (section 3.7) |
+| `noise` | exactly 1 | server Noise public key, 32 bytes, base64url |
+| `sign` | exactly 1 | server Ed25519 signing public key, 32 bytes, base64url |
+| `name` | exactly 1 | server name, UTF-8 |
+| `relay` | 0 or more | relay URL, one parameter per URL, in the order the app tries them (section 10) |
+| `direct` | 0 or 1 | direct endpoint URL (F-04) |
+
+At least one `relay` or `direct` is present. `noise` and `sign` are base64url, RFC 4648 §5, without padding (43 characters); the pairing string is not JSON, and section 1's Base64 rule applies only inside JSON. Every other value is percent-encoded: each UTF-8 byte outside `A-Z a-z 0-9 - . _ ~` becomes `%` and two uppercase hex digits (RFC 3986), so a space is `%20`, never `+`. Relay and direct values are `wss` URLs without a trailing slash to which the app appends the SPEC 6.1 path (`/v1/client/<server_id>` for a relay, `/v1/client` for direct); a `ws` URL is accepted only for a loopback host (tests).
+
+The app derives `server_id` from `sign` (section 2.2: SHA-256 of the 32 key bytes, first 16 bytes, base32) and uses it in the prologue (section 3.2) and in the relay path, so a `sign` key that is not the server's fails the pairing handshake; it then stores `noise`, `sign` and `server_id`.
+
+The fingerprint is the first 8 characters of `server_id` (`srv_` and 4 base32 characters); `<cli> pair` prints it beside the QR code and the app shows it on the pairing screen (F-06).
+
+QR size limit: a pairing string is at most 1,024 bytes, well inside the 2,953-byte capacity of the largest QR code; the CLI refuses to build a longer one and the app rejects it.
+
+The app rejects a pairing string whose scheme or host differ, that lacks or repeats `token`, `noise`, `sign` or `name`, repeats `direct`, has neither `relay` nor `direct`, whose `token` does not match the section 3.7 pattern, whose `noise` or `sign` is not exactly 32 bytes of unpadded base64url, or that exceeds the size limit. Unknown parameters are ignored, so later parameters are additive. The string carries the one-time pairing secret: it is shown to the user and never logged. Vectors: `pairing.json` (section 8).
 
 ## 3. Noise
 
@@ -360,7 +389,7 @@ An `x-` key anywhere else, or any other `x-` key, is an error.
 | File | Holds |
 |---|---|
 | `common.json` | `$defs` for ids, times, Base64, the error object; `messages` `rpc.request`, `rpc.response`, `rpc.notification` |
-| `handshake.json` | `messages` `handshake.init`, `handshake.accept`, `handshake.reject` |
+| `handshake.json` | `messages` `handshake.init`, `handshake.accept`, `handshake.reject`, and the relay text messages `relay.challenge`, `relay.auth`, `relay.client`, `relay.status` (section 10) |
 | `channels.json` | `messages` `open` |
 | `<namespace>.json` | `methods` of SPEC 6.2 |
 | `events.json` | `events` of SPEC 6.3 |
@@ -386,7 +415,7 @@ Files in `vectors/`, generated by `cmd/vectors`, are the normative byte referenc
 | `init_static`, `init_ephemeral`, `resp_static`, `resp_ephemeral`, `noise` | X25519 private key (all 32 bytes) |
 | `server_sign` | Ed25519 seed (all 32 bytes) |
 | `sign`, `proof` | P-256 private scalar, big-endian (all 32 bytes); generation fails if it is 0 or not below the group order |
-| `nonce` | proof nonce (all 32 bytes) |
+| `nonce` | proof or relay nonce (all 32 bytes) |
 | `pair_secret` | pairing secret: the first 16 bytes |
 
 **Constants.** JSON texts in this section are exact bytes: UTF-8, no whitespace, members in the order written. The prologue uses `slug` from `product.json` at generation time (section 3.2).
@@ -497,6 +526,32 @@ One case, `env_reveal`: method `env.reveal`; P = `{"project_id":"01J000000000000
 
 One case, `device`: `device_id` is the device id constant; keys from labels `device/server_sign`, `device/noise`, `device/sign` and `device/proof`. `signed` is the section 2.4 signed bytes and `certificate` the 305-byte certificate; Ed25519 is deterministic, so implementations reproduce both byte-exact and verify `certificate` against `server_sign_public`. `tampered` is `certificate` with the byte at offset 27 XORed with `0x01`, and must fail verification.
 
+`relay.json`:
+
+```
+{"vectors":[{"name": …, "server_sign_public": hex, "server_id": "srv_…",
+  "nonce": hex, "signed": hex, "sig": hex}]}
+```
+
+One case, `relay_auth`: the key from label `relay_auth/server_sign`, `nonce` from label `relay_auth/nonce`; `signed` is the section 10.1 signed bytes and `sig` the Ed25519 signature over `signed` by that key. Ed25519 is deterministic, so implementations reproduce both byte-exact and verify `sig` against `server_sign_public`. In `relay.auth`, `pubkey` and `sig` are these bytes in Base64.
+
+`pairing.json`:
+
+```
+{"vectors":[{"name": …, "scheme": "example", "pair_token": "01J….…", "noise_public": hex,
+  "server_sign_public": hex, "server_id": "srv_…", "fingerprint": "srv_…", "server_name": string,
+  "relays": [string], "direct": string|null, "uri": string}]}
+```
+
+Each case takes its keys from its own labels: `noise_public` is the public key of `<case>/noise`, `server_sign_public` that of `<case>/server_sign`; `pair_token` is the invite id constant, `.`, and the base32 (section 1) of `<case>/pair_secret`; `server_id` and `fingerprint` follow sections 2.2 and 2.5; `uri` is the section 2.5 string built from the other members with the placeholder scheme `example`. Implementations build `uri` byte-exact from the members and parse it back to them. Cases, in file order:
+
+| `name` | `server_name` | `relays` | `direct` |
+|---|---|---|---|
+| `full` | `Büro Mac & co+1` (a space, `&`, `+` and a two-byte UTF-8 character) | `wss://relay-1.example.invalid`, `wss://relay-2.example.invalid` | `wss://direct.example.invalid:8443` |
+| `relay_only` | `mac` | `wss://relay.example.invalid` | null |
+
+The generator writes vector files with HTML escaping off, so `&`, `<` and `>` appear literally in JSON strings.
+
 ## 9. Decisions
 
 D-23 delegated A-18, A-21 and A-22 to this document. "Owner approved 2026-12-05" marks entries the owner confirmed; "changes SPEC" marks a departure from SPEC wording; the rest fill gaps.
@@ -524,4 +579,34 @@ D-23 delegated A-18, A-21 and A-22 to this document. "Owner approved 2026-12-05"
 - **O2, A-15 amendments (owner approved 2026-12-05; PLAN C3a amended to match):** `kinds` and `messages` in the wrapper; invalid fixtures named `invalid/<name>.<part>.<case>.json`; events need only a `params` fixture (section 7).
 - **Schema conventions:** only the three D-22 `x-` keys exist; `additionalProperties` is stated on every object schema as section 7 says.
 - **O4, proof and certificate vectors (owner approved 2026-12-05):** C4 also writes `proof.json` (signed bytes byte-exact, one verifying signature) and `certificate.json` (byte-exact, plus a tampered copy) (section 8).
+- **PAIR-URI (owner approved 2026-12-12, D-52; adds to SPEC 6.1 and F-06):** the section 2.5 pairing string carries the token, both server public keys, the name, the relay list and the direct URL; keys in base64url without padding, the only bytes outside JSON; the app derives `server_id` from `sign`; at most 1,024 bytes.
+- **RELAY-AUTH (owner approved 2026-12-12, D-52; adds to SPEC 6.1):** the daemon signs `relay/1`, `0x00`, then a 32-byte relay nonce; the accept round repeats the control round; a failed round closes with 1008; the relay messages are WebSocket text messages whose schemas sit in `handshake.json`, so the schema file set and the method count are unchanged (sections 7, 10.1).
+- **RELAY-MULTI (owner approved 2026-12-12, D-52):** a daemon keeps a control socket to every configured relay URL, the pairing string lists them, and the app tries them in order; relay instances share no state (sections 2.5, 10).
+- **RELAY-FAIRUSE (owner approved 2026-12-12, D-52; changes SPEC 6.1):** over the fair-use allowance the relay throttles instead of closing; 4403 is reserved and never sent in version 1; `connected` carries the additive `throttled` member (section 10.2).
 - **Vectors:** secrets are SHA-256 of `<case>/<key>` labels (the pairing secret takes the first 16 bytes); every other per-case value is a fixed constant in section 8; `server_sign_public` and `server_id` are added to the A-24 fields; `action` is added to `frames.json` (section 8).
+
+## 10. Relay
+
+Additions to SPEC 6.1. Every relay message below is one WebSocket text message holding one JSON object (section 1); the schemas are the `relay.*` messages in `schema/handshake.json`. A daemon keeps a control socket to every relay URL in its configuration, and the pairing string lists the same URLs (section 2.5); the app tries them in order, so relay instances share no state (RELAY-MULTI). On a client pipe, after `connected`, only binary messages cross the relay, copied untouched in both directions; a text message closes the pipe.
+
+### 10.1 Relay authentication
+
+`GET /v1/server` (the control socket) and `GET /v1/server/accept/{conn}` (the server side of one client pipe) run the same round (RELAY-AUTH):
+
+1. Relay to daemon, `relay.challenge`: `{"nonce":"…"}`, 32 bytes from a cryptographic random source, fresh for every round, Base64 with padding (44 characters).
+2. Daemon to relay, `relay.auth`: `{"server_id":"srv_…","pubkey":"…","sig":"…"}`; `pubkey` is the server's Ed25519 signing public key (32 bytes), `sig` the Ed25519 signature (64 bytes) over the signed bytes below, both Base64.
+3. The relay accepts the round when `pubkey` is 32 bytes, `server_id` equals the section 2.2 derivation from `pubkey`, and `sig` verifies over the signed bytes of the nonce it sent; otherwise it closes the socket with code 1008 (policy violation, RFC 6455). Success has no message of its own.
+
+Signed bytes: ASCII `relay/1` (`72656c61792f31`), one `0x00` byte, then the 32 nonce bytes: 40 bytes in all. The daemon signs only after checking that `nonce` decodes to exactly 32 bytes. The server signing key also signs device certificates (`device-cert/1`, section 2.4) and push requests (`push/1`, SPEC 6.5); each prefix is distinct and ends at its `0x00` byte, which no prefix contains, so a relay that chooses the nonce cannot obtain a certificate or push signature. Proofs (`proof/1`, section 6.3) use the device's P-256 key. Vector: `relay.json` (section 8).
+
+After the control round the relay sends `relay.client` `{"event":"client","conn":"c_…"}` (a relay connection id, section 1) on the control socket for each client waiting for that `server_id`. The daemon opens `GET /v1/server/accept/{conn}` for it; after that round succeeds the relay joins the socket to the client pipe, and the next messages are the binary Noise messages of section 3. An accept socket whose `conn` is not a client waiting for the authenticated `server_id` is closed with 4404.
+
+### 10.2 Relay status messages
+
+On `GET /v1/client/{server_id}` the relay sends `relay.status` `{"status":"waiting"}` once it has announced the client on the server's control socket, then `{"status":"connected"}` once the daemon's accept round succeeds; binary messages follow. When the server is over its fair-use allowance the relay limits the pipe's throughput and `connected` carries `"throttled":true` (RELAY-FAIRUSE). The member is additive: absent means not throttled, and apps ignore unknown members (section 7).
+
+| Close code | Meaning |
+|---|---|
+| 4404 | Server offline: no control socket for `server_id` (sent within 2 s, F-03), or the daemon did not accept before the relay's waiting timeout. |
+| 4429 | Rate limited: more than 20 connection attempts in one minute to one `server_id` from one IP address. |
+| 4403 | Fair-use limit: reserved, never sent in version 1; over the allowance the relay throttles instead. |

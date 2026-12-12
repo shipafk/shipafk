@@ -1,0 +1,35 @@
+{
+  "vectors": [
+    {
+      "name": "full",
+      "scheme": "example",
+      "pair_token": "01J0000000000000000000000B.tsc7g4y2onh6roeqfpipcd2rie",
+      "noise_public": "75bec772b544c079ea9d60681ff45f0a887ef75b22cde2ac780f260d6d21cf29",
+      "server_sign_public": "d9d43ccd46430a6b3c21db0b53f8b780c58bec5af7d302123823e0e45ca6e74a",
+      "server_id": "srv_qi6jwwwtlzjvunyxbyxw3jiet4",
+      "fingerprint": "srv_qi6j",
+      "server_name": "Büro Mac & co+1",
+      "relays": [
+        "wss://relay-1.example.invalid",
+        "wss://relay-2.example.invalid"
+      ],
+      "direct": "wss://direct.example.invalid:8443",
+      "uri": "example://pair?token=01J0000000000000000000000B.tsc7g4y2onh6roeqfpipcd2rie&noise=db7HcrVEwHnqnWBoH_RfCoh-91sizeKseA8mDW0hzyk&sign=2dQ8zUZDCms8IdsLU_i3gMWL7Fr30wISOCPg5Fym50o&name=B%C3%BCro%20Mac%20%26%20co%2B1&relay=wss%3A%2F%2Frelay-1.example.invalid&relay=wss%3A%2F%2Frelay-2.example.invalid&direct=wss%3A%2F%2Fdirect.example.invalid%3A8443"
+    },
+    {
+      "name": "relay_only",
+      "scheme": "example",
+      "pair_token": "01J0000000000000000000000B.l6siixwf4lctchvinkghuwlfzi",
+      "noise_public": "7247020d2be8abe271db77f71f35de73fa371319f7a24b893a9e61da155c8623",
+      "server_sign_public": "fc0f3726c7b1379a055db5509ad86f36f3bf2ad405509a5f75121c3d26003e04",
+      "server_id": "srv_i3px7mmrjxdojstk2rs3os4l4e",
+      "fingerprint": "srv_i3px",
+      "server_name": "mac",
+      "relays": [
+        "wss://relay.example.invalid"
+      ],
+      "direct": null,
+      "uri": "example://pair?token=01J0000000000000000000000B.l6siixwf4lctchvinkghuwlfzi&noise=ckcCDSvoq-Jx23f3HzXec_o3Exn3okuJOp5h2hVchiM&sign=_A83JsexN5oFXbVQmthvNvO_KtQFUJpfdRIcPSYAPgQ&name=mac&relay=wss%3A%2F%2Frelay.example.invalid"
+    }
+  ]
+}
