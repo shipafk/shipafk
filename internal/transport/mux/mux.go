@@ -1,0 +1,396 @@
+// Package mux is the channel multiplexer of PROTOCOL 4.3 to 4.5: channel ids, parity and
+// high-water marks, OPEN validation, the stateful frame-error rows of 4.4 and credit
+// accounting. It is sans-IO: Receive takes one decrypted frame plaintext, Next hands out
+// the frames to put on the link.
+//
+// Only live channels have state. An id at or below its parity's high-water mark that is
+// not live has ended (closed, reset or refused), so ended channels cost nothing.
+package mux
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"log/slog"
+	"math"
+
+	"github.com/shipafk/shipafk/internal/jsonschema"
+	"github.com/shipafk/shipafk/internal/transport/frame"
+	"github.com/shipafk/shipafk/protocol"
+)
+
+const (
+	initialCredit = 262144 // per data channel and direction (PROTOCOL 4.5)
+	windowStep    = 65536  // unreturned bytes that trigger a WINDOW (APPS-MUX-POLICY (a))
+)
+
+// schemas validates OPEN payloads against the "open" message of schema/channels.json.
+var schemas = func() *jsonschema.Set {
+	sub, err := fs.Sub(protocol.Schemas, "schema")
+	if err != nil {
+		panic(err)
+	}
+	s, err := jsonschema.Load(sub)
+	if err != nil {
+		panic(err)
+	}
+	return s
+}()
+
+// Side says which channel ids this end opens (PROTOCOL 4.3).
+type Side uint8
+
+const (
+	Server Side = 1 // opens even ids
+	App    Side = 2 // opens odd ids
+)
+
+// Grants admits a peer OPEN of kind for ref: each ref is announced by an earlier RPC
+// result (PROTOCOL 4.2). An implementation may make a grant single use.
+type Grants interface {
+	Allow(kind, ref string) bool
+}
+
+// Config configures a Mux. A nil Grants admits no OPEN; a nil Logger discards.
+type Config struct {
+	Side   Side
+	Grants Grants
+	Logger *slog.Logger
+}
+
+// EventType says what Receive surfaced to the consumer.
+type EventType uint8
+
+const (
+	EventNone    EventType = iota // nothing for the consumer
+	EventControl                  // DATA on channel 0: Payload is one JSON-RPC message
+	EventOpened                   // the peer opened Channel: Kind and Ref are set
+	EventData                     // DATA on a data channel
+	EventClosed                   // the peer sent CLOSE on Channel
+	EventEnded                    // Channel ended by a RESET, received or sent by the mux
+)
+
+// Event is what one received frame means to the consumer. Payload aliases the plaintext
+// passed to Receive.
+type Event struct {
+	Type    EventType
+	Channel uint32
+	Kind    string
+	Ref     string
+	Payload []byte
+}
+
+// channel is the state of one live data channel.
+type channel struct {
+	ctl        []frame.Frame // WINDOWs: never credit-gated
+	pending    []byte        // DATA waiting for credit
+	sendCredit uint64        // what the peer lets this side send
+	recvCredit int           // what this side still lets the peer send
+	unconsumed int           // received, not yet Consumed
+	unreturned int           // Consumed, not yet returned by a WINDOW
+	closing    bool          // Close called: CLOSE follows pending
+	closeSent  bool          // this side's direction is closed
+	peerClosed bool          // the peer's direction is closed
+}
+
+// Mux is the channel state of one connection. It is not safe for concurrent use.
+type Mux struct {
+	side    Side
+	grants  Grants
+	log     *slog.Logger
+	ownHWM  uint32 // highest id this side opened, 0 for none
+	peerHWM uint32 // highest id the peer opened, 0 for none
+	chans   map[uint32]*channel
+	out     []frame.Frame // channel-0 frames, own OPENs and RESETs: sent first, in order
+}
+
+// New returns the mux of one connection.
+func New(cfg Config) *Mux {
+	l := cfg.Logger
+	if l == nil {
+		l = slog.New(slog.DiscardHandler)
+	}
+	return &Mux{side: cfg.Side, grants: cfg.Grants, log: l, chans: map[uint32]*channel{}}
+}
+
+// openedBy returns the side whose OPEN ids have the parity of ch.
+func openedBy(ch uint32) Side {
+	if ch%2 == 1 {
+		return App
+	}
+	return Server
+}
+
+// row logs a PROTOCOL 4.4 row: header fields only, never payload bytes.
+func (m *Mux) row(level slog.Level, action, reason string, typ byte, ch uint32) {
+	m.log.Log(context.Background(), level, "mux: frame "+action, "reason", reason, "type", int(typ), "channel", ch)
+}
+
+// reset sends RESET on ch and drops its state; a live channel ends with EventEnded.
+func (m *Mux) reset(ch uint32, reason string, typ byte) Event {
+	m.row(slog.LevelWarn, "reset", reason, typ, ch)
+	m.out = append(m.out, frame.Frame{Type: frame.TypeReset, Channel: ch})
+	if _, live := m.chans[ch]; live {
+		delete(m.chans, ch)
+		return Event{Type: EventEnded, Channel: ch}
+	}
+	return Event{}
+}
+
+// Receive applies one frame plaintext. A non-nil error means the connection must be
+// closed; it is then a *frame.FrameError with ActionClose.
+func (m *Mux) Receive(plaintext []byte) (Event, error) {
+	var typ byte
+	if len(plaintext) > 0 {
+		typ = plaintext[0]
+	}
+	f, err := frame.Decode(plaintext)
+	if err != nil {
+		var fe *frame.FrameError
+		if !errors.As(err, &fe) {
+			fe = &frame.FrameError{Action: frame.ActionClose, Reason: "undecodable frame"}
+		}
+		if fe.Action == frame.ActionClose {
+			m.row(slog.LevelWarn, "close", fe.Reason, typ, fe.Channel)
+			return Event{}, fe
+		}
+		return m.reset(fe.Channel, fe.Reason, typ), nil
+	}
+	ch := f.Channel
+	if ch == 0 { // the codec admits only DATA, PING and PONG here
+		if f.Type == frame.TypeData {
+			return Event{Type: EventControl, Payload: f.Payload}, nil
+		}
+		return Event{}, nil
+	}
+
+	peerParity := openedBy(ch) != m.side
+	hwm := m.ownHWM
+	if peerParity {
+		hwm = m.peerHWM
+	}
+	if f.Type == frame.TypeOpen {
+		if !peerParity || ch <= hwm {
+			return m.reset(ch, "OPEN with wrong parity or not above the high-water mark", typ), nil
+		}
+		return m.open(ch, f.Payload, typ), nil
+	}
+	c, live := m.chans[ch]
+	switch {
+	case ch > hwm && f.Type == frame.TypeReset:
+		m.row(slog.LevelInfo, "ignored", "RESET on a channel never opened", typ, ch)
+		return Event{}, nil
+	case ch > hwm:
+		return m.reset(ch, "frame on a channel never opened", typ), nil
+	case !live:
+		m.row(slog.LevelInfo, "ignored", "frame on an ended channel", typ, ch)
+		return Event{}, nil
+	}
+
+	switch f.Type {
+	case frame.TypeData:
+		if c.peerClosed {
+			return m.reset(ch, "DATA after the peer's CLOSE", typ), nil
+		}
+		if len(f.Payload) > c.recvCredit {
+			return m.reset(ch, "DATA beyond the granted credit", typ), nil
+		}
+		c.recvCredit -= len(f.Payload)
+		c.unconsumed += len(f.Payload)
+		return Event{Type: EventData, Channel: ch, Payload: f.Payload}, nil
+	case frame.TypeWindow:
+		v := uint64(binary.BigEndian.Uint32(f.Payload))
+		if c.closeSent || v == 0 {
+			return Event{}, nil
+		}
+		if c.sendCredit+v > math.MaxUint32 {
+			return m.reset(ch, "WINDOW raises the credit above 4294967295", typ), nil
+		}
+		c.sendCredit += v
+		return Event{}, nil
+	case frame.TypeClose:
+		if c.peerClosed {
+			return Event{}, nil
+		}
+		c.peerClosed = true
+		if c.closeSent {
+			delete(m.chans, ch)
+		}
+		return Event{Type: EventClosed, Channel: ch}, nil
+	default: // RESET: ends both directions, never answered
+		delete(m.chans, ch)
+		return Event{Type: EventEnded, Channel: ch}, nil
+	}
+}
+
+type openMsg struct {
+	Kind string `json:"kind"`
+	Ref  string `json:"ref"`
+}
+
+// open handles a peer OPEN on ch, a peer id above the high-water mark. The id is spent
+// whether the OPEN is granted or refused.
+func (m *Mux) open(ch uint32, payload []byte, typ byte) Event {
+	m.peerHWM = ch
+	var o openMsg
+	if schemas.Validate("open.payload", payload) != nil || json.Unmarshal(payload, &o) != nil {
+		return m.reset(ch, "OPEN payload invalid", typ)
+	}
+	if o.Kind == "log" {
+		return m.reset(ch, "log OPEN refused", typ)
+	}
+	if m.grants == nil || !m.grants.Allow(o.Kind, o.Ref) {
+		return m.reset(ch, "OPEN not granted", typ)
+	}
+	m.chans[ch] = &channel{sendCredit: initialCredit, recvCredit: initialCredit}
+	return Event{Type: EventOpened, Channel: ch, Kind: o.Kind, Ref: o.Ref}
+}
+
+// Open allocates this side's next channel id and queues its OPEN. OPENs share the
+// in-order out queue, so they reach the link in increasing id order (PROTOCOL 4.3) and
+// ahead of every other frame of their channel.
+func (m *Mux) Open(kind, ref string) (uint32, error) {
+	p, err := json.Marshal(openMsg{Kind: kind, Ref: ref})
+	if err != nil {
+		return 0, err
+	}
+	if schemas.Validate("open.payload", p) != nil {
+		return 0, errors.New("mux: OPEN kind or ref invalid")
+	}
+	next := uint64(m.ownHWM) + 2
+	if m.ownHWM == 0 {
+		next = 2
+		if m.side == App {
+			next = 1
+		}
+	}
+	if next > math.MaxUint32 {
+		return 0, errors.New("mux: channel ids exhausted")
+	}
+	ch := uint32(next)
+	m.ownHWM = ch
+	m.out = append(m.out, frame.Frame{Type: frame.TypeOpen, Channel: ch, Payload: p})
+	m.chans[ch] = &channel{sendCredit: initialCredit, recvCredit: initialCredit}
+	return ch, nil
+}
+
+// live returns the state of data channel ch, or an error when it is channel 0 or not live.
+func (m *Mux) live(ch uint32) (*channel, error) {
+	if ch == 0 {
+		return nil, errors.New("mux: channel 0 is not a data channel")
+	}
+	c, ok := m.chans[ch]
+	if !ok {
+		return nil, errors.New("mux: channel not open")
+	}
+	return c, nil
+}
+
+// Send queues p as DATA on ch; only DATA is credit-gated. On channel 0 p is one control
+// message and must fit one frame.
+func (m *Mux) Send(ch uint32, p []byte) error {
+	if ch == 0 {
+		if len(p) > frame.MaxPayload {
+			return errors.New("mux: control message over one frame")
+		}
+		m.out = append(m.out, frame.Frame{Type: frame.TypeData, Payload: append([]byte(nil), p...)})
+		return nil
+	}
+	c, err := m.live(ch)
+	if err != nil {
+		return err
+	}
+	if c.closing {
+		return errors.New("mux: channel closed for sending")
+	}
+	c.pending = append(c.pending, p...)
+	return nil
+}
+
+// Consumed records that the consumer has used n received bytes of ch. A WINDOW returning
+// every unreturned byte is queued once at least 65,536 are unreturned.
+func (m *Mux) Consumed(ch uint32, n int) error {
+	c, err := m.live(ch)
+	if err != nil {
+		return err
+	}
+	if n < 0 || n > c.unconsumed {
+		return errors.New("mux: consumed count out of range")
+	}
+	c.unconsumed -= n
+	c.unreturned += n
+	if c.unreturned >= windowStep && !c.peerClosed {
+		c.ctl = append(c.ctl, frame.Frame{Type: frame.TypeWindow, Channel: ch, Payload: binary.BigEndian.AppendUint32(nil, uint32(c.unreturned))})
+		c.recvCredit += c.unreturned
+		c.unreturned = 0
+	}
+	return nil
+}
+
+// Close ends this side's direction of ch after its queued DATA.
+func (m *Mux) Close(ch uint32) error {
+	c, err := m.live(ch)
+	if err != nil {
+		return err
+	}
+	if c.closing {
+		return errors.New("mux: channel already closed")
+	}
+	c.closing = true
+	return nil
+}
+
+// Reset ends ch at once and discards its queued DATA.
+func (m *Mux) Reset(ch uint32) error {
+	if _, err := m.live(ch); err != nil {
+		return err
+	}
+	delete(m.chans, ch)
+	m.out = append(m.out, frame.Frame{Type: frame.TypeReset, Channel: ch})
+	return nil
+}
+
+// Next returns the next frame to put on the link, false when none is sendable.
+// Channel-0 frames, own OPENs and RESETs go first, in queue order; per channel, WINDOW
+// precedes DATA, which is cut to the credit and one frame, and CLOSE follows the last DATA.
+// ponytail: data channels are picked in map order; S16 adds round-robin scheduling.
+func (m *Mux) Next() (frame.Frame, bool) {
+	if len(m.out) > 0 {
+		f := m.out[0]
+		m.out[0] = frame.Frame{}
+		m.out = m.out[1:]
+		if len(m.out) == 0 {
+			m.out = nil
+		}
+		return f, true
+	}
+	for ch, c := range m.chans {
+		switch {
+		case len(c.ctl) > 0:
+			f := c.ctl[0]
+			c.ctl = c.ctl[1:]
+			if len(c.ctl) == 0 {
+				c.ctl = nil
+			}
+			return f, true
+		case len(c.pending) > 0 && c.sendCredit > 0:
+			n := min(len(c.pending), frame.MaxPayload, int(min(c.sendCredit, math.MaxInt32)))
+			f := frame.Frame{Type: frame.TypeData, Channel: ch, Payload: c.pending[:n:n]}
+			c.pending = c.pending[n:]
+			if len(c.pending) == 0 {
+				c.pending = nil
+			}
+			c.sendCredit -= uint64(n)
+			return f, true
+		case c.closing && !c.closeSent && len(c.pending) == 0:
+			c.closeSent = true
+			if c.peerClosed {
+				delete(m.chans, ch)
+			}
+			return frame.Frame{Type: frame.TypeClose, Channel: ch}, true
+		}
+	}
+	return frame.Frame{}, false
+}
