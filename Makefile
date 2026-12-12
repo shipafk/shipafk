@@ -1,10 +1,11 @@
-GENERATED = internal/brand/brand_gen.go LICENSE CLA.md
+GENERATED = internal/brand/brand_gen.go LICENSE CLA.md internal/rpc/permissions_gen.go
 
 .PHONY: product rename check gate
 
-# Regenerate the brand outputs, then fail if they differ from the committed files.
+# Regenerate the brand outputs and the permission table, then fail if they differ from the committed files.
 product:
 	go run ./product/gen -repo core -out .
+	go run ./protocol/cmd/rpcgen -out internal/rpc/permissions_gen.go
 	git diff --exit-code -- $(GENERATED)
 
 # Set the Go module path from product.json, then regenerate the brand outputs; commit the result.
