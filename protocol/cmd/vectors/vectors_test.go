@@ -8,7 +8,7 @@ package main
 // CONTRACT the builder implements (package main, in main.go, noise.go and
 // frame.go; delete stub.go). go.mod gains github.com/flynn/noise and
 // golang.org/x/crypto (the tests themselves import golang.org/x/crypto/
-// chacha20poly1305 and example.invalid/core/internal/brand).
+// chacha20poly1305 and the core module's internal/brand package).
 //
 //	func Generate(dir string) error
 //	    Writes exactly handshake.json, transport.json, frames.json, proof.json

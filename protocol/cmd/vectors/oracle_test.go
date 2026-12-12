@@ -23,7 +23,7 @@ import (
 	"slices"
 	"strings"
 
-	"example.invalid/core/internal/brand"
+	"github.com/shipafk/shipafk/internal/brand"
 	"golang.org/x/crypto/chacha20poly1305"
 )
 

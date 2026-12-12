@@ -38,6 +38,11 @@ var coreOutputs = []string{"internal/brand/brand_gen.go", "LICENSE", "CLA.md"}
 // devEntity is the D-24 / A-06 text printed while legal_entity is null.
 const devEntity = "Legal entity not set (development build)"
 
+// devModule is the development module path that make rename replaces (D-20, D-46).
+// Built from two pieces: the tracked-file scan below searches for the whole string,
+// so it must not appear whole in any test file.
+const devModule = "example.invalid" + "/core"
+
 var (
 	toolDir string
 	toolMu  sync.Mutex
@@ -204,6 +209,7 @@ type prod struct {
 	SecurityEmail       *string `json:"security_email"`
 	Identifiers         struct {
 		URLScheme *string `json:"url_scheme"`
+		GoModule  *string `json:"go_module"`
 	}
 }
 

@@ -1,4 +1,4 @@
-module example.invalid/core
+module github.com/shipafk/shipafk
 
 go 1.27.4
 

@@ -176,6 +176,76 @@ func TestF01_A4_makeCheckFailsNamingFileAndLine(t *testing.T) {
 	}
 }
 
+// realModule returns identifiers.go_module of the committed product.json. The value is
+// typed only there (D-46): every test reads it at run time.
+func realModule(t *testing.T) string {
+	t.Helper()
+	gm := loadProd(t, root).Identifiers.GoModule
+	if gm == nil {
+		t.Fatal("product/product.json has identifiers.go_module null; core needs it set (R01, D-46)")
+	}
+	return *gm
+}
+
+// The mask of D-45 end to end in core: the exact go_module passes in an import, the
+// bare slug still fails, alone on line 4 and next to the masked string.
+func TestF01_A4_makeCheckMaskedImportStillFailsOnBareSlug(t *testing.T) {
+	p, gm := loadProd(t, root), realModule(t)
+	dir := newCopy(t)
+	file := "internal/leak/leak.go"
+	imp := "package leak\n\nimport \"" + gm + "/internal/brand\"\n"
+	writeFile(t, dir, file, imp+"var _ = brand.Slug\n")
+	commitAll(t, dir)
+	out, err := sh(dir, "make", "check")
+	mustPass(t, "make check with the masked import only", out, err)
+
+	for _, c := range []struct{ what, line4 string }{
+		{"bare slug alone on line 4", "const X = \"" + p.Slug + "\"\n"},
+		{"bare slug next to the masked string", "const X = \"" + gm + "/internal/brand\" + \"" + p.Slug + "\"\n"},
+	} {
+		writeFile(t, dir, file, imp+c.line4)
+		commitAll(t, dir)
+		out, err = sh(dir, "make", "check")
+		mustFail(t, "make check with "+c.what, out, err)
+		if !strings.Contains(out, file+":4") {
+			t.Errorf("%s: output does not name %s:4:\n%s", c.what, file, out)
+		}
+	}
+}
+
+// A second, different module path (the real one plus /v2) follows the same rule: after
+// make rename the tree builds and make check exits 0 because the exact new go_module is
+// masked; a bare slug planted afterwards still fails naming file:line.
+func TestF01_A4_makeCheckAfterRenameToSecondSlugPath(t *testing.T) {
+	p := loadProd(t, root)
+	second := realModule(t) + "/v2"
+	dir := newCopy(t)
+	editProduct(t, dir, func(m map[string]any) { m["identifiers"].(map[string]any)["go_module"] = second })
+	commitAll(t, dir)
+
+	out, err := sh(dir, "make", "rename")
+	mustPass(t, "make rename to the second path", out, err)
+	if got := moduleLine(t, dir); got != second {
+		t.Errorf("go.mod module = %q, want %q", got, second)
+	}
+	// At least one Go file imports the new path, so the mask is exercised on real imports.
+	git(t, dir, "grep", "-l", "-F", second+"/internal/brand", "--", "*.go")
+	out, err = sh(dir, "go", "build", "./...")
+	mustPass(t, "go build ./... after make rename", out, err)
+	commitAll(t, dir)
+	out, err = sh(dir, "make", "check")
+	mustPass(t, "make check after make rename to the second path", out, err)
+
+	file := "internal/leak/leak.go"
+	writeFile(t, dir, file, "package leak\n\n// three\nconst X = \""+p.Slug+"\"\n")
+	commitAll(t, dir)
+	out, err = sh(dir, "make", "check")
+	mustFail(t, "make check with a bare slug after the rename", out, err)
+	if !strings.Contains(out, file+":4") {
+		t.Errorf("output does not name %s:4:\n%s", file, out)
+	}
+}
+
 // ---- Edge case: slugs are restricted to [a-z][a-z0-9-]{1,30} ----
 
 func TestF01_E1_slugIsRestricted(t *testing.T) {
@@ -224,12 +294,14 @@ func moduleLine(t *testing.T, dir string) string {
 
 func TestF01_C5_makeRenameFailsWhileGoModuleIsNull(t *testing.T) {
 	dir := newCopy(t)
+	// The committed file has go_module set (R01): null it in the copy first.
+	editProduct(t, dir, func(m map[string]any) { m["identifiers"].(map[string]any)["go_module"] = nil })
 	var doc any
 	if err := json.Unmarshal([]byte(readFile(t, dir, "product/product.json")), &doc); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(nullPaths(doc, ""), "identifiers.go_module") {
-		t.Fatal("committed product.json has identifiers.go_module set; this test needs it null")
+		t.Fatal("the copy's product.json does not have identifiers.go_module null")
 	}
 	before := readFile(t, dir, "go.mod")
 	out, err := sh(dir, "make", "rename")
@@ -261,6 +333,39 @@ func TestF01_C5_makeRenameSetsTheModulePathAndTheCopyBuilds(t *testing.T) {
 	}
 	out, err = sh(dir, "go", "build", "./...")
 	mustPass(t, "go build ./... after make rename", out, err)
+}
+
+// The committed tree already holds the module path of product.json (R02): make rename
+// changes nothing.
+func TestF01_C5_makeRenameIsANoOpOnTheRealTree(t *testing.T) {
+	dir := newCopy(t)
+	out, err := sh(dir, "make", "rename")
+	mustPass(t, "make rename on a copy of the real tree", out, err)
+	if s := git(t, dir, "status", "--porcelain"); s != "" {
+		t.Errorf("make rename changed the tree:\n%s\n%s", s, git(t, dir, "diff"))
+	}
+}
+
+// While go_module is set no file outside product/ holds the development module path:
+// not go.mod, not an import, not a comment or a doc (the gate's git grep, run on a
+// copy so that untracked files count too).
+func TestF01_C5_noTrackedFileHoldsTheDevModulePath(t *testing.T) {
+	if loadProd(t, root).Identifiers.GoModule == nil { // dev build: the dev path is the module
+		if got := moduleLine(t, root); got != devModule {
+			t.Errorf("go_module is null but go.mod module = %q, want %q", got, devModule)
+		}
+		return
+	}
+	dir := newCopy(t)
+	out, err := sh(dir, "git", "grep", "-n", "-F", "-e", devModule, "--", ".", ":!product")
+	if err == nil {
+		t.Errorf("files hold the development module path while go_module is set:\n%s", out)
+		return
+	}
+	mustFail(t, "git grep", out, err)
+	if out != "" { // exit 1 with no output means no match; anything else is a failed grep
+		t.Errorf("git grep did not report a clean no-match:\n%s", out)
+	}
 }
 
 // ---- make product ----
@@ -391,11 +496,20 @@ func TestF01_C1_claIsAPlaceholderWithTheLegalEntityLine(t *testing.T) {
 // ---- Skeleton files ----
 
 func TestF01_C1_goMod(t *testing.T) {
+	// The module path is identifiers.go_module when set, else the development path.
+	want := devModule
+	if gm := loadProd(t, root).Identifiers.GoModule; gm != nil {
+		want = *gm
+	}
 	mod := readFile(t, root, "go.mod")
-	for _, re := range []string{`(?m)^module example\.invalid/core\s*$`, `(?m)^go 1\.27\.4\s*$`} {
-		if !regexp.MustCompile(re).MatchString(mod) {
-			t.Errorf("go.mod does not match %s:\n%s", re, mod)
-		}
+	if first, _, _ := strings.Cut(mod, "\n"); first != "module "+want {
+		t.Errorf("go.mod line 1 = %q, want %q", first, "module "+want)
+	}
+	if got := moduleLine(t, root); got != want {
+		t.Errorf("go.mod module = %q, want %q", got, want)
+	}
+	if !regexp.MustCompile(`(?m)^go 1\.27\.4\s*$`).MatchString(mod) {
+		t.Errorf("go.mod has no go 1.27.4 line:\n%s", mod)
 	}
 }
 

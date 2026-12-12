@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	"example.invalid/core/internal/brand"
 	"github.com/flynn/noise"
+	"github.com/shipafk/shipafk/internal/brand"
 )
 
 const protocolName = "Noise_IK_25519_ChaChaPoly_SHA256" // section 3.1
