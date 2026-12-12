@@ -1,7 +1,8 @@
 // Package mux is the channel multiplexer of PROTOCOL 4.3 to 4.5: channel ids, parity and
 // high-water marks, OPEN validation, the stateful frame-error rows of 4.4 and credit
-// accounting. It is sans-IO: Receive takes one decrypted frame plaintext, Next hands out
-// the frames to put on the link.
+// accounting, send scheduling and the 4.6 keepalive. It is sans-IO: Receive takes one
+// decrypted frame plaintext, Next hands out the frames to put on the link, Sent reports
+// one has left the socket, Tick runs the keepalive.
 //
 // Only live channels have state. An id at or below its parity's high-water mark that is
 // not live has ended (closed, reset or refused), so ended channels cost nothing.
@@ -15,6 +16,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/jsonschema"
 	"github.com/shipafk/shipafk/internal/transport/frame"
@@ -24,7 +26,18 @@ import (
 const (
 	initialCredit = 262144 // per data channel and direction (PROTOCOL 4.5)
 	windowStep    = 65536  // unreturned bytes that trigger a WINDOW (APPS-MUX-POLICY (a))
+	pingAfter     = 20 * time.Second
+	deadAfter     = 45 * time.Second
 )
+
+// InFlightCap bounds the DATA payload bytes Next has handed out that the link has not yet
+// reported Sent, connection-wide: the sender-side cap below the socket of the ECHO
+// decision. It also caps one DATA frame, so a terminal frame waits behind at most one
+// bulk frame of this size.
+const InFlightCap = 16384
+
+// ControlQueueCap bounds the channel-0 DATA payload bytes queued and not yet handed out.
+const ControlQueueCap = 1 << 20
 
 // schemas validates OPEN payloads against the "open" message of schema/channels.json.
 var schemas = func() *jsonschema.Set {
@@ -104,15 +117,24 @@ type Mux struct {
 	peerHWM uint32 // highest id the peer opened, 0 for none
 	chans   map[uint32]*channel
 	out     []frame.Frame // channel-0 frames, own OPENs and RESETs: sent first, in order
+	outData int           // channel-0 DATA payload bytes in out
+	pongs   int           // PONGs owed: each goes out ahead of everything
+	cursor  uint32        // data channel served last: round-robin resumes above it
+	flight  int           // DATA payload bytes handed out and not yet Sent
+	heard   time.Time     // last frame received
+	ping    time.Time     // next PING is due at this time without a received frame
 }
 
-// New returns the mux of one connection.
+// New returns the mux of one connection. Its keepalive silence starts now.
 func New(cfg Config) *Mux {
 	l := cfg.Logger
 	if l == nil {
 		l = slog.New(slog.DiscardHandler)
 	}
-	return &Mux{side: cfg.Side, grants: cfg.Grants, log: l, chans: map[uint32]*channel{}}
+	m := &Mux{side: cfg.Side, grants: cfg.Grants, log: l, chans: map[uint32]*channel{}}
+	m.heard = time.Now()
+	m.ping = m.heard.Add(pingAfter)
+	return m
 }
 
 // openedBy returns the side whose OPEN ids have the parity of ch.
@@ -142,6 +164,8 @@ func (m *Mux) reset(ch uint32, reason string, typ byte) Event {
 // Receive applies one frame plaintext. A non-nil error means the connection must be
 // closed; it is then a *frame.FrameError with ActionClose.
 func (m *Mux) Receive(plaintext []byte) (Event, error) {
+	m.heard = time.Now()
+	m.ping = m.heard.Add(pingAfter)
 	var typ byte
 	if len(plaintext) > 0 {
 		typ = plaintext[0]
@@ -160,8 +184,11 @@ func (m *Mux) Receive(plaintext []byte) (Event, error) {
 	}
 	ch := f.Channel
 	if ch == 0 { // the codec admits only DATA, PING and PONG here
-		if f.Type == frame.TypeData {
+		switch f.Type {
+		case frame.TypeData:
 			return Event{Type: EventControl, Payload: f.Payload}, nil
+		case frame.TypePing:
+			m.pongs++
 		}
 		return Event{}, nil
 	}
@@ -289,12 +316,17 @@ func (m *Mux) live(ch uint32) (*channel, error) {
 }
 
 // Send queues p as DATA on ch; only DATA is credit-gated. On channel 0 p is one control
-// message and must fit one frame.
+// message and must fit one frame, and the channel-0 queue holds at most ControlQueueCap
+// payload bytes.
 func (m *Mux) Send(ch uint32, p []byte) error {
 	if ch == 0 {
 		if len(p) > frame.MaxPayload {
 			return errors.New("mux: control message over one frame")
 		}
+		if m.outData+len(p) > ControlQueueCap {
+			return errors.New("mux: control queue full")
+		}
+		m.outData += len(p)
 		m.out = append(m.out, frame.Frame{Type: frame.TypeData, Payload: append([]byte(nil), p...)})
 		return nil
 	}
@@ -310,7 +342,8 @@ func (m *Mux) Send(ch uint32, p []byte) error {
 }
 
 // Consumed records that the consumer has used n received bytes of ch. A WINDOW returning
-// every unreturned byte is queued once at least 65,536 are unreturned.
+// every unreturned byte is queued once at least 65,536 are unreturned; the peer may use
+// that credit once Next has handed the WINDOW out.
 func (m *Mux) Consumed(ch uint32, n int) error {
 	c, err := m.live(ch)
 	if err != nil {
@@ -323,7 +356,6 @@ func (m *Mux) Consumed(ch uint32, n int) error {
 	c.unreturned += n
 	if c.unreturned >= windowStep && !c.peerClosed {
 		c.ctl = append(c.ctl, frame.Frame{Type: frame.TypeWindow, Channel: ch, Payload: binary.BigEndian.AppendUint32(nil, uint32(c.unreturned))})
-		c.recvCredit += c.unreturned
 		c.unreturned = 0
 	}
 	return nil
@@ -353,10 +385,15 @@ func (m *Mux) Reset(ch uint32) error {
 }
 
 // Next returns the next frame to put on the link, false when none is sendable.
-// Channel-0 frames, own OPENs and RESETs go first, in queue order; per channel, WINDOW
-// precedes DATA, which is cut to the credit and one frame, and CLOSE follows the last DATA.
-// ponytail: data channels are picked in map order; S16 adds round-robin scheduling.
+// Owed PONGs go first, then channel-0 frames, own OPENs and RESETs in queue order, then
+// the data channels round-robin in id order, one frame per turn (PROTOCOL 4.5). Per
+// channel, WINDOW precedes DATA, which is cut to the credit and to the room left under
+// InFlightCap, and CLOSE follows the last DATA. WINDOWs are never gated by credit or cap.
 func (m *Mux) Next() (frame.Frame, bool) {
+	if m.pongs > 0 {
+		m.pongs--
+		return frame.Frame{Type: frame.TypePong}, true
+	}
 	if len(m.out) > 0 {
 		f := m.out[0]
 		m.out[0] = frame.Frame{}
@@ -364,33 +401,94 @@ func (m *Mux) Next() (frame.Frame, bool) {
 		if len(m.out) == 0 {
 			m.out = nil
 		}
+		if f.Type == frame.TypeData {
+			m.outData -= len(f.Payload)
+		}
 		return f, true
 	}
+	ch, c := m.pick()
+	if c == nil {
+		return frame.Frame{}, false
+	}
+	m.cursor = ch
+	switch {
+	case len(c.ctl) > 0:
+		f := c.ctl[0]
+		c.ctl = c.ctl[1:]
+		if len(c.ctl) == 0 {
+			c.ctl = nil
+		}
+		c.recvCredit += int(binary.BigEndian.Uint32(f.Payload)) // the grant has left
+		return f, true
+	case m.canData(c):
+		n := min(len(c.pending), frame.MaxPayload, InFlightCap-m.flight, int(min(c.sendCredit, math.MaxInt32)))
+		f := frame.Frame{Type: frame.TypeData, Channel: ch, Payload: c.pending[:n:n]}
+		c.pending = c.pending[n:]
+		if len(c.pending) == 0 {
+			c.pending = nil
+		}
+		c.sendCredit -= uint64(n)
+		m.flight += n
+		return f, true
+	default: // CLOSE
+		c.closeSent = true
+		if c.peerClosed {
+			delete(m.chans, ch)
+		}
+		return frame.Frame{Type: frame.TypeClose, Channel: ch}, true
+	}
+}
+
+func (m *Mux) canData(c *channel) bool {
+	return len(c.pending) > 0 && c.sendCredit > 0 && m.flight < InFlightCap
+}
+
+// pick returns the live channel with a sendable frame whose id follows the cursor in
+// cyclic id order, nil when none has one.
+// ponytail: linear scan of the live channels per frame; keep a sorted id ring if channel
+// counts grow large.
+func (m *Mux) pick() (uint32, *channel) {
+	var after, first uint32
 	for ch, c := range m.chans {
-		switch {
-		case len(c.ctl) > 0:
-			f := c.ctl[0]
-			c.ctl = c.ctl[1:]
-			if len(c.ctl) == 0 {
-				c.ctl = nil
-			}
-			return f, true
-		case len(c.pending) > 0 && c.sendCredit > 0:
-			n := min(len(c.pending), frame.MaxPayload, int(min(c.sendCredit, math.MaxInt32)))
-			f := frame.Frame{Type: frame.TypeData, Channel: ch, Payload: c.pending[:n:n]}
-			c.pending = c.pending[n:]
-			if len(c.pending) == 0 {
-				c.pending = nil
-			}
-			c.sendCredit -= uint64(n)
-			return f, true
-		case c.closing && !c.closeSent && len(c.pending) == 0:
-			c.closeSent = true
-			if c.peerClosed {
-				delete(m.chans, ch)
-			}
-			return frame.Frame{Type: frame.TypeClose, Channel: ch}, true
+		closeDue := c.closing && !c.closeSent && len(c.pending) == 0
+		if len(c.ctl) == 0 && !m.canData(c) && !closeDue {
+			continue
+		}
+		if ch > m.cursor && (after == 0 || ch < after) {
+			after = ch
+		}
+		if first == 0 || ch < first {
+			first = ch
 		}
 	}
-	return frame.Frame{}, false
+	if after == 0 {
+		after = first
+	}
+	if after == 0 {
+		return 0, nil
+	}
+	return after, m.chans[after]
+}
+
+// Sent reports that frame f, handed out by Next, has left the socket: its DATA bytes no
+// longer count against InFlightCap, even when its channel has ended since.
+func (m *Mux) Sent(f frame.Frame) {
+	if f.Type == frame.TypeData && f.Channel != 0 {
+		m.flight -= len(f.Payload)
+	}
+}
+
+// Tick runs the PROTOCOL 4.6 keepalive at time.Now(): PING once 20 s pass without a
+// received frame and after each further 20 s. A non-nil error, after 45 s without a
+// received frame, means the connection must be closed. Frames sent do not count.
+func (m *Mux) Tick() error {
+	now := time.Now()
+	if now.Sub(m.heard) >= deadAfter {
+		return errors.New("mux: no frame received for 45 s")
+	}
+	if !now.Before(m.ping) {
+		m.out = append(m.out, frame.Frame{Type: frame.TypePing})
+		m.ping = m.ping.Add(pingAfter)
+	}
+	return nil
 }

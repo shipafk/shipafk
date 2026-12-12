@@ -114,7 +114,8 @@ func (h *harness) wantClose(err error) {
 	}
 }
 
-// drain pulls every frame Next hands out.
+// drain pulls every frame Next hands out and reports each Sent at once (an instant
+// socket), so the in-flight cap never stalls it.
 func (h *harness) drain() []frame.Frame {
 	h.t.Helper()
 	var out []frame.Frame
@@ -123,6 +124,7 @@ func (h *harness) drain() []frame.Frame {
 		if !ok {
 			return out
 		}
+		h.m.Sent(f)
 		if _, err := frame.Encode(f); err != nil {
 			h.t.Fatalf("Next returned a frame the codec refuses: %v", err)
 		}
