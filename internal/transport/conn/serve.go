@@ -12,6 +12,7 @@ import (
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/transport/frame"
 	"github.com/shipafk/shipafk/internal/transport/mux"
+	"github.com/shipafk/shipafk/internal/transport/noise"
 )
 
 // maxRequests bounds the requests of one connection inside handlers at once. The reader
@@ -59,6 +60,29 @@ func PairingKey(ctx context.Context) ([]byte, bool) {
 		return nil, false
 	}
 	return bytes.Clone(s.sc.Session().RemoteStatic), true
+}
+
+// PairInvite returns the invite id of the pair token the pairing connection whose handler
+// context is ctx redeemed in its handshake (the non-secret part before the dot), so
+// pair.complete can bind the role, member and projects of that very invite. False on a
+// device connection, a promoted one, or outside a handler context.
+func PairInvite(ctx context.Context) (string, bool) {
+	s, ok := servedFrom(ctx)
+	if !ok || !s.pairing() {
+		return "", false
+	}
+	id := s.sc.Session().PairInviteID
+	return id, id != ""
+}
+
+// AppOf returns the app (platform, version, protocol) the peer announced in its handshake,
+// on a pairing connection and on a device connection alike; false outside a handler context.
+func AppOf(ctx context.Context) (noise.App, bool) {
+	s, ok := servedFrom(ctx)
+	if !ok {
+		return noise.App{}, false
+	}
+	return s.sc.Session().App, true
 }
 
 // Promote turns the pairing connection whose handler context is ctx into the connection

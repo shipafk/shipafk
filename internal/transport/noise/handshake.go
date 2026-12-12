@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -108,6 +109,8 @@ type PairTokens interface {
 // Session is the result of an accepted handshake.
 type Session struct {
 	DeviceID      string // empty on a pairing connection
+	PairInviteID  string // pairing connection: the invite id of the token just redeemed (not secret)
+	App           App    // what the peer announced in handshake.init (responder side)
 	Protocol      int    // negotiated version
 	ServerTime    int64  // ms; the accept's server_time
 	RemoteStatic  []byte
@@ -341,7 +344,9 @@ func (r *Responder) Respond(ctx context.Context, msg1 []byte) (msg2 []byte, s *S
 		DeviceID  *string `json:"device_id"`
 		PairToken *string `json:"pair_token"`
 		App       struct {
-			Protocol int64 `json:"protocol"`
+			Platform string `json:"platform"`
+			Version  string `json:"version"`
+			Protocol int64  `json:"protocol"`
 		} `json:"app"`
 	}
 	if err := json.Unmarshal(payload, &in); err != nil {
@@ -353,6 +358,7 @@ func (r *Responder) Respond(ctx context.Context, msg1 []byte) (msg2 []byte, s *S
 		return r.reject(hs, unsupported)
 	}
 	agreed := int(min(app, int64(server)))
+	peer := App{Platform: in.App.Platform, Version: in.App.Version, Protocol: int(in.App.Protocol)}
 	// Step 5 (PROTOCOL 3.7): a pairing connection ends here.
 	if in.PairToken != nil {
 		code, err := r.cfg.Tokens.Redeem(ctx, *in.PairToken)
@@ -364,7 +370,8 @@ func (r *Responder) Respond(ctx context.Context, msg1 []byte) (msg2 []byte, s *S
 		case code != "":
 			return nil, nil, fmt.Errorf("noise: PairTokens returned %q, not a pairing code", code)
 		}
-		return r.accept(hs, "", agreed)
+		invite, _, _ := strings.Cut(*in.PairToken, ".") // Redeem checked the form: <invite_id>.<secret>
+		return r.accept(hs, "", agreed, sessionMeta{inviteID: invite, app: peer})
 	}
 	// Steps 6 and 7.
 	dev, found, err := r.cfg.Devices.LookupNoiseKey(ctx, hs.PeerStatic())
@@ -377,7 +384,7 @@ func (r *Responder) Respond(ctx context.Context, msg1 []byte) (msg2 []byte, s *S
 		return r.reject(hs, &Reject{Code: CodeDeviceRevoked})
 	}
 	// Step 8.
-	return r.accept(hs, dev.ID, agreed)
+	return r.accept(hs, dev.ID, agreed, sessionMeta{app: peer})
 }
 
 // reject writes message 2 with handshake.reject and drops the cipher states, so
@@ -394,7 +401,13 @@ func (r *Responder) reject(hs *flynn.HandshakeState, rej *Reject) ([]byte, *Sess
 	return m, nil, rej
 }
 
-func (r *Responder) accept(hs *flynn.HandshakeState, deviceID string, agreed int) ([]byte, *Session, error) {
+// sessionMeta is what the responder remembers about an accepted handshake beyond the keys.
+type sessionMeta struct {
+	inviteID string
+	app      App
+}
+
+func (r *Responder) accept(hs *flynn.HandshakeState, deviceID string, agreed int, meta sessionMeta) ([]byte, *Session, error) {
 	a := acceptPayload{V: 1, OK: true, ServerTime: r.cfg.Clock.Now().UnixMilli(), Protocol: agreed}
 	if deviceID != "" {
 		a.DeviceID = &deviceID
@@ -409,6 +422,8 @@ func (r *Responder) accept(hs *flynn.HandshakeState, deviceID string, agreed int
 	}
 	return m, &Session{
 		DeviceID:      deviceID,
+		PairInviteID:  meta.inviteID,
+		App:           meta.app,
 		Protocol:      agreed,
 		ServerTime:    a.ServerTime,
 		RemoteStatic:  hs.PeerStatic(),

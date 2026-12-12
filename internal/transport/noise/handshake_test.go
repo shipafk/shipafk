@@ -533,3 +533,38 @@ func TestF02_B_errorsCarryNoSecrets(t *testing.T) {
 		}
 	}
 }
+
+// S31: the responder's Session records what pair.complete and the device bookkeeping need
+// and the wire does not carry separately: the invite id (the non-secret part of the pair
+// token that was just redeemed) on a pairing connection, and the app the peer announced.
+func TestF06_B_sessionRecordsPairInviteIDAndAppInfo(t *testing.T) {
+	t.Run("pairing", func(t *testing.T) {
+		sv := newServer(t, 0)
+		o, _ := sv.sendRaw(t, newKeypair(t), pairingInit(testPairToken, 1))
+		if o.err != nil || o.sess == nil {
+			t.Fatalf("pairing handshake: err=%v session=%v", o.err, o.sess != nil)
+		}
+		if want := testPairToken[:strings.IndexByte(testPairToken, '.')]; o.sess.PairInviteID != want {
+			t.Errorf("PairInviteID = %q, want %q (the part of the token before the dot)", o.sess.PairInviteID, want)
+		}
+		if o.sess.App.Platform != "ios" || o.sess.App.Version != "1.0.0" {
+			t.Errorf("App = %+v, want platform ios and version 1.0.0", o.sess.App)
+		}
+	})
+	t.Run("device", func(t *testing.T) {
+		sv := newServer(t, 0)
+		key := newKeypair(t)
+		const dev = "01J9ZX3K8Q4V7M2N5B6C1D0E8F"
+		sv.devices.add(key.Public, Device{ID: dev})
+		o, _ := sv.sendRaw(t, key, deviceInit(dev, 1))
+		if o.err != nil || o.sess == nil {
+			t.Fatalf("device handshake: err=%v session=%v", o.err, o.sess != nil)
+		}
+		if o.sess.PairInviteID != "" {
+			t.Errorf("PairInviteID = %q on a device connection, want empty", o.sess.PairInviteID)
+		}
+		if o.sess.App.Platform != "ios" || o.sess.App.Version != "1.0.0" {
+			t.Errorf("App = %+v, want platform ios and version 1.0.0", o.sess.App)
+		}
+	})
+}

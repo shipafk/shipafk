@@ -712,3 +712,57 @@ func TestF02_A5_liveChannel0ControlFrameClosesThroughServe(t *testing.T) {
 	}
 	f.log.AssertNoSecrets(t)
 }
+
+// S31: a pair.complete handler learns which invite its own connection redeemed and which
+// app the peer announced; on a device connection there is no invite and the app is known.
+func TestF06_B_connExposesPairInviteIDAndAppInfo(t *testing.T) {
+	const newDevID = "01J9ZX3K8Q4V7M2N5B6C1D0E8M"
+	if _, ok := conn.PairInvite(context.Background()); ok {
+		t.Error("PairInvite outside a served connection's handler context succeeded")
+	}
+	if _, ok := conn.AppOf(context.Background()); ok {
+		t.Error("AppOf outside a served connection's handler context succeeded")
+	}
+	type seen struct {
+		invite   string
+		inviteOK bool
+		app      noise.App
+		appOK    bool
+	}
+	pairSide := make(chan seen, 1)
+	deviceSide := make(chan seen, 1)
+	f := newServeFixture(t, serveOpts{status: func(ctx context.Context, _ *rpc.Request) (any, error) {
+		var s seen
+		s.invite, s.inviteOK = conn.PairInvite(ctx)
+		s.app, s.appOK = conn.AppOf(ctx)
+		deviceSide <- s
+		return map[string]any{}, nil
+	}})
+	f.router.Register("pair.complete", func(ctx context.Context, _ *rpc.Request) (any, error) {
+		var s seen
+		s.invite, s.inviteOK = conn.PairInvite(ctx)
+		s.app, s.appOK = conn.AppOf(ctx)
+		pairSide <- s
+		_ = conn.Promote(ctx, newDevID)
+		return map[string]any{}, nil
+	})
+	newKey := keypair(t)
+	f.sec.Add(t, "new device noise private key", string(newKey.Private))
+	a := f.connect("p", noise.InitiatorConfig{Static: newKey, ServerStatic: f.server.Public, ServerID: f.serverID, PairToken: pairToken, App: app})
+	a.mustCall("pair.complete", fmt.Sprintf(`{"device_name":"Phone","platform":"ios","sign_pubkey":%q,"proof_pubkey":%q,"display_name":"Ada"}`, spki(t), spki(t)))
+	p := recv(t, pairSide, "pair.complete handler")
+	if want := pairToken[:strings.IndexByte(pairToken, '.')]; !p.inviteOK || p.invite != want {
+		t.Errorf("PairInvite on the pairing connection = %q (ok %v), want %q", p.invite, p.inviteOK, want)
+	}
+	if !p.appOK || p.app.Platform != app.Platform || p.app.Version != app.Version {
+		t.Errorf("AppOf on the pairing connection = %+v (ok %v), want %+v", p.app, p.appOK, app)
+	}
+	a.mustCall("server.status", `{}`)
+	d := recv(t, deviceSide, "server.status handler")
+	if d.inviteOK {
+		t.Errorf("PairInvite on a promoted device connection = %q, want false", d.invite)
+	}
+	if !d.appOK || d.app.Platform != app.Platform || d.app.Version != app.Version {
+		t.Errorf("AppOf on the device connection = %+v (ok %v), want %+v", d.app, d.appOK, app)
+	}
+}
