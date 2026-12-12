@@ -153,10 +153,6 @@ func aeadOpen(k []byte, n uint64, ad, ct []byte) ([]byte, error) {
 	return must(chacha20poly1305.New(k)).Open(nil, nonce12(n), ct, ad)
 }
 
-func aeadSeal(k []byte, n uint64, ad, pt []byte) []byte {
-	return must(chacha20poly1305.New(k)).Seal(nil, nonce12(n), pt, ad)
-}
-
 type symState struct {
 	h, ck, k []byte
 	n        uint64

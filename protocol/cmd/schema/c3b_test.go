@@ -281,10 +281,11 @@ func (tr *c3bTree) ref(file, ref string) (string, string, any, bool) {
 	if target == "" {
 		target = file
 	}
-	var node any = tr.top[target]
-	if node == nil {
+	doc, found := tr.top[target]
+	if !found || doc == nil {
 		return target, ptr, nil, false
 	}
+	var node any = doc
 	for _, seg := range strings.Split(strings.TrimPrefix(ptr, "/"), "/") {
 		if seg == "" {
 			continue
