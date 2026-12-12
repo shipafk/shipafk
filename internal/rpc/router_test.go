@@ -157,7 +157,7 @@ func s15WantResult(t *testing.T, resp *s15Resp, id string) {
 // s15Count registers a handler on method that counts its calls and answers {"ok":true}.
 func s15Count(r *Router, method string) *atomic.Int64 {
 	n := new(atomic.Int64)
-	r.Handle(method, func(context.Context, *Request) (any, error) {
+	r.handle(method, func(context.Context, *Request) (any, error) {
 		n.Add(1)
 		return map[string]any{"ok": true}, nil
 	})
@@ -207,7 +207,7 @@ func TestF02_B_unknownMethodMinus32601PermissionDeniedAlsoOnPairingConnection(t 
 	func() {
 		// Either Handle refuses an unlisted name or the router never serves it.
 		defer func() { _ = recover() }()
-		r.Handle("no.such.method", func(context.Context, *Request) (any, error) {
+		r.handle("no.such.method", func(context.Context, *Request) (any, error) {
 			unlisted.Add(1)
 			return map[string]any{}, nil
 		})
@@ -312,7 +312,7 @@ func TestF02_B_errorMessagesCarryNoSecrets(t *testing.T) {
 	sec := secrets.New(t, "env value")
 	capture := secrets.NewCapture()
 	r := NewRouter(capture.Logger())
-	r.Handle("hello", func(context.Context, *Request) (any, error) {
+	r.handle("hello", func(context.Context, *Request) (any, error) {
 		return nil, fmt.Errorf("backend said %s", sec)
 	})
 	envSet := func(id, key, value string) string {
@@ -362,13 +362,13 @@ func TestF02_B_errorMessagesCarryNoSecrets(t *testing.T) {
 
 func TestF02_B_handlerErrorMapping(t *testing.T) {
 	r := s15Router()
-	r.Handle("hello", func(context.Context, *Request) (any, error) {
+	r.handle("hello", func(context.Context, *Request) (any, error) {
 		return nil, &Error{Code: -32000, DataCode: "not_found", Message: "The target does not exist."}
 	})
-	r.Handle("device.list", func(context.Context, *Request) (any, error) {
+	r.handle("device.list", func(context.Context, *Request) (any, error) {
 		return nil, errors.New("disk on fire")
 	})
-	r.Handle("integration.list", func(context.Context, *Request) (any, error) {
+	r.handle("integration.list", func(context.Context, *Request) (any, error) {
 		return map[string]any{"name": "x", "n": 1}, nil
 	})
 	owner := s15Device(RoleOwner)
@@ -422,7 +422,7 @@ func TestF02_B_principalReadPerRequestRoleChangeAndRevocation(t *testing.T) {
 func TestF02_B_handlerGetsRawParamsAndProofBytes(t *testing.T) {
 	r := s15Router()
 	var got *Request
-	r.Handle("action.run", func(_ context.Context, req *Request) (any, error) {
+	r.handle("action.run", func(_ context.Context, req *Request) (any, error) {
 		got = req
 		return map[string]any{}, nil
 	})

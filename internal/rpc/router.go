@@ -39,8 +39,10 @@ type Router struct {
 	log *slog.Logger
 	set *jsonschema.Set
 
-	mu       sync.RWMutex
-	handlers map[string]Handler
+	mu        sync.RWMutex
+	handlers  map[string]Handler
+	resolvers map[string]Resolver // step 5, by ScopeKey (scope.go)
+	proof     ProofChecker        // step 6; nil fails closed (register.go)
 }
 
 // NewRouter returns a Router that logs through log. It panics if the embedded
@@ -53,9 +55,11 @@ func NewRouter(log *slog.Logger) *Router {
 	return &Router{log: log, set: set, handlers: map[string]Handler{}}
 }
 
-// Handle registers h for method. It panics for a method that is not in the
-// schema or a nil handler: an unlisted name can never be served.
-func (r *Router) Handle(method string, h Handler) {
+// handle registers h for method, with no step 5 or 6. It is unexported on purpose:
+// Register is the only way for another package to add a handler, so none can skip the
+// scope access or proof steps. It panics for a method that is not in the schema or a nil
+// handler: an unlisted name can never be served.
+func (r *Router) handle(method string, h Handler) {
 	if _, ok := Lookup(method); !ok || h == nil {
 		panic(fmt.Sprintf("rpc: cannot handle %q: not a schema method or no handler", method))
 	}
