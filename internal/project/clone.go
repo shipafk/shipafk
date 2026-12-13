@@ -69,7 +69,7 @@ func (c *cloner) create(ctx context.Context, req *rpc.Request) (any, error) {
 		return nil, invalid("The parameters are not valid for this method.")
 	}
 	if p.Source != "url" && p.Source != "github" {
-		return c.s.createProject(ctx, req)
+		return c.s.createIn(ctx, req, c.cfg.DataDir)
 	}
 	caller, ok := req.Principal.(rpc.Caller)
 	if !ok {

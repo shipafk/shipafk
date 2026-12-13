@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode"
 
+	ofs "github.com/shipafk/shipafk/internal/fs"
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/rpc"
 )
@@ -55,6 +56,12 @@ type created struct {
 }
 
 func (s *Service) createProject(ctx context.Context, req *rpc.Request) (any, error) {
+	return s.createIn(ctx, req, "")
+}
+
+// createIn is createProject with the daemon's data directory, which adopt refuses (D-59);
+// "" when it is not known.
+func (s *Service) createIn(ctx context.Context, req *rpc.Request, dataDir string) (any, error) {
 	var p createParams
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return nil, invalid("The parameters are not valid for this method.")
@@ -65,7 +72,7 @@ func (s *Service) createProject(ctx context.Context, req *rpc.Request) (any, err
 	var err error
 	switch p.Source {
 	case "adopt":
-		id, err = s.adopt(ctx, p.Path)
+		id, err = s.adopt(ctx, p.Path, dataDir)
 	case "empty":
 		id, err = s.empty(ctx, p.Name)
 	default: // github and url: the clone job of S58
@@ -84,8 +91,10 @@ func (s *Service) createProject(ctx context.Context, req *rpc.Request) (any, err
 
 // adopt records an existing repository where it is. The path is canonicalised before any
 // check, so a symlink or dot-dot cannot get around the hosted home rule, and git only reads
-// (rev-parse and symbolic-ref with --no-optional-locks): nothing in the tree is written.
-func (s *Service) adopt(ctx context.Context, path string) (string, error) {
+// (rev-parse and symbolic-ref with --no-optional-locks): nothing in the tree is written. The
+// data directory, a folder inside it and a folder containing it are refused (D-59), compared
+// on canonical paths by file identity.
+func (s *Service) adopt(ctx context.Context, path, dataDir string) (string, error) {
 	if path == "" || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) {
 		return "", invalid("The path must be the absolute path of a folder on the server.")
 	}
@@ -95,6 +104,15 @@ func (s *Service) adopt(ctx context.Context, path string) (string, error) {
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		return "", invalid("The path is not a folder.")
+	}
+	if dataDir != "" {
+		data, err := filepath.EvalSymlinks(dataDir)
+		if err != nil {
+			data = filepath.Clean(dataDir)
+		}
+		if ofs.Within(dir, data) || ofs.Within(data, dir) {
+			return "", invalid("The server's data folder, a folder inside it or a folder that contains it cannot be adopted.")
+		}
 	}
 	if s.cfg.Hosted && !s.underHome(dir) {
 		return "", invalid("On a hosted server only folders inside your home folder can be adopted.")
