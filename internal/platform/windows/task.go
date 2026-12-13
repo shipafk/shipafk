@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"github.com/shipafk/shipafk/internal/platform"
@@ -25,6 +26,7 @@ type Config struct {
 	UserID  string // the current user (DOMAIN\user or SID): logon trigger and task principal
 	TempDir string // where Install writes the task XML handed to schtasks /XML; empty: os.TempDir()
 	Run     Runner
+	Sleep   func(time.Duration) // between the Status polls of Restart; nil: time.Sleep
 }
 
 // ServiceManager is the logon Scheduled Task service manager (schtasks.exe through Run).
@@ -62,6 +64,12 @@ func (m *ServiceManager) Install(spec platform.ServiceSpec) error {
 	if err != nil {
 		return err
 	}
+	return m.create(spec.Name, text)
+}
+
+// create writes text to a temporary owner-only UTF-16 file and registers it as the task name
+// with "schtasks /Create /XML"; /F replaces an existing task. The file is always removed.
+func (m *ServiceManager) create(name, text string) error {
 	dir := m.c.TempDir
 	if dir == "" {
 		dir = os.TempDir()
@@ -78,14 +86,16 @@ func (m *ServiceManager) Install(spec platform.ServiceSpec) error {
 	if err != nil {
 		return fmt.Errorf("windows platform: write task XML: %w", err)
 	}
-	return m.do("/Create", "/TN", spec.Name, "/XML", f.Name(), "/F")
+	return m.do("/Create", "/TN", name, "/XML", f.Name(), "/F")
 }
 
-// Uninstall ends the running instance, if any, and deletes the task.
+// Uninstall deletes the update helper task first, best effort, so a leftover helper cannot
+// outlive the uninstall; then it ends the running instance, if any, and deletes the task.
 func (m *ServiceManager) Uninstall(name string) error {
 	if err := m.require(name); err != nil {
 		return err
 	}
+	_, _, _ = m.c.Run(schtasks, "/Delete", "/TN", platform.UpdateHelperName("windows"), "/F") // usually not installed
 	if err := m.end(name); err != nil {
 		return err
 	}
@@ -108,13 +118,30 @@ func (m *ServiceManager) Stop(name string) error {
 	return m.end(name)
 }
 
-// Restart ends the running instance, then runs the task.
+// Restart ends the running instance, waits until it has ended, then runs the task: with
+// MultipleInstancesPolicy IgnoreNew a /Run while the old instance is still ending is ignored
+// without an error. The wait stops at once when Status fails or reports no running instance;
+// an instance still running after 10 s is an error and the task is not run.
 func (m *ServiceManager) Restart(name string) error {
 	if err := m.require(name); err != nil {
 		return err
 	}
 	if err := m.end(name); err != nil {
 		return err
+	}
+	sleep := m.c.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	const step, bound = 200 * time.Millisecond, 10 * time.Second
+	for waited := time.Duration(0); ; waited += step {
+		if st, err := m.Status(name); err != nil || !st.Running {
+			break
+		}
+		if waited >= bound {
+			return fmt.Errorf("windows platform: %s still runs %v after schtasks /End", name, bound)
+		}
+		sleep(step)
 	}
 	return m.do("/Run", "/TN", name)
 }
@@ -215,24 +242,34 @@ func utf16File(text string) []byte {
 // console window), restarted on failure every minute (Task Scheduler's shortest interval;
 // Q-13 deviation from the 5 s of SPEC 8.4).
 func TaskXML(spec platform.ServiceSpec, userID string) (string, error) {
+	user, command, arguments, err := execParts(spec.Program, spec.Args, userID)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(taskTemplate, user, user, command, arguments), nil
+}
+
+// execParts validates the user, the program and its arguments of a task and returns them
+// XML-escaped: the user, the quoted program and the Arguments element (empty without
+// arguments).
+func execParts(program string, argv []string, userID string) (user, command, arguments string, err error) {
 	if userID == "" || hasControl(userID) {
-		return "", errors.New("windows platform: task needs the current user")
+		return "", "", "", errors.New("windows platform: task needs the current user")
 	}
-	if !absWindows(spec.Program) || hasControl(spec.Program) || strings.Contains(spec.Program, `"`) {
-		return "", fmt.Errorf("windows platform: task program %q is not an absolute Windows path", spec.Program)
+	if !absWindows(program) || hasControl(program) || strings.Contains(program, `"`) {
+		return "", "", "", fmt.Errorf("windows platform: task program %q is not an absolute Windows path", program)
 	}
-	args := make([]string, len(spec.Args))
-	for i, a := range spec.Args {
+	args := make([]string, len(argv))
+	for i, a := range argv {
 		if hasControl(a) {
-			return "", fmt.Errorf("windows platform: task argument %d holds a control character", i)
+			return "", "", "", fmt.Errorf("windows platform: task argument %d holds a control character", i)
 		}
 		args[i] = quoteArg(a)
 	}
-	arguments := ""
 	if len(args) > 0 {
 		arguments = "\n      <Arguments>" + esc(strings.Join(args, " ")) + "</Arguments>"
 	}
-	return fmt.Sprintf(taskTemplate, esc(userID), esc(userID), esc(`"`+spec.Program+`"`), arguments), nil
+	return esc(userID), esc(`"` + program + `"`), arguments, nil
 }
 
 const taskTemplate = `<?xml version="1.0" encoding="UTF-16"?>

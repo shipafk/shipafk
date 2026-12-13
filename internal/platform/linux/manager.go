@@ -201,8 +201,16 @@ func (m *ServiceManager) Start(name string) error { return m.lifecycle("start", 
 // Stop stops the unit.
 func (m *ServiceManager) Stop(name string) error { return m.lifecycle("stop", name) }
 
-// Restart restarts the unit.
-func (m *ServiceManager) Restart(name string) error { return m.lifecycle("restart", name) }
+// Restart clears a failed state first, best effort, because a unit at its start limit (a
+// crash-looping new daemon) refuses even a manual restart and would block the rollback; then
+// it restarts the unit.
+func (m *ServiceManager) Restart(name string) error {
+	if _, err := m.require(name); err != nil {
+		return err
+	}
+	_, _, _ = m.systemctl("reset-failed", name) // a unit that has not failed is not an error
+	return m.do("restart", name)
+}
 
 // Status reports whether the unit file exists and whether systemd says it is active
 // (is-active exits 0 when active and 3 when not; anything else is an error).
