@@ -39,8 +39,10 @@ type Control struct {
 	Notifier rpc.Notifier
 	Sessions func() int   // live sessions that an update parks (a parker reporting 0 until F-13)
 	Log      *slog.Logger // optional: failures of the background update and of the daily check
+	State    State        // the check state across restarts; nil keeps it in memory only
 
 	mu        sync.Mutex
+	loaded    bool      // State has been read into last, available and notified
 	last      time.Time // when the daily check last asked the release host
 	available string    // newer version found by the daily check, "" when none
 	notified  string    // version the last update_available notice named
@@ -85,6 +87,7 @@ func (c *Control) start(ctx context.Context) (*started, error) {
 		return nil, refuse("failed_precondition", "This build cannot verify releases, so it does not install updates.")
 	}
 	c.mu.Lock()
+	c.load()
 	if c.job != nil && !c.job.finished() {
 		c.mu.Unlock()
 		return nil, refuse("failed_precondition", "An update is already running.")
@@ -155,14 +158,20 @@ func (c *Control) newerVersion(rel Release) (string, error) {
 // Check runs the daily update check when it is due on Updater.Clock and returns the newer
 // version it found, "" when none, when not due or when the check is disabled. A newer
 // version is announced once per version with a server.notice to the admins; the notice
-// carries the version only.
+// carries the version only. A build without a release key never checks. The check time,
+// the version found and the version announced are kept in State, the announced one before
+// the notice goes out, so a restart neither checks again early nor announces a tag twice.
 func (c *Control) Check(ctx context.Context) (string, error) {
+	if c.Updater.PublicKey == "" {
+		return "", nil
+	}
 	cfg, err := c.Config()
 	if err != nil {
 		return "", err
 	}
 	now := c.Updater.Clock.Now()
 	c.mu.Lock()
+	c.load()
 	due := Due(cfg, c.last, now)
 	if due {
 		c.last = now
@@ -171,6 +180,7 @@ func (c *Control) Check(ctx context.Context) (string, error) {
 	if !due {
 		return "", nil
 	}
+	c.save(keyCheckedAt, now.UTC().Format(time.RFC3339))
 	rel, err := c.Updater.Latest(ctx)
 	if err != nil {
 		return "", err
@@ -179,6 +189,7 @@ func (c *Control) Check(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	c.save(keyAvailable, v)
 	c.mu.Lock()
 	c.available = v
 	announce := v != "" && v != c.notified
@@ -187,6 +198,7 @@ func (c *Control) Check(ctx context.Context) (string, error) {
 	}
 	c.mu.Unlock()
 	if announce {
+		c.save(keyNotified, v)
 		c.Notifier.Notify(ctx, "server.notice", map[string]string{"notice": "update_available", "version": v},
 			rpc.Audience{Kind: rpc.AudienceAdmins})
 	}
@@ -197,7 +209,56 @@ func (c *Control) Check(ctx context.Context) (string, error) {
 func (c *Control) Available() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.load()
 	return c.available
+}
+
+// load reads the check state from State once; the caller holds mu. A stored version that
+// is not newer than the running one is dropped (it is the running one after an update). A
+// failing read is logged and counts as nothing stored.
+func (c *Control) load() {
+	if c.loaded {
+		return
+	}
+	c.loaded = true
+	if c.State == nil {
+		return
+	}
+	if t, err := time.Parse(time.RFC3339, c.read(keyCheckedAt)); err == nil {
+		c.last = t
+	}
+	if v := c.read(keyAvailable); v != "" {
+		if cmp, err := release.Compare(c.Updater.Current, v); err == nil && cmp < 0 {
+			c.available = v
+		}
+	}
+	c.notified = c.read(keyNotified)
+}
+
+func (c *Control) read(key string) string {
+	v, _, err := c.State.Get(key)
+	if err != nil {
+		c.stateFailed("read", key, err)
+		return ""
+	}
+	return v
+}
+
+// save stores one key of the check state; a failure is logged and changes nothing else.
+func (c *Control) save(key, value string) {
+	if c.State == nil {
+		return
+	}
+	if err := c.State.Set(key, value); err != nil {
+		c.stateFailed("write", key, err)
+	}
+}
+
+// stateFailed logs the error type only: the message of a store error may name files.
+func (c *Control) stateFailed(op, key string, err error) {
+	if c.Log != nil {
+		c.Log.Warn("update check state "+op+" failed", "key", key, "err_type", fmt.Sprintf("%T", err))
+	}
 }
 
 // Wait blocks until the update started last has ended and returns its outcome; nil when

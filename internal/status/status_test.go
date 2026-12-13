@@ -30,6 +30,7 @@ import (
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/jsonschema"
 	"github.com/shipafk/shipafk/internal/platform"
+	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/store"
 	"github.com/shipafk/shipafk/internal/testkit"
 	"github.com/shipafk/shipafk/internal/transport/conn"
@@ -46,8 +47,10 @@ import (
 //     (rpc Register is the only way) and the "status" control command through
 //     daemon.HandleCtl. server.status is admin-only (schema x-min-role), its result validates
 //     against "server.status.result", link comes from conn.LinkOf per connection, version from
-//     internal/version, uptime_s counts whole seconds since the daemon started, update.available
-//     is null and the five metrics (cpu, memory, disk) are null until F-29.
+//     internal/version, uptime_s counts whole seconds since the daemon started, and the five
+//     metrics (cpu, memory, disk) are null until F-29. update.available is the version a
+//     status.UpdateSource (provided by the update module, looked up per request) returns, and
+//     null when no source is provided or it returns "".
 //   - `status` (cli command, no flags) dials Layout.Ctl, taken from platform.Paths with the
 //     process environment exactly as daemon.Main does, and prints the SPEC 6.6 block:
 //     "<Name> <version> (<os>/<arch>)   server <short id>   name <name>", then lines starting
@@ -130,7 +133,7 @@ type run struct {
 
 // start runs core, ctl, status and a probe listener (the part of S45 and S51) and returns
 // once every module is up. A link=relay query on the WebSocket URL serves it as a relay link.
-func start(t *testing.T, l platform.Layout) *run {
+func start(t *testing.T, l platform.Layout, extra ...daemon.Module) *run {
 	t.Helper()
 	r := &run{t: t, l: l}
 	core := moduleAt(t, daemon.OrderCore, "the core module")
@@ -167,7 +170,7 @@ func start(t *testing.T, l platform.Layout) *run {
 	done := make(chan error, 1)
 	go func() {
 		done <- daemon.Run(ctx, daemon.Options{Layout: l, Geteuid: func() int { return 1000 }},
-			[]daemon.Module{core, ctlm, statusm, listener, last})
+			append([]daemon.Module{core, ctlm, statusm, listener, last}, extra...))
 	}()
 	var once sync.Once
 	var stopErr error
@@ -389,8 +392,8 @@ func TestF04_A1_serverStatusResultValidatesAgainstSchemaAdminOnlyLinkPerConnecti
 	memberDev := r.device(r.member("member"), 2, member, false)
 	viewerDev := r.device(r.member("viewer"), 3, viewer, false)
 
-	// Admin and owner get a schema-valid result; the metrics and the update are null until
-	// F-29 and F-30 fill them, which the schema allows.
+	// Admin and owner get a schema-valid result; the metrics are null until F-29 fills them and
+	// update.available is null because no update source runs here, which the schema allows.
 	for name, a := range map[string]*app{
 		"admin": r.dial(admin, adminDev, "direct"), "owner": r.dial(owner, ownerDev, "relay"),
 	} {
@@ -466,6 +469,57 @@ func TestF05_A2_serverStatusVersionAndHelloVersion(t *testing.T) {
 	got := r.serverStatus(a).Version
 	if got != version.Version || h.Server.Version != version.Version {
 		t.Errorf("server.status version = %q, hello server.version = %q, want both %q (internal/version)", got, h.Server.Version, version.Version)
+	}
+}
+
+// ---- F-05 update C: server.status update.available ----
+
+// liveUpdate is a status.UpdateSource whose answer a test can change while the daemon runs.
+type liveUpdate struct {
+	mu sync.Mutex
+	v  string
+}
+
+func (u *liveUpdate) Available() string { u.mu.Lock(); defer u.mu.Unlock(); return u.v }
+func (u *liveUpdate) set(v string)      { u.mu.Lock(); u.v = v; u.mu.Unlock() }
+
+// updateSourceAt is a module at the update order, after status, that provides src as the
+// update module does.
+func updateSourceAt(src status.UpdateSource) daemon.Module {
+	return daemon.Module{Name: "probe-update", Order: daemon.OrderUpdate, Init: func(d *daemon.Deps) error {
+		return daemon.Provide[status.UpdateSource](d, src)
+	}}
+}
+
+func TestF05_C_serverStatusUpdateAvailable(t *testing.T) {
+	newer, none := &liveUpdate{v: "1.3.0"}, &liveUpdate{}
+	for _, c := range []struct {
+		name  string
+		extra []daemon.Module
+		src   *liveUpdate
+		want  string
+	}{
+		{"source with a newer version", []daemon.Module{updateSourceAt(newer)}, newer, `"1.3.0"`},
+		{"source with nothing newer", []daemon.Module{updateSourceAt(none)}, none, "null"},
+		{"no source", nil, nil, "null"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, sec := newEnv(t)
+			r := start(t, l, c.extra...)
+			key := newKey(t, sec)
+			a := r.dial(key, r.device(r.member("admin"), 1, key, false), "direct")
+			if got := string(bytes.TrimSpace(r.serverStatus(a).Update.Available)); got != c.want {
+				t.Errorf("update.available = %s, want %s", got, c.want)
+			}
+			if c.src == nil {
+				return
+			}
+			// The source is asked on every request: a later check shows at once.
+			c.src.set("1.4.0")
+			if got := string(bytes.TrimSpace(r.serverStatus(a).Update.Available)); got != `"1.4.0"` {
+				t.Errorf("update.available after the source changed = %s, want \"1.4.0\"", got)
+			}
+		})
 	}
 }
 

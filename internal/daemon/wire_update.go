@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -34,8 +35,9 @@ type noSessionsParker struct{}
 func (noSessionsParker) Park(context.Context) (int, error) { return 0, nil }
 
 // initUpdate registers server.update.start on the router of the core module, the "update"
-// control command and the daily update check. The daemon file is the running executable;
-// the CLI sits beside it.
+// control command and the daily update check, whose state lives in the meta table and whose
+// finding server.status reports. The daemon file is the running executable; the CLI sits
+// beside it.
 func initUpdate(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	notifier, ok2 := Lookup[rpc.Notifier](d)
@@ -83,6 +85,12 @@ func initUpdate(d *Deps) error {
 		Notifier: notifier,
 		Sessions: func() int { return 0 },
 		Log:      d.Log,
+	}
+	if db, ok := Lookup[*sql.DB](d); ok {
+		c.State = update.NewMetaState(db)
+	}
+	if err := Provide[status.UpdateSource](d, c); err != nil {
+		return err
 	}
 	router.Register("server.update.start", c.ServerUpdateStart)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -30,7 +30,14 @@ func initStatus(d *Deps) error {
 	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return errors.New("daemon: the status module needs the services of the core module")
 	}
-	router.Register("server.status", status.ServerStatus(time.Now()))
+	// The update module starts after this one, so its source is looked up per request.
+	available := func() string {
+		if src, ok := Lookup[status.UpdateSource](d); ok {
+			return src.Available()
+		}
+		return ""
+	}
+	router.Register("server.status", status.ServerStatus(time.Now(), available))
 	return HandleCtl(d, "status", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		rep := status.Report{
 			Version: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH,
