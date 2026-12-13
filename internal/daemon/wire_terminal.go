@@ -13,6 +13,19 @@ import (
 
 func init() { Register(Module{Name: "terminal", Order: OrderTerminal, Init: initTerminal}) }
 
+// lazyEnv hands the terminal manager the member environment the integration module provides
+// (OrderIntegration, after this module). It looks the provider up at every spawn, so the
+// module order does not matter; with no integration module a terminal gets no extra env.
+type lazyEnv struct{ d *Deps }
+
+func (l lazyEnv) Env(ctx context.Context, memberID string, kind terminal.Kind) ([]string, error) {
+	p, ok := Lookup[terminal.EnvProvider](l.d)
+	if !ok {
+		return nil, nil
+	}
+	return p.Env(ctx, memberID, kind)
+}
+
 // terminalStopTimeout bounds the daemon stop while the terminals end (signal, grace, kill).
 const terminalStopTimeout = 10 * time.Second
 
@@ -27,7 +40,7 @@ func initTerminal(d *Deps) error {
 	if !ok1 || !ok2 || !ok3 {
 		return errors.New("daemon: the terminal module needs the services of the core module")
 	}
-	m, err := terminal.New(terminal.Config{DB: db, Logger: d.Log, Spawner: newSpawner()})
+	m, err := terminal.New(terminal.Config{DB: db, Logger: d.Log, Spawner: newSpawner(), Env: lazyEnv{d}})
 	if err != nil {
 		return err
 	}
