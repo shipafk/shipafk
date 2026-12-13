@@ -2,7 +2,8 @@
 // PROTOCOL.md section 10). It authenticates a daemon's control socket by an Ed25519
 // challenge over the server_id's signing key, announces waiting apps on it and joins each
 // app to the daemon's accept socket. After that it copies binary messages it cannot read.
-// It keeps no state beyond the open sockets.
+// It keeps no state beyond the open sockets and, in memory, the rate limits and monthly
+// byte counts of F-03 (limits.go).
 package relay
 
 import (
@@ -15,6 +16,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -43,6 +45,7 @@ var signPrefix = []byte("relay/1\x00")
 type Config struct {
 	Clock  clock.Clock
 	Logger *slog.Logger
+	Limits Limits
 }
 
 // Server is the relay's HTTP handler. One mutex guards all routing state; it is held only
@@ -52,6 +55,10 @@ type Server struct {
 	log *slog.Logger
 	ids *id.Generator
 	mux *http.ServeMux
+
+	lim      Limits
+	usage    Usage
+	attempts *limiter // client attempts by address and server_id
 
 	mu       sync.Mutex
 	controls map[string]*control // the current control socket per server_id
@@ -64,6 +71,7 @@ type control struct {
 	ws       *websocket.Conn
 	pipes    map[*pipe]struct{} // waiting and joined pipes announced on this socket
 	pending  int                // how many of pipes are still waiting
+	pace     bucket             // the throttle shared by all pipes of the server
 }
 
 // pipe is one app connection, joined to a daemon accept socket once accepted. Fields other
@@ -75,7 +83,8 @@ type pipe struct {
 	daemon *websocket.Conn // nil while waiting
 	timer  clock.Timer
 	ended  bool
-	order  sync.Mutex // held while waiting is sent, so connected cannot overtake it
+	done   chan struct{} // closed by end
+	order  sync.Mutex    // held while waiting is sent, so connected cannot overtake it
 }
 
 // New returns a relay Server.
@@ -83,6 +92,9 @@ func New(cfg Config) *Server {
 	s := &Server{
 		clk:      cfg.Clock,
 		log:      cfg.Logger,
+		lim:      cfg.Limits,
+		usage:    cfg.Limits.Usage,
+		attempts: newLimiter(),
 		controls: map[string]*control{},
 		waiting:  map[string]*pipe{},
 	}
@@ -91,6 +103,9 @@ func New(cfg Config) *Server {
 	}
 	if s.log == nil {
 		s.log = slog.Default()
+	}
+	if s.usage == nil {
+		s.usage = newMemUsage()
 	}
 	s.ids = id.NewGenerator(s.clk.Now)
 	s.mux = http.NewServeMux()
@@ -202,7 +217,11 @@ func (s *Server) serveAccept(w http.ResponseWriter, r *http.Request) {
 
 	ws.SetReadLimit(maxMessage)
 	p.order.Lock()
-	err = writeJSON(p.app, map[string]string{"status": "connected"})
+	connected := map[string]any{"status": "connected"}
+	if s.overAllowance(sid) { // the app learns it is throttled only here (PROTOCOL.md 10.2)
+		connected["throttled"] = true
+	}
+	err = writeJSON(p.app, connected)
 	p.order.Unlock()
 	if err != nil {
 		s.end(p, websocket.StatusGoingAway, "peer closed", false)
@@ -220,6 +239,10 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(maxMessage)
+	addr := s.clientAddr(r)
+	if s.refuse(ws, !s.attempts.take(attemptKey(addr, sid), s.clk.Now()), "client", addr, sid) {
+		return
+	}
 
 	s.mu.Lock()
 	c := s.controls[sid]
@@ -233,7 +256,7 @@ func (s *Server) serveClient(w http.ResponseWriter, r *http.Request) {
 		_ = ws.Close(websocket.StatusTryAgainLater, "too many waiting clients")
 		return
 	}
-	p := &pipe{conn: s.ids.Prefixed(id.PrefixConn), ctl: c, app: ws}
+	p := &pipe{conn: s.ids.Prefixed(id.PrefixConn), ctl: c, app: ws, done: make(chan struct{})}
 	p.order.Lock()
 	c.pipes[p] = struct{}{}
 	c.pending++
@@ -276,6 +299,9 @@ func (s *Server) forward(p *pipe, src *websocket.Conn) {
 			s.end(p, websocket.StatusPolicyViolation, "data before connected", false)
 			return
 		}
+		if !s.account(p, len(data)) { // counts the message and, over the allowance, paces it
+			return
+		}
 		if err := dst.Write(context.Background(), websocket.MessageBinary, data); err != nil {
 			s.end(p, websocket.StatusGoingAway, "peer closed", false)
 			return
@@ -292,6 +318,7 @@ func (s *Server) end(p *pipe, code websocket.StatusCode, reason string, ifWaitin
 		return
 	}
 	p.ended = true
+	close(p.done)
 	if p.daemon == nil {
 		delete(s.waiting, p.conn)
 		p.ctl.pending--
@@ -390,14 +417,55 @@ func unb64(s string) ([]byte, bool) {
 	return b, err == nil && b64(b) == s
 }
 
-func mustJSON(v map[string]string) []byte {
+func mustJSON(v any) []byte {
 	b, _ := json.Marshal(v) // a map of strings always marshals
 	return b
 }
 
 // writeJSON sends one relay message, giving up after liveness.
-func writeJSON(ws *websocket.Conn, v map[string]string) error {
+func writeJSON(ws *websocket.Conn, v any) error {
 	ctx, cancel := context.WithTimeout(context.Background(), liveness)
 	defer cancel()
 	return ws.Write(ctx, websocket.MessageText, mustJSON(v))
+}
+
+// refuse closes ws with 4429 when limited and reports it. Nothing is sent before the close.
+func (s *Server) refuse(ws *websocket.Conn, limited bool, endpoint string, addr netip.Addr, serverID string) bool {
+	if !limited {
+		return false
+	}
+	s.log.Debug("relay: rate limited", "endpoint", endpoint, "net", netOf(addr), "server", identity.Fingerprint(serverID))
+	_ = ws.Close(statusRateLimited, "rate limited")
+	return true
+}
+
+// account counts a message of n bytes of p's server and, when the server was already over
+// its allowance, waits until the server's throttle rate admits it. The message that crosses
+// the allowance passes at full speed. It reports false when p ended while waiting.
+func (s *Server) account(p *pipe, n int) bool {
+	now := s.clk.Now()
+	sid := p.ctl.serverID
+	total := s.usage.Add(sid, now, int64(n))
+	if !s.lim.enforced() {
+		return true
+	}
+	before := total - int64(n)
+	if before <= s.lim.AllowanceBytes {
+		if total > s.lim.AllowanceBytes {
+			s.log.Info("relay: server over its allowance, throttling", "server", identity.Fingerprint(sid))
+		}
+		return true
+	}
+	wait := p.ctl.pace.reserve(now, n, int64(s.lim.ThrottleKbps)*125)
+	if wait <= 0 {
+		return true
+	}
+	t := s.clk.NewTimer(wait)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return true
+	case <-p.done:
+		return false
+	}
 }
