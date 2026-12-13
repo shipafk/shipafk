@@ -22,9 +22,12 @@ import (
 )
 
 const (
-	maxSize  = 65535
-	killWait = 5 * time.Second // how long Close waits for a SIGKILLed leader to be reaped
-	pollStep = 10 * time.Millisecond
+	// defaultGrace is how long Close leaves a process group between SIGHUP and SIGKILL when
+	// Spawner.Grace is zero.
+	defaultGrace = 3 * time.Second
+	maxSize      = 65535
+	killWait     = 5 * time.Second // how long Close waits for a SIGKILLed leader to be reaped
+	pollStep     = 10 * time.Millisecond
 )
 
 // Start runs the spec on a new PTY with setsid, so the child leads a session and a process

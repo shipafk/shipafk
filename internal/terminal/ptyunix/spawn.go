@@ -8,10 +8,6 @@ package ptyunix
 
 import "time"
 
-// defaultGrace is how long Close leaves a process group between SIGHUP and SIGKILL when
-// Spawner.Grace is zero.
-const defaultGrace = 3 * time.Second
-
 // Spawner starts processes on a PTY. Grace is the time Close leaves a child between the
 // SIGHUP and the SIGKILL it sends to the child's process group; zero means the default.
 type Spawner struct {
