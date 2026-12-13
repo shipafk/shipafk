@@ -39,21 +39,48 @@ func (r *Registry) Serve(ctx context.Context, sock *Socket, link Link, cfg Serve
 }
 
 // CloseDevice closes every registered connection of deviceID at once. They are
-// unregistered before it returns, so none of them receives another event.
+// unregistered before it returns, so none of them receives another event. A connection
+// of a revoked device that registers afterwards is closed at registration (serve, Promote).
 func (r *Registry) CloseDevice(deviceID string) {
-	var gone []*served
+	for _, s := range r.take(deviceID) {
+		r.closeDevice(s)
+	}
+}
+
+// take unregisters and returns every registered connection of deviceID.
+func (r *Registry) take(deviceID string) []*served {
+	if deviceID == "" {
+		return nil
+	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	var gone []*served
 	for s := range r.conns {
-		if c, ok := s.current().(rpc.Caller); ok && deviceID != "" && c.DeviceID() == deviceID {
+		if c, ok := s.current().(rpc.Caller); ok && c.DeviceID() == deviceID {
 			delete(r.conns, s)
 			gone = append(gone, s)
 		}
 	}
-	r.mu.Unlock()
-	for _, s := range gone {
-		r.log.Info("conn: closing connection", "phase", "registry", "reason", errDeviceClosed.Error())
-		s.end(errDeviceClosed)
+	return gone
+}
+
+// closeDevice closes s, which belongs to a closed or revoked device.
+func (r *Registry) closeDevice(s *served) {
+	r.log.Info("conn: closing connection", "phase", "registry", "reason", errDeviceClosed.Error())
+	s.end(errDeviceClosed)
+}
+
+// closeIfRevoked unregisters and closes s when p, its principal now, is a revoked device.
+// The caller has made s visible to take under p first (registered it, or promoted it):
+// a revoke stores revoked_at before it closes the device's connections, so either that
+// close finds s or this read sees the revocation; no window lets s stay open.
+func (r *Registry) closeIfRevoked(s *served, p rpc.Principal) bool {
+	if !p.Revoked() {
+		return false
 	}
+	r.remove(s)
+	r.closeDevice(s)
+	return true
 }
 
 // Len reports the number of registered connections.

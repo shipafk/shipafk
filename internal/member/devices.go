@@ -16,12 +16,10 @@ import (
 	"github.com/shipafk/shipafk/internal/rpc"
 )
 
-// revokeFlush is how long a revoke waits between sending device.revoked and closing the
-// device's connections, so the queued event reaches the device first (PAIR-EDGES: event
-// then close).
-// ponytail: fixed grace, since conn.Registry has no flush-then-close; replace with one if
-// a slow link ever drops the event (the app then learns it from the device_revoked reject).
-const revokeFlush = 100 * time.Millisecond
+// revokeFlush bounds how long a revoke waits for the device's connections to write
+// device.revoked before they close (PAIR-EDGES: event then close); a connection that
+// accepts no more bytes is closed once it has passed.
+const revokeFlush = 2 * time.Second
 
 const maxPairingString = 1024 // PROTOCOL 2.5 QR size limit
 
@@ -264,8 +262,8 @@ func (s *Service) Revoke(ctx context.Context, deviceID, by string) error {
 		s.n.Notify(ctx, "device.revoked", ev, rpc.Audience{Kind: rpc.AudienceDeviceAndAdmins, DeviceID: ev.DeviceID})
 	}
 	if s.conns != nil {
-		<-s.clk.After(revokeFlush)
-		s.conns.CloseDevice(ev.DeviceID)
+		// The calling connection may be one of those closed: the flush outlives its context.
+		s.conns.CloseDeviceAfterFlush(context.WithoutCancel(ctx), ev.DeviceID, revokeFlush)
 	}
 	if pushReg.Valid && s.push != nil {
 		if reg, ok := s.push(); ok {

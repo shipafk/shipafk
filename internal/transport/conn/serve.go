@@ -104,11 +104,15 @@ func Promote(ctx context.Context, deviceID string) error {
 		return errCallerLookup
 	}
 	s.pmu.Lock()
-	defer s.pmu.Unlock()
 	if _, ok := s.principal.(pairing); !ok {
+		s.pmu.Unlock()
 		return errNotPairing
 	}
 	s.principal = c
+	s.pmu.Unlock()
+	if s.reg != nil {
+		s.reg.closeIfRevoked(s, c) // revoked between pair.complete's commit and now
+	}
 	return nil
 }
 
@@ -159,10 +163,15 @@ func serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig, reg *R
 		slots:     make(chan struct{}, maxRequests),
 	}
 	ctx, s.cancel = context.WithCancelCause(ctx)
+	s.done = ctx.Done()
 	defer s.cancel(nil)
 	if reg != nil {
 		reg.add(s)
 		defer reg.remove(s)
+		// Accepted before the device was revoked, registered after its connections closed.
+		if reg.closeIfRevoked(s, p) {
+			return errDeviceClosed
+		}
 	}
 	return s.run(ctx)
 }
@@ -177,15 +186,17 @@ type served struct {
 	reg     *Registry // channel handlers; nil serves no data channel
 	log     *slog.Logger
 	cancel  context.CancelCauseFunc
+	done    <-chan struct{} // closed once the connection has ended
 
 	pmu       sync.Mutex
 	principal rpc.Principal
 
-	mu    sync.Mutex
-	mux   *mux.Mux
-	chans map[uint32]*ServerChannel // live data channels with a running handler
-	kick  chan struct{}             // wakes the writer
-	slots chan struct{}             // one per request inside a handler
+	mu      sync.Mutex
+	mux     *mux.Mux
+	chans   map[uint32]*ServerChannel // live data channels with a running handler
+	kick    chan struct{}             // wakes the writer
+	slots   chan struct{}             // one per request inside a handler
+	drained chan struct{}             // set by flush; closed when the writer next finds nothing sendable
 }
 
 // run pumps the connection until the reader, the writer, the keepalive or a reply ends
@@ -276,7 +287,9 @@ func (s *served) reply(out []byte) {
 }
 
 // write puts the mux's frames on the socket and reports each as Sent once its write
-// has returned, so the in-flight cap counts only frames still on their way.
+// has returned, so the in-flight cap counts only frames still on their way. Finding
+// nothing sendable means every frame handed out before has been written: a waiting
+// flush is released then.
 func (s *served) write(ctx context.Context) error {
 	for {
 		select {
@@ -289,6 +302,9 @@ func (s *served) write(ctx context.Context) error {
 			f, ok := s.mux.Next()
 			if ok {
 				s.handedOut(f)
+			} else if s.drained != nil {
+				close(s.drained)
+				s.drained = nil
 			}
 			s.mu.Unlock()
 			if !ok {
