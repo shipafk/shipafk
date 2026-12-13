@@ -20,14 +20,43 @@ type Config struct {
 	RelayURL      string `json:"relay_url"`
 	UpdateCheck   bool   `json:"update_check"`
 	Hosted        bool   `json:"hosted"`
+
+	// Direct mode (F-04, D-54, D-57), omitted while unset. DirectDomain alone means ACME; it
+	// is also the public host of the pairing string's direct URL with certificate files or
+	// behind a proxy. A BehindProxyPort of 0 is omitted and loads as the default.
+	DirectDomain     string `json:"direct_domain,omitempty"`
+	TLSCertFile      string `json:"tls_cert_file,omitempty"`
+	TLSKeyFile       string `json:"tls_key_file,omitempty"`
+	BehindProxy      bool   `json:"behind_proxy,omitempty"`
+	BehindProxyPort  int    `json:"behind_proxy_port,omitempty"`
+	ACMEDirectoryURL string `json:"acme_directory_url,omitempty"` // empty: the production Let's Encrypt endpoint
+}
+
+// DefaultBehindProxyPort is the loopback port behind a reverse proxy when none is set (D-57).
+const DefaultBehindProxyPort = 8443
+
+// Validate reports a direct-mode setting that cannot work: a proxy port outside 1..65535,
+// a certificate file without its key (or the reverse), or certificate files behind a proxy
+// (the proxy terminates TLS).
+func (c Config) Validate() error {
+	switch {
+	case c.BehindProxyPort < 1 || c.BehindProxyPort > 65535:
+		return fmt.Errorf("behind_proxy_port %d is outside 1..65535", c.BehindProxyPort)
+	case (c.TLSCertFile == "") != (c.TLSKeyFile == ""):
+		return errors.New("tls_cert_file and tls_key_file come as a pair")
+	case c.BehindProxy && c.TLSCertFile != "":
+		return errors.New("behind_proxy cannot be combined with tls_cert_file and tls_key_file: the proxy terminates TLS")
+	}
+	return nil
 }
 
 // Default returns the v1 defaults for the user whose home directory is home.
 func Default(home string) Config {
 	return Config{
-		WorkspaceRoot: filepath.Join(home, "workspaces"),
-		RelayURL:      brand.DefaultRelayURL,
-		UpdateCheck:   true,
+		WorkspaceRoot:   filepath.Join(home, "workspaces"),
+		RelayURL:        brand.DefaultRelayURL,
+		UpdateCheck:     true,
+		BehindProxyPort: DefaultBehindProxyPort,
 	}
 }
 
@@ -54,6 +83,9 @@ func Load(path string) (Config, error) {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return Config{}, fmt.Errorf("config: %s: unexpected data after the object", filepath.Base(path))
+	}
+	if err := c.Validate(); err != nil {
+		return Config{}, fmt.Errorf("config: %s: %w", filepath.Base(path), err)
 	}
 	return c, nil
 }

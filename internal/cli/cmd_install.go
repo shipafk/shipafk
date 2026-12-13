@@ -10,7 +10,9 @@ import (
 	"os/exec"
 
 	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/install"
+	_ "github.com/shipafk/shipafk/internal/transport/direct" // registers the Linux 443 hint the doctor command runs
 )
 
 func init() {
@@ -26,16 +28,22 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.TLSCert, "tls-cert", "", "certificate file for direct connections; needs --tls-key")
 	fs.StringVar(&o.TLSKey, "tls-key", "", "private key file for direct connections; needs --tls-cert")
 	fs.BoolVar(&o.BehindProxy, "behind-proxy", false, "serve plain HTTP on localhost for a reverse proxy")
+	fs.IntVar(&o.BehindProxyPort, "behind-proxy-port", 0, fmt.Sprintf("localhost port for --behind-proxy (default %d)", config.DefaultBehindProxyPort))
 	fs.BoolVar(&o.ForceRoot, "force-root", false, "install although the user is root or Administrator")
 	if code, done := statusParse(fs, args, stdout, stderr); done {
 		return code
 	}
+	portSet := false
+	fs.Visit(func(f *flag.Flag) { portSet = portSet || f.Name == "behind-proxy-port" })
 	switch {
 	case (o.TLSCert == "") != (o.TLSKey == ""):
 		fmt.Fprintf(stderr, "%s install: --tls-cert and --tls-key come as a pair\n", brand.CLIBinary)
 		return 2
-	case o.DirectDomain != "" && o.TLSCert != "":
-		fmt.Fprintf(stderr, "%s install: --direct-domain cannot be combined with --tls-cert and --tls-key\n", brand.CLIBinary)
+	case o.BehindProxy && o.TLSCert != "":
+		fmt.Fprintf(stderr, "%s install: --behind-proxy and --tls-cert/--tls-key exclude each other: the proxy terminates TLS\n", brand.CLIBinary)
+		return 2
+	case portSet && (o.BehindProxyPort < 1 || o.BehindProxyPort > 65535):
+		fmt.Fprintf(stderr, "%s install: --behind-proxy-port %d is outside 1..65535\n", brand.CLIBinary, o.BehindProxyPort)
 		return 2
 	}
 	if o.ForceRoot {

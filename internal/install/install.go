@@ -35,13 +35,14 @@ const (
 // Options are the flags of `install`. Empty fields keep the config.json value, or the
 // config.Default value on a first install.
 type Options struct {
-	WorkspaceRoot string // --workspace-root
-	Relay         string // --relay
-	DirectDomain  string // --direct-domain
-	TLSCert       string // --tls-cert
-	TLSKey        string // --tls-key
-	BehindProxy   bool   // --behind-proxy
-	ForceRoot     bool   // --force-root
+	WorkspaceRoot   string // --workspace-root
+	Relay           string // --relay
+	DirectDomain    string // --direct-domain
+	TLSCert         string // --tls-cert
+	TLSKey          string // --tls-key
+	BehindProxy     bool   // --behind-proxy
+	BehindProxyPort int    // --behind-proxy-port; 0 means not given
+	ForceRoot       bool   // --force-root
 }
 
 // Env is everything install and uninstall take from the machine. A nil or zero field means
@@ -139,8 +140,23 @@ func exeName(name string) string {
 
 // checked validates the flags before anything is touched and makes the workspace root absolute.
 func (o Options) checked() (Options, error) {
-	if o.DirectDomain != "" || o.TLSCert != "" || o.TLSKey != "" || o.BehindProxy {
-		return o, errors.New("--direct-domain, --tls-cert, --tls-key and --behind-proxy are not supported yet: config.json has no setting for direct mode")
+	switch {
+	case (o.TLSCert == "") != (o.TLSKey == ""):
+		return o, errors.New("--tls-cert and --tls-key come as a pair")
+	case o.BehindProxy && o.TLSCert != "":
+		return o, errors.New("--behind-proxy cannot be combined with --tls-cert and --tls-key: the proxy terminates TLS")
+	case o.BehindProxyPort < 0 || o.BehindProxyPort > 65535:
+		return o, fmt.Errorf("--behind-proxy-port %d is outside 1..65535", o.BehindProxyPort)
+	}
+	for _, f := range []*string{&o.TLSCert, &o.TLSKey} {
+		if *f == "" {
+			continue
+		}
+		abs, err := filepath.Abs(*f)
+		if err != nil {
+			return o, fmt.Errorf("certificate file %q: %w", *f, err)
+		}
+		*f = abs
 	}
 	if o.Relay != "" {
 		u, err := url.Parse(o.Relay)
@@ -274,6 +290,21 @@ func writeConfig(path, home string, o Options) error {
 	}
 	if o.Relay != "" {
 		cfg.RelayURL = o.Relay
+	}
+	if o.DirectDomain != "" {
+		cfg.DirectDomain = o.DirectDomain
+	}
+	if o.TLSCert != "" {
+		cfg.TLSCertFile, cfg.TLSKeyFile, cfg.BehindProxy = o.TLSCert, o.TLSKey, false
+	}
+	if o.BehindProxy {
+		cfg.BehindProxy, cfg.TLSCertFile, cfg.TLSKeyFile = true, "", ""
+	}
+	if o.BehindProxyPort != 0 {
+		cfg.BehindProxyPort = o.BehindProxyPort
+	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("install: %w", err)
 	}
 	if err := config.Save(path, cfg); err != nil {
 		return fmt.Errorf("install: write settings: %w", err)

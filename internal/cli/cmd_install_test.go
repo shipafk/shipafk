@@ -94,7 +94,9 @@ func TestF05_edge_uninstallHelpListsKeepData(t *testing.T) {
 }
 
 // SPEC 6.6: --direct-domain HOST | --tls-cert F --tls-key F: the certificate and its key
-// come as a pair and exclude the domain. Each case must fail as a usage error of the
+// come as a pair. D-57 (b) withdrew "the domain excludes the certificate" (the domain then
+// names only the public host of the pairing string), so that case became "behind proxy
+// and certificate" (the proxy terminates TLS). Each case must fail as a usage error of the
 // command itself (stderr names the problem), not as an unknown command.
 func TestF05_A1_installRejectsIncompleteOrConflictingDirectFlags(t *testing.T) {
 	cases := []struct {
@@ -104,7 +106,7 @@ func TestF05_A1_installRejectsIncompleteOrConflictingDirectFlags(t *testing.T) {
 	}{
 		{"cert without key", []string{"install", "--tls-cert", "c.pem"}, "tls"},
 		{"key without cert", []string{"install", "--tls-key", "k.pem"}, "tls"},
-		{"domain and certificate", []string{"install", "--direct-domain", "host.example.invalid", "--tls-cert", "c.pem", "--tls-key", "k.pem"}, "tls"},
+		{"behind proxy and certificate", []string{"install", "--behind-proxy", "--tls-cert", "c.pem", "--tls-key", "k.pem"}, "behind-proxy"},
 		{"unknown flag", []string{"install", "--no-such-flag"}, "no-such-flag"},
 		{"uninstall unknown flag", []string{"uninstall", "--no-such-flag"}, "no-such-flag"},
 		{"uninstall extra arguments", []string{"uninstall", "--keep-data", "extra"}, "extra"},

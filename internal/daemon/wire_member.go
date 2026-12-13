@@ -64,5 +64,9 @@ func pairingURI(d *Deps, db *sql.DB, srv *identity.Server, token string) (string
 	if cfg.RelayURL != "" {
 		relays = []string{cfg.RelayURL}
 	}
-	return member.PairingURI(token, srv.NoisePublic(), srv.SignPublic(), serverName(db), relays, "")
+	var direct string // the public host comes from direct_domain in every direct mode (D-57)
+	if cfg.DirectDomain != "" {
+		direct = "wss://" + cfg.DirectDomain
+	}
+	return member.PairingURI(token, srv.NoisePublic(), srv.SignPublic(), serverName(db), relays, direct)
 }
