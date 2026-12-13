@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 )
 
 // localDir is the folder of <data>/ that holds the manifests added by the user.
@@ -19,6 +20,11 @@ const localDir = "integrations"
 // line that names the file and the field, never fatal. When an id exists in both sets the
 // embedded one wins, even if the embedded manifest is itself invalid, so a local folder
 // cannot stand in for a bundled integration. Symlinks in the data directory are not followed.
+//
+// A manifest can name any command, and the daemon runs it as the OS user. That is acceptable
+// only because <dataDir>/integrations is writable by that user alone, so on Unix the loader
+// refuses the whole directory, or one manifest folder or file in it, that is writable by
+// group or others.
 func Load(embedded fs.FS, dataDir string, log *slog.Logger) []Manifest {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -70,6 +76,9 @@ func Load(embedded fs.FS, dataDir string, log *slog.Logger) []Manifest {
 			skip(root, readReason(err))
 		}
 		return out
+	} else if shared(fi) {
+		skip(root, "writable by group or others, refused")
+		return out
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
@@ -85,11 +94,25 @@ func Load(embedded fs.FS, dataDir string, log *slog.Logger) []Manifest {
 		case bundled[e.Name()]:
 			skip(file, "id: already provided by a bundled integration")
 		default:
+			if fi, err := e.Info(); err == nil && shared(fi) {
+				skip(filepath.Join(root, e.Name()), "folder is writable by group or others, refused")
+				continue
+			}
+			if fi, err := os.Lstat(file); err == nil && shared(fi) {
+				skip(file, "file is writable by group or others, refused")
+				continue
+			}
 			data, err := readFile(file)
 			take(file, e.Name(), data, err)
 		}
 	}
 	return out
+}
+
+// shared reports whether the mode lets group or others write. Windows modes carry no such
+// bits (ACLs decide there), so nothing is refused on Windows.
+func shared(fi fs.FileInfo) bool {
+	return runtime.GOOS != "windows" && fi.Mode().Perm()&0o022 != 0
 }
 
 // RunValidate validates the manifest in dir and writes the findings to out, one line per

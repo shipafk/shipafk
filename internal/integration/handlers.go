@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"slices"
@@ -35,7 +36,8 @@ var (
 
 // ServiceConfig builds the integration RPC service.
 //
-// Manifests returns the bundled and loaded manifests (Load at module start); DataDir is
+// Manifests returns the bundled and loaded manifests (Load at module start; Reload then
+// replaces them, and Service.Manifests is the current list); DataDir is
 // the data directory the member env expands ${member_dir} against; Notifier sends
 // integration.updated (to the member's devices for a member-scope row, to admins for a
 // server-scope row); Clock is the injected clock of the 60 s cache and of the timeouts.
@@ -46,12 +48,19 @@ type ServiceConfig struct {
 	Notifier  rpc.Notifier
 	Clock     clock.Clock
 	Logger    *slog.Logger
+	// Embedded is the bundled manifest tree Reload loads next to <DataDir>/integrations.
+	// Terminals opens the login terminals of install and connect.start and reports their
+	// exit; nil answers both methods with failed_precondition.
+	Embedded  fs.FS
+	Terminals Terminals
 }
 
 // Service serves integration.list and integration.disconnect and re-checks status.
 type Service struct {
 	cfg   ServiceConfig
 	chk   *Checker
+	held  manifestHolder
+	login loginState
 	locks sync.Map // row key to *sync.Mutex: one check or disconnect of a row at a time
 	// ponytail: the locks are never freed; they are bounded by integrations times members.
 }
@@ -64,15 +73,19 @@ func NewService(cfg ServiceConfig) *Service {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Service{cfg: cfg, chk: NewChecker(cfg.Store, cfg.Clock)}
+	s := &Service{cfg: cfg, chk: NewChecker(cfg.Store, cfg.Clock)}
+	s.initManifests()
+	s.initLogins()
+	return s
 }
 
-// Register registers integration.list and integration.disconnect on r through
-// rpc.Router.Register only. integration.install and connect.start belong to the install
-// slice, connect.submit to M5.
+// Register registers integration.list, integration.disconnect, integration.install and
+// integration.connect.start on r through rpc.Router.Register only. connect.submit is M5.
 func (s *Service) Register(r *rpc.Router) {
 	r.Register("integration.list", s.list)
 	r.Register("integration.disconnect", s.disconnect)
+	r.Register("integration.install", s.install)
+	r.Register("integration.connect.start", s.connectStart)
 }
 
 // Refresh re-checks the status of one integration for one scope now (the reload and

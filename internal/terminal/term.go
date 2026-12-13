@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 )
@@ -101,21 +102,31 @@ func (t *term) finish(st ExitStatus, werr error) {
 	t.mu.Unlock()
 	m.release(t.owner)
 	var code any
+	var exitCode *int
 	if werr == nil {
 		c := st.Code
 		if st.Signal > 0 {
 			c = 128 + st.Signal
 		}
-		code = c
+		code, exitCode = c, &c
 	}
+	exitedAt := m.clk.Now()
 	_, err := m.db.ExecContext(context.Background(),
 		`UPDATE terminals SET state = 'exited', exit_code = ?, exited_at = ?, pid = NULL WHERE id = ?`,
-		code, m.clk.Now().UnixMilli(), t.id)
+		code, exitedAt.UnixMilli(), t.id)
 	if err != nil {
 		m.log.Warn("terminal exit not recorded", "terminal", t.id, "error", err)
 	}
 	m.log.Info("terminal ended", "terminal", t.id, "exit_code", code, "signal", st.Signal)
 	close(t.done)
+	m.mu.Lock()
+	hooks := slices.Clone(m.onExit)
+	m.mu.Unlock()
+	info := Info{ID: t.id, Kind: t.kind, State: StateExited, MemberID: t.owner, ProjectID: t.project,
+		ExitCode: exitCode, ExitedAt: time.UnixMilli(exitedAt.UnixMilli()).UTC()}
+	for _, fn := range hooks {
+		fn(info)
+	}
 }
 
 // applySize gives the process the size the terminal should have now.

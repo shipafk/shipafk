@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -20,11 +21,11 @@ func init() {
 	doctor.Register(doctor.Check{Name: "agent", Run: agentCheck})
 }
 
-// initIntegration loads the bundled and local manifests, registers integration.list and
-// integration.disconnect on the router of the core module and provides the member
-// environment to the terminal manager (wire_terminal.go looks it up at spawn time, so the
-// module order does not matter). install, connect.start, reload and the control commands
-// belong to the install slice; connect.submit is M5.
+// initIntegration loads the bundled and local manifests, registers the integration methods
+// on the router of the core module (list, disconnect, install, connect.start; connect.submit
+// is M5), provides the member environment to the terminal manager (wire_terminal.go looks it
+// up at spawn time, so the module order does not matter) and registers the control commands
+// that list and reload the manifests (the CLI's integration list and reload).
 func initIntegration(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
@@ -34,17 +35,31 @@ func initIntegration(d *Deps) error {
 	}
 	clk := clock.Real{}
 	manifests := integration.Load(integrations.FS, d.Layout.Data, d.Log)
-	byID := func() []integration.Manifest { return manifests }
 	st := integration.NewStore(db, clk)
-	svc := integration.NewService(integration.ServiceConfig{
-		Store: st, Manifests: byID, DataDir: d.Layout.Data, Notifier: n, Clock: clk, Logger: d.Log,
-	})
+	cfg := integration.ServiceConfig{
+		Store: st, Manifests: func() []integration.Manifest { return manifests }, Embedded: integrations.FS,
+		DataDir: d.Layout.Data, Notifier: n, Clock: clk, Logger: d.Log,
+	}
+	if m, ok := Lookup[*terminal.Manager](d); ok {
+		cfg.Terminals = m
+	}
+	svc := integration.NewService(cfg)
 	svc.Register(router)
+	d.OnStop(svc.Close)
 	return errors.Join(
 		Provide(d, svc),
 		Provide[terminal.EnvProvider](d, integration.NewEnvProvider(integration.EnvConfig{
-			DataDir: d.Layout.Data, Manifests: byID, State: st,
+			DataDir: d.Layout.Data, Manifests: svc.Manifests, State: st,
 		})),
+		HandleCtl(d, integration.CtlList, func(context.Context, json.RawMessage) (any, error) {
+			return svc.Listing(), nil
+		}),
+		HandleCtl(d, integration.CtlReload, func(ctx context.Context, _ json.RawMessage) (any, error) {
+			if err := svc.Reload(ctx); err != nil {
+				return nil, err
+			}
+			return svc.Listing(), nil
+		}),
 	)
 }
 

@@ -45,10 +45,20 @@ type Manager struct {
 	wg       sync.WaitGroup // every goroutine of the manager
 
 	mu        sync.Mutex
+	onExit    []func(Info)
 	closed    bool
 	terms     map[string]*term // terminals of this daemon run, ended ones until closed or pruned
 	running   int
 	perMember map[string]int
+}
+
+// OnExit registers fn to run once for every terminal that ends, after its row says exited.
+// Info has ID, Kind, State, MemberID, ProjectID, ExitCode and ExitedAt set. fn runs on the
+// goroutine that records the end, so it must return quickly (start a goroutine for slow work).
+func (m *Manager) OnExit(fn func(Info)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.onExit = append(m.onExit, fn)
 }
 
 // New opens the manager and, at start, turns every terminals row still 'running' (its
