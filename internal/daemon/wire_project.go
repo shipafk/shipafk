@@ -1,0 +1,61 @@
+package daemon
+
+import (
+	"database/sql"
+	"errors"
+	"io/fs"
+	"os"
+
+	"github.com/shipafk/shipafk/internal/clock"
+	"github.com/shipafk/shipafk/internal/config"
+	"github.com/shipafk/shipafk/internal/git"
+	"github.com/shipafk/shipafk/internal/id"
+	"github.com/shipafk/shipafk/internal/project"
+	"github.com/shipafk/shipafk/internal/rpc"
+)
+
+func init() { Register(Module{Name: "project", Order: OrderProject, Init: initProject}) }
+
+// initProject starts the projects service (F-10) with the workspace root and the hosted flag
+// of config.json and the home folder of the daemon user, registers project.* and the
+// project_id scope resolver on the core router, and provides the service so a later module
+// can add archive callbacks (M4 ends the project's sessions). The terminal module
+// (OrderTerminal, after this one) sets an equivalent project_id resolver (any projects row),
+// which replaces this one without changing what it accepts.
+func initProject(d *Deps) error {
+	router, ok1 := Lookup[*rpc.Router](d)
+	db, ok2 := Lookup[*sql.DB](d)
+	if !ok1 || !ok2 {
+		return errors.New("daemon: the project module needs the services of the core module")
+	}
+	home, herr := os.UserHomeDir()
+	cfg, err := config.Load(d.Layout.Config)
+	if errors.Is(err, fs.ErrNotExist) {
+		cfg, err = config.Default(home), nil
+		if herr != nil {
+			cfg.WorkspaceRoot = ""
+		}
+	}
+	if err != nil {
+		return err
+	}
+	// Hooks and fsmonitor are off for every git this module runs, on top of the runner's
+	// hardening: an adopted repository's own configuration must never start a program.
+	runner, err := git.New(git.Options{Logger: d.Log, Config: []git.ConfigPair{
+		{Key: "core.fsmonitor", Value: "false"},
+		{Key: "core.hooksPath", Value: os.DevNull},
+	}})
+	if err != nil {
+		return err
+	}
+	clk := clock.Real{}
+	svc, err := project.New(project.Config{
+		DB: db, Git: runner, Clock: clk, IDs: id.NewGenerator(clk.Now), Logger: d.Log,
+		WorkspaceRoot: cfg.WorkspaceRoot, Hosted: cfg.Hosted, Home: home,
+	})
+	if err != nil {
+		return err
+	}
+	svc.Register(router)
+	return Provide(d, svc)
+}
