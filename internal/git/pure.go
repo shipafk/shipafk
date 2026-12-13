@@ -200,18 +200,35 @@ func ParseProgress(line string) (Progress, bool) {
 }
 
 // firstLine is the first line of stderr that says something: not blank, not a progress
-// update and not git's "Cloning into" banner. It is bounded and free of credentials.
+// update and not git's "Cloning into" banner. A "remote:" line (the server's informational
+// output such as "Enumerating objects") is the answer only when nothing else is left. It is
+// bounded and free of credentials.
 func firstLine(stderr string) string {
+	remote := ""
 	for _, l := range strings.FieldsFunc(stderr, func(r rune) bool { return r == '\n' || r == '\r' }) {
 		l = strings.TrimSpace(l)
 		if _, progress := ParseProgress(l); l == "" || progress || strings.HasPrefix(l, "Cloning into ") {
 			continue
 		}
-		l = StripCredentials(l)
-		if r := []rune(l); len(r) > 300 {
-			l = string(r[:300])
+		if strings.HasPrefix(l, "remote:") {
+			if remote == "" {
+				remote = l
+			}
+			continue
 		}
-		return l
+		return bound(l)
+	}
+	if remote != "" {
+		return bound(remote)
 	}
 	return ""
+}
+
+// bound strips credentials from a cause line and cuts it at 300 characters.
+func bound(l string) string {
+	l = StripCredentials(l)
+	if r := []rune(l); len(r) > 300 {
+		l = string(r[:300])
+	}
+	return l
 }

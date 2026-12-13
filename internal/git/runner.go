@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,8 +115,7 @@ func New(opts Options) (*Runner, error) {
 		}
 	}
 	for _, p := range opts.Config {
-		if !configKeyRe.MatchString(p.Key) || strings.HasPrefix(strings.ToLower(p.Key), "protocol.") ||
-			strings.ContainsRune(p.Value, 0) {
+		if !configOK(p) {
 			return nil, fmt.Errorf("git: configuration key %q is not allowed", p.Key)
 		}
 	}
@@ -124,6 +124,95 @@ func New(opts Options) (*Runner, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Runner{opts: opts, log: log}, nil
+}
+
+// configOK is the check every per-process configuration entry passes: a well-formed key
+// outside protocol.* and a value without NUL.
+func configOK(p ConfigPair) bool {
+	return configKeyRe.MatchString(p.Key) && !strings.HasPrefix(strings.ToLower(p.Key), "protocol.") &&
+		!strings.ContainsRune(p.Value, 0)
+}
+
+// perCall is what one call adds to the runner-wide setup: configuration entries after the
+// runner's own and environment variables that passed callEnv.
+type perCall struct {
+	config []ConfigPair
+	env    map[string]string
+}
+
+// maxCallConfig bounds the GIT_CONFIG_COUNT of a per-call environment.
+const maxCallConfig = 8
+
+// credentialHelpers are the only non-empty credential helper values a per-call environment
+// may set: the helper the bundled github manifest declares (integrations/github/integration.json).
+var credentialHelpers = []string{"!gh auth git-credential"}
+
+var callConfigRe = regexp.MustCompile(`^GIT_CONFIG_(?:KEY|VALUE)_([0-9])$`)
+
+// credentialKey admits credential.helper and credential.https://<host>.helper, never a key
+// that names a command, a program or an exec on its own.
+func credentialKey(k string) bool {
+	l := strings.ToLower(k)
+	if strings.Contains(l, "command") || strings.Contains(l, "program") || strings.Contains(l, "exec") {
+		return false
+	}
+	return l == "credential.helper" || strings.HasPrefix(l, "credential.https://") && strings.HasSuffix(l, ".helper")
+}
+
+// callEnv checks the trusted per-process environment a caller builds from an integration
+// manifest (never from RPC params or a URL): GH_CONFIG_DIR, an absolute path, and at most
+// maxCallConfig GIT_CONFIG_KEY_<n>/GIT_CONFIG_VALUE_<n> pairs below GIT_CONFIG_COUNT, each
+// a credential helper key whose value is empty (a reset) or one of credentialHelpers. The
+// pairs are returned as configuration entries so that they follow the runner's own; the
+// refusal names the variable, never its value.
+func callEnv(env map[string]string) (perCall, error) {
+	var x perCall
+	if len(env) == 0 {
+		return x, nil
+	}
+	refuse := func(k string) (perCall, error) { return perCall{}, fmt.Errorf("%w: %q", ErrEnvNotAllowed, k) }
+	count := 0
+	if c, ok := env["GIT_CONFIG_COUNT"]; ok {
+		n, err := strconv.Atoi(c)
+		if err != nil || n < 0 || n > maxCallConfig || strconv.Itoa(n) != c {
+			return refuse("GIT_CONFIG_COUNT")
+		}
+		count = n
+	}
+	x.config = make([]ConfigPair, count)
+	keys, vals := make([]bool, count), make([]bool, count)
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		v := env[k]
+		if strings.ContainsRune(v, 0) {
+			return refuse(k)
+		}
+		switch m := callConfigRe.FindStringSubmatch(k); {
+		case k == "GIT_CONFIG_COUNT":
+		case k == "GH_CONFIG_DIR":
+			if !filepath.IsAbs(v) {
+				return refuse(k)
+			}
+			x.env = map[string]string{k: v}
+		case m == nil || int(m[1][0]-'0') >= count:
+			return refuse(k)
+		case strings.HasPrefix(k, "GIT_CONFIG_KEY_"):
+			n := int(m[1][0] - '0')
+			x.config[n].Key, keys[n] = v, true
+		default:
+			n := int(m[1][0] - '0')
+			x.config[n].Value, vals[n] = v, true
+		}
+	}
+	for i, p := range x.config {
+		n := strconv.Itoa(i)
+		if !keys[i] || !configOK(p) || !credentialKey(p.Key) {
+			return refuse("GIT_CONFIG_KEY_" + n)
+		}
+		if !vals[i] || p.Value != "" && !slices.Contains(credentialHelpers, p.Value) {
+			return refuse("GIT_CONFIG_VALUE_" + n)
+		}
+	}
+	return x, nil
 }
 
 // inherited names the variables copied from the daemon's environment: where git and its
@@ -141,7 +230,7 @@ const askpassNone = "false"
 
 // environ builds the child environment from nothing: the inherited names, the fixed
 // hardening, the caller's allow-listed variables and the per-process configuration.
-func (r *Runner) environ(extra []ConfigPair) []string {
+func (r *Runner) environ(x perCall) []string {
 	env := map[string]string{
 		"GIT_TERMINAL_PROMPT": "0",
 		"GIT_CONFIG_NOSYSTEM": "1",
@@ -157,6 +246,9 @@ func (r *Runner) environ(extra []ConfigPair) []string {
 	for k, v := range r.opts.Env {
 		env[k] = v
 	}
+	for k, v := range x.env {
+		env[k] = v
+	}
 	file := "never"
 	if r.opts.AllowFileProtocol {
 		file = "always"
@@ -167,7 +259,7 @@ func (r *Runner) environ(extra []ConfigPair) []string {
 		{"credential.helper", ""}, // resets every helper a lower level could add
 		{"core.sshCommand", "ssh -o BatchMode=yes"},
 	}
-	pairs = append(append(pairs, extra...), r.opts.Config...)
+	pairs = append(append(pairs, x.config...), r.opts.Config...)
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(len(pairs))
 	for i, p := range pairs {
 		env["GIT_CONFIG_KEY_"+strconv.Itoa(i)] = p.Key
@@ -211,10 +303,10 @@ func checkDir(dir string) error {
 
 // Run runs one command. A non-zero exit returns the Result and a *Error.
 func (r *Runner) Run(ctx context.Context, c Cmd) (Result, error) {
-	return r.run(ctx, c, nil, nil)
+	return r.run(ctx, c, perCall{}, nil)
 }
 
-func (r *Runner) run(ctx context.Context, c Cmd, extra []ConfigPair, onLine func(string)) (Result, error) {
+func (r *Runner) run(ctx context.Context, c Cmd, x perCall, onLine func(string)) (Result, error) {
 	if err := checkDir(c.Dir); err != nil {
 		return Result{}, err
 	}
@@ -230,7 +322,7 @@ func (r *Runner) run(ctx context.Context, c Cmd, extra []ConfigPair, onLine func
 		argv = append(argv, "--no-optional-locks")
 	}
 	argv = append(append(argv, c.Sub), c.Args...)
-	return r.exec(ctx, path, c.Dir, argv, extra, onLine)
+	return r.exec(ctx, path, c.Dir, argv, x, onLine)
 }
 
 // ready finds git and checks its version once per binary.
@@ -245,7 +337,7 @@ func (r *Runner) ready(ctx context.Context) (string, Version, error) {
 	if ok {
 		return path, v, nil
 	}
-	res, err := r.exec(ctx, path, os.TempDir(), []string{"--version"}, nil, nil)
+	res, err := r.exec(ctx, path, os.TempDir(), []string{"--version"}, perCall{}, nil)
 	if err != nil {
 		return path, Version{}, err
 	}
@@ -301,6 +393,9 @@ type CloneRequest struct {
 	Name       string // one path component, the new folder
 	URL        string
 	OnProgress func(Progress) // called from a goroutine of the runner while the clone runs
+	// Env is the trusted per-process credential environment of this clone only, built by the
+	// caller from an integration manifest, never from RPC params or the URL (callEnv rules).
+	Env map[string]string
 }
 
 // Clone runs git clone --progress --recurse-submodules -- URL Name in Dir. It does not
@@ -316,11 +411,14 @@ func (r *Runner) Clone(ctx context.Context, req CloneRequest) (Result, error) {
 	if err := r.checkURL(req.URL); err != nil {
 		return Result{}, err
 	}
-	var extra []ConfigPair
+	x, err := callEnv(req.Env)
+	if err != nil {
+		return Result{}, err
+	}
 	if lfs, err := r.HasLFS(ctx); err != nil {
 		return Result{}, err
 	} else if lfs {
-		extra = lfsPairs
+		x.config = append(slices.Clone(lfsPairs), x.config...)
 	}
 	var onLine func(string)
 	if req.OnProgress != nil {
@@ -330,7 +428,7 @@ func (r *Runner) Clone(ctx context.Context, req CloneRequest) (Result, error) {
 			}
 		}
 	}
-	return r.run(ctx, Cmd{Dir: req.Dir, Sub: "clone", Args: []string{"--progress", "--recurse-submodules", "--", req.URL, req.Name}}, extra, onLine)
+	return r.run(ctx, Cmd{Dir: req.Dir, Sub: "clone", Args: []string{"--progress", "--recurse-submodules", "--", req.URL, req.Name}}, x, onLine)
 }
 
 // Init runs git init -b branch in dir (no initial commit).
@@ -373,13 +471,23 @@ type Remote struct {
 
 // LsRemoteSymref asks url for its default branch. dir is the working directory only.
 func (r *Runner) LsRemoteSymref(ctx context.Context, dir, url string) (Remote, error) {
+	return r.LsRemoteSymrefEnv(ctx, dir, url, nil)
+}
+
+// LsRemoteSymrefEnv is LsRemoteSymref with a trusted per-process credential environment for
+// this call only, as CloneRequest.Env.
+func (r *Runner) LsRemoteSymrefEnv(ctx context.Context, dir, url string, env map[string]string) (Remote, error) {
 	if err := checkDir(dir); err != nil {
 		return Remote{}, err
 	}
 	if err := r.checkURL(url); err != nil {
 		return Remote{}, err
 	}
-	res, err := r.Run(ctx, Cmd{Dir: dir, Sub: "ls-remote", Args: []string{"--symref", "--", url, "HEAD"}, ReadOnly: true})
+	x, err := callEnv(env)
+	if err != nil {
+		return Remote{}, err
+	}
+	res, err := r.run(ctx, Cmd{Dir: dir, Sub: "ls-remote", Args: []string{"--symref", "--", url, "HEAD"}, ReadOnly: true}, x, nil)
 	if err != nil {
 		return Remote{}, err
 	}
@@ -443,12 +551,12 @@ func (w *lineWriter) flush() {
 }
 
 // exec starts git once and waits for it.
-func (r *Runner) exec(ctx context.Context, path, dir string, argv []string, extra []ConfigPair, onLine func(string)) (Result, error) {
+func (r *Runner) exec(ctx context.Context, path, dir string, argv []string, x perCall, onLine func(string)) (Result, error) {
 	tctx, cancel := context.WithTimeout(ctx, r.opts.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, path, argv...)
 	cmd.Dir = dir
-	cmd.Env = r.environ(extra)
+	cmd.Env = r.environ(x)
 	cmd.WaitDelay = 3 * time.Second // a last resort if a pipe stays open after the group is killed
 	confineProcess(cmd)
 	stdout := &capWriter{max: r.opts.MaxStdout}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"io/fs"
@@ -10,6 +11,8 @@ import (
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/id"
+	"github.com/shipafk/shipafk/internal/integration"
+	"github.com/shipafk/shipafk/internal/job"
 	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/rpc"
 )
@@ -21,11 +24,14 @@ func init() { Register(Module{Name: "project", Order: OrderProject, Init: initPr
 // project_id scope resolver on the core router, and provides the service so a later module
 // can add archive callbacks (M4 ends the project's sessions). The terminal module
 // (OrderTerminal, after this one) sets an equivalent project_id resolver (any projects row),
-// which replaces this one without changing what it accepts.
+// which replaces this one without changing what it accepts. The clone sources (url, github)
+// run as jobs that end when the daemon stops; the manifests come from the integration module
+// (OrderIntegration, after this one), looked up per call.
 func initProject(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
-	if !ok1 || !ok2 {
+	notifier, ok3 := Lookup[rpc.Notifier](d)
+	if !ok1 || !ok2 || !ok3 {
 		return errors.New("daemon: the project module needs the services of the core module")
 	}
 	home, herr := os.UserHomeDir()
@@ -49,13 +55,29 @@ func initProject(d *Deps) error {
 		return err
 	}
 	clk := clock.Real{}
+	ids := id.NewGenerator(clk.Now)
 	svc, err := project.New(project.Config{
-		DB: db, Git: runner, Clock: clk, IDs: id.NewGenerator(clk.Now), Logger: d.Log,
+		DB: db, Git: runner, Clock: clk, IDs: ids, Logger: d.Log,
 		WorkspaceRoot: cfg.WorkspaceRoot, Hosted: cfg.Hosted, Home: home,
 	})
 	if err != nil {
 		return err
 	}
 	svc.Register(router)
+	ctx, stop := context.WithCancel(context.Background())
+	jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
+	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
+	err = svc.EnableClone(router, project.CloneConfig{
+		Jobs: jobs, State: integration.NewStore(db, clk), DataDir: d.Layout.Data,
+		Manifests: func() []integration.Manifest {
+			if s, ok := Lookup[*integration.Service](d); ok {
+				return s.Manifests()
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		return err
+	}
 	return Provide(d, svc)
 }
