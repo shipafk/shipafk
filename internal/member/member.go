@@ -18,6 +18,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/invite"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/transport/conn"
 )
@@ -44,22 +45,33 @@ var (
 )
 
 // Config configures a Service. A nil Notifier sends no events; a nil Logger discards.
+// Invites, Conns, Push and Link serve the device and member methods (devices.go): Push
+// finds the push registrar at call time (false while none is provided), Link builds the
+// PROTOCOL 2.5 pairing string of a pairing token.
 type Config struct {
 	DB       *sql.DB
 	Server   *identity.Server
 	Notifier rpc.Notifier
 	Clock    clock.Clock
 	Logger   *slog.Logger
+	Invites  *invite.Service
+	Conns    *conn.Registry
+	Push     func() (PushRegistrar, bool)
+	Link     func(token string) (string, error)
 }
 
-// Service serves pair.complete and reads device keys.
+// Service serves pair.complete and the device and member methods, and reads device keys.
 type Service struct {
-	db  *sql.DB
-	srv *identity.Server
-	n   rpc.Notifier
-	clk clock.Clock
-	ids *id.Generator
-	log *slog.Logger
+	db    *sql.DB
+	srv   *identity.Server
+	n     rpc.Notifier
+	clk   clock.Clock
+	ids   *id.Generator
+	log   *slog.Logger
+	inv   *invite.Service
+	conns *conn.Registry
+	push  func() (PushRegistrar, bool)
+	link  func(token string) (string, error)
 }
 
 // New returns a Service.
@@ -68,7 +80,8 @@ func New(cfg Config) *Service {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{db: cfg.DB, srv: cfg.Server, n: cfg.Notifier, clk: cfg.Clock, ids: id.NewGenerator(cfg.Clock.Now), log: log}
+	return &Service{db: cfg.DB, srv: cfg.Server, n: cfg.Notifier, clk: cfg.Clock, ids: id.NewGenerator(cfg.Clock.Now), log: log,
+		inv: cfg.Invites, conns: cfg.Conns, push: cfg.Push, link: cfg.Link}
 }
 
 type pairParams struct {
