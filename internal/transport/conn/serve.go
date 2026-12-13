@@ -152,6 +152,7 @@ func serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig, reg *R
 		callers:   cfg.Callers,
 		principal: p,
 		grants:    g,
+		reg:       reg,
 		log:       log,
 		mux:       mux.New(mux.Config{Side: mux.Server, Grants: g, Logger: log}),
 		kick:      make(chan struct{}, 1),
@@ -173,6 +174,7 @@ type served struct {
 	router  *rpc.Router
 	callers Callers
 	grants  *Grants
+	reg     *Registry // channel handlers; nil serves no data channel
 	log     *slog.Logger
 	cancel  context.CancelCauseFunc
 
@@ -181,8 +183,9 @@ type served struct {
 
 	mu    sync.Mutex
 	mux   *mux.Mux
-	kick  chan struct{} // wakes the writer
-	slots chan struct{} // one per request inside a handler
+	chans map[uint32]*ServerChannel // live data channels with a running handler
+	kick  chan struct{}             // wakes the writer
+	slots chan struct{}             // one per request inside a handler
 }
 
 // run pumps the connection until the reader, the writer, the keepalive or a reply ends
@@ -223,7 +226,8 @@ func (s *served) wake() {
 
 // read applies each received frame to the mux and hands every channel-0 message, one
 // per DATA frame, to the router in its own goroutine, at most maxRequests at once. Each
-// request runs as the principal current when it was read.
+// request runs as the principal current when it was read. Data-channel events go to
+// their channel (channels.go).
 func (s *served) read(ctx context.Context, wg *sync.WaitGroup) error {
 	hctx := context.WithValue(ctx, connKey{}, s)
 	for {
@@ -239,6 +243,7 @@ func (s *served) read(ctx context.Context, wg *sync.WaitGroup) error {
 			return err
 		}
 		if ev.Type != mux.EventControl {
+			s.channel(hctx, wg, ev)
 			continue
 		}
 		select {
@@ -282,6 +287,9 @@ func (s *served) write(ctx context.Context) error {
 		for {
 			s.mu.Lock()
 			f, ok := s.mux.Next()
+			if ok {
+				s.handedOut(f)
+			}
 			s.mu.Unlock()
 			if !ok {
 				break

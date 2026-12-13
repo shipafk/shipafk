@@ -18,8 +18,9 @@ var errDeviceClosed = errors.New("conn: device connections closed")
 type Registry struct {
 	log *slog.Logger
 
-	mu    sync.Mutex
-	conns map[*served]struct{}
+	mu       sync.Mutex
+	conns    map[*served]struct{}
+	handlers map[string]ChannelHandler // by channel kind, set by HandleChannel
 }
 
 // NewRegistry returns an empty registry. A nil logger means slog.Default().

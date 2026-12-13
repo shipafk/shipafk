@@ -18,11 +18,13 @@ const terminalStopTimeout = 10 * time.Second
 
 // initTerminal starts the terminal manager on the OS spawner (newSpawner, per OS file),
 // registers the terminal.* methods on the router of the core module and the project and
-// session scope resolvers that terminal.open needs.
+// session scope resolvers that terminal.open needs, and serves the terminal data channel
+// through the connection registry's channel hook.
 func initTerminal(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
-	if !ok1 || !ok2 {
+	reg, ok3 := Lookup[*conn.Registry](d)
+	if !ok1 || !ok2 || !ok3 {
 		return errors.New("daemon: the terminal module needs the services of the core module")
 	}
 	m, err := terminal.New(terminal.Config{DB: db, Logger: d.Log, Spawner: newSpawner()})
@@ -47,19 +49,17 @@ func initTerminal(d *Deps) error {
 		err := db.QueryRowContext(ctx, `SELECT project_id FROM sessions WHERE id = ?`, id).Scan(&project)
 		return rpc.Target{ProjectID: project, SessionID: id}, err
 	})
-	terminal.NewService(terminal.ServiceConfig{
-		Manager: m, DB: db, Conn: connOf, Grant: conn.Grant,
-	}).Register(router)
-	return Provide(d, m)
-}
-
-// connOf names the connection of a handler context. conn hands every handler of one
-// connection the same context value, so that value identifies the connection; outside a
-// served connection there is none. The data-channel hook that will call
-// terminal.Service.ServeChannel must pass that same handler context.
-func connOf(ctx context.Context) any {
-	if _, ok := conn.LinkOf(ctx); !ok {
-		return nil
+	svc := terminal.NewService(terminal.ServiceConfig{
+		Manager: m, DB: db, Conn: conn.Identity, Grant: conn.Grant,
+	})
+	svc.Register(router)
+	// The kind terminal.attach grants: each granted OPEN binds the attachment of its ref.
+	if err := reg.HandleChannel("terminal", func(ctx context.Context, ch *conn.ServerChannel) {
+		if errors.Is(svc.ServeChannel(ctx, ch.Ref(), ch), terminal.ErrNotGranted) {
+			_ = ch.Reset()
+		}
+	}); err != nil {
+		return err
 	}
-	return ctx
+	return Provide(d, m)
 }
