@@ -21,6 +21,10 @@ type Config struct {
 	UpdateCheck   bool   `json:"update_check"`
 	Hosted        bool   `json:"hosted"`
 
+	// MoreRelays holds the relays after RelayURL when relay_url is a list (RELAY-MULTI), in
+	// order, unused entries empty; an array keeps Config comparable. Readers use Relays.
+	MoreRelays [MaxRelays - 1]string `json:"-"`
+
 	// Direct mode (F-04, D-54, D-57), omitted while unset. DirectDomain alone means ACME; it
 	// is also the public host of the pairing string's direct URL with certificate files or
 	// behind a proxy. A BehindProxyPort of 0 is omitted and loads as the default.

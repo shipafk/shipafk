@@ -1,6 +1,7 @@
 // Package relayclient is the daemon side of the relay (SPEC 6.1, PROTOCOL.md section 10):
 // one control socket per relay URL, the relay/1 signed-nonce round, and one accept socket
-// per announced client pipe, each served by the caller's Serve function.
+// per announced client pipe, each served by the caller's Serve function. With several
+// relay instances (RELAY-MULTI) the daemon runs one independent Client per URL.
 package relayclient
 
 import (
@@ -188,6 +189,8 @@ func (c *Client) backoff(n int) time.Duration {
 
 // control runs one control socket: the round, then announcements until it ends. It reports
 // how long the socket stayed authenticated. The daemon writes nothing on it after the round.
+// The pipes accepted through it end with it (RELAY-CONFIG: pipes die with their control
+// socket), even when a dead relay instance leaves their connections open and silent.
 func (c *Client) control(ctx context.Context, pipes *sync.WaitGroup) (time.Duration, error) {
 	ws, err := c.round(ctx, c.base+"/v1/server")
 	if err != nil {
@@ -222,7 +225,7 @@ func (c *Client) control(ctx context.Context, pipes *sync.WaitGroup) (time.Durat
 		select {
 		case c.slots <- struct{}{}:
 			pipes.Add(1)
-			go func() { defer pipes.Done(); c.accept(ctx, ev.Conn) }()
+			go func() { defer pipes.Done(); c.accept(sctx, ev.Conn) }() // ends with this control socket
 		default:
 			c.log.Warn("relay: too many accepts in flight, announcement dropped")
 		}
@@ -248,9 +251,10 @@ func (c *Client) keepalive(ctx context.Context, ws *websocket.Conn) error {
 	}
 }
 
-// accept opens the server side of one announced pipe and serves it. A refused or failed
-// round is logged once and never retried; a pipe the relay refuses after the round (4404:
-// unknown or used conn) ends at the first read of Serve.
+// accept opens the server side of one announced pipe and serves it until the pipe or ctx
+// ends, then closes its socket. A refused or failed round is logged once and never
+// retried; a pipe the relay refuses after the round (4404: unknown or used conn) ends at
+// the first read of Serve.
 func (c *Client) accept(ctx context.Context, id string) {
 	ws, err := c.round(ctx, c.base+"/v1/server/accept/"+id)
 	<-c.slots
@@ -258,7 +262,9 @@ func (c *Client) accept(ctx context.Context, id string) {
 		c.log.Info("relay: accept failed", "reason", reason(err))
 		return
 	}
-	_ = c.serve(ctx, conn.NewSocket(ws))
+	sock := conn.NewSocket(ws)
+	_ = c.serve(ctx, sock)
+	_ = sock.Close()
 }
 
 // round dials u and answers the relay.challenge (PROTOCOL.md 10.1) within roundTimeout.

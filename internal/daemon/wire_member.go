@@ -60,11 +60,8 @@ func pairingURI(d *Deps, db *sql.DB, srv *identity.Server, token string) (string
 	if err != nil {
 		return "", err
 	}
-	var relays []string
-	if cfg.RelayURL != "" {
-		relays = []string{cfg.RelayURL}
-	}
-	var direct string // the public host comes from direct_domain in every direct mode (D-57)
+	relays := cfg.Relays() // one relay= per URL, in the configured order (PROTOCOL 2.5)
+	var direct string      // the public host comes from direct_domain in every direct mode (D-57)
 	if cfg.DirectDomain != "" {
 		direct = "wss://" + cfg.DirectDomain
 	}

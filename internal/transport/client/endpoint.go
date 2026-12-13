@@ -29,9 +29,17 @@ import (
 // budget of F-04 AC2 for the relay dial. DirectCooldown: after a fallback to the relay,
 // the direct endpoint is tried only after the relays for 60 s, so a flapping direct
 // endpoint costs at most one failed direct attempt a minute instead of one per redial.
+//
+// RelayAttemptTimeout bounds each relay attempt on the policy clock, so a blackholed relay
+// instance costs one attempt and the next relay is tried inside the 10 s failover budget
+// of F-03 AC3 (direct 3 s, then 4 s per relay). RelayFailMemory: a relay that failed goes
+// after the others for this long (in memory only), so the next connects start with a live
+// instance; it is never dropped from the list (RELAY-MULTI).
 const (
 	DirectAttemptTimeout = 3 * time.Second
 	DirectCooldown       = 60 * time.Second
+	RelayAttemptTimeout  = 4 * time.Second
+	RelayFailMemory      = 60 * time.Second
 )
 
 var (
@@ -169,14 +177,16 @@ type EndpointConfig struct {
 	OnResult  func(EndpointResult) // may be nil; called after every Dial that returned a socket
 }
 
-// EndpointPolicy dials direct first and falls back to the relay. One connect makes at most
-// one attempt per endpoint; during DirectCooldown the direct endpoint goes last.
+// EndpointPolicy dials direct first and falls back to the relays in pairing order. One
+// connect makes at most one attempt per endpoint; during DirectCooldown the direct endpoint
+// goes last, and a relay that failed within RelayFailMemory goes after the other relays.
 type EndpointPolicy struct {
 	cfg EndpointConfig
 
-	mu        sync.Mutex
-	directErr error     // the last direct failure that led to a fallback
-	failedAt  time.Time // when, on cfg.Clock
+	mu          sync.Mutex
+	directErr   error                // the last direct failure that led to a fallback
+	failedAt    time.Time            // when, on cfg.Clock
+	relayFailed map[string]time.Time // relay endpoint URL -> its last failure, on cfg.Clock
 }
 
 // NewEndpointPolicy returns the policy for cfg.
@@ -190,24 +200,30 @@ func NewEndpointPolicy(cfg EndpointConfig) *EndpointPolicy {
 	if cfg.Relay == nil {
 		cfg.Relay = RelayDialer{}
 	}
-	return &EndpointPolicy{cfg: cfg}
+	return &EndpointPolicy{cfg: cfg, relayFailed: map[string]time.Time{}}
 }
 
 // Dial implements Dialer. The url argument is ignored.
 func (p *EndpointPolicy) Dial(ctx context.Context, _ string) (*conn.Socket, conn.Link, error) {
 	p.mu.Lock()
+	now := p.cfg.Clock.Now()
 	directErr := p.directErr
-	cooling := directErr != nil && p.cfg.Clock.Now().Sub(p.failedAt) < DirectCooldown
-	p.mu.Unlock()
-
-	var direct, relays []Endpoint
+	cooling := directErr != nil && now.Sub(p.failedAt) < DirectCooldown
+	var direct, relays, failed []Endpoint
 	for _, ep := range p.cfg.Endpoints {
-		if ep.Link == conn.LinkDirect {
+		at, ok := p.relayFailed[ep.URL]
+		switch {
+		case ep.Link == conn.LinkDirect:
 			direct = append(direct, ep)
-		} else {
+		case ok && now.Sub(at) < RelayFailMemory:
+			failed = append(failed, ep)
+		default:
 			relays = append(relays, ep)
 		}
 	}
+	p.mu.Unlock()
+
+	relays = append(relays, failed...)
 	order := slices.Concat(direct, relays)
 	if cooling {
 		order = slices.Concat(relays, direct)
@@ -231,7 +247,7 @@ func (p *EndpointPolicy) Dial(ctx context.Context, _ string) (*conn.Socket, conn
 			errs = append(errs, err)
 			continue
 		}
-		sock, _, err := p.cfg.Relay.Dial(ctx, ep.URL)
+		sock, err := p.dialRelay(ctx, ep.URL)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -245,6 +261,26 @@ func (p *EndpointPolicy) Dial(ctx context.Context, _ string) (*conn.Socket, conn
 		return sock, conn.LinkRelay, nil
 	}
 	return nil, 0, errors.Join(errs...)
+}
+
+// dialRelay makes the one attempt at relay endpoint u of a connect, bounded by
+// RelayAttemptTimeout on the policy clock, and remembers its outcome for the order of the
+// next connects. A connect the caller abandoned is not held against the relay.
+func (p *EndpointPolicy) dialRelay(ctx context.Context, u string) (*conn.Socket, error) {
+	actx, cancel := context.WithCancel(ctx)
+	t := p.cfg.Clock.AfterFunc(RelayAttemptTimeout, cancel)
+	sock, _, err := p.cfg.Relay.Dial(actx, u)
+	t.Stop()
+	cancel()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case err == nil:
+		delete(p.relayFailed, u)
+	case ctx.Err() == nil:
+		p.relayFailed[u] = p.cfg.Clock.Now()
+	}
+	return sock, err
 }
 
 // dialDirect makes the one direct attempt of a connect, bounded by DirectAttemptTimeout on

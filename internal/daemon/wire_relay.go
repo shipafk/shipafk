@@ -14,10 +14,11 @@ import (
 
 func init() { Register(Module{Name: "relay", Order: OrderRelay, Init: initRelay}) }
 
-// initRelay keeps a control socket to the configured relay (F-03), in direct mode too so
-// the relay stays a fallback, and serves every accepted pipe as a relay connection. The
-// relay URL is read at start; with none configured nothing is dialled. On shutdown the
-// control socket and every pipe end before the core module drains the registry.
+// initRelay keeps a control socket to every configured relay (F-03, RELAY-MULTI), each with
+// its own supervisor and backoff so a dead instance never slows a live one, in direct mode
+// too so the relays stay a fallback, and serves every accepted pipe as a relay connection
+// through the one registry. The relay list is read at start; with none nothing is dialled.
+// On shutdown every control socket and pipe ends before the core module drains the registry.
 func initRelay(d *Deps) error {
 	srv, ok1 := Lookup[*identity.Server](d)
 	reg, ok2 := Lookup[*conn.Registry](d)
@@ -32,10 +33,7 @@ func initRelay(d *Deps) error {
 	if err != nil {
 		return err
 	}
-	var urls []string // one URL until relay lists arrive (S47)
-	if cfg.RelayURL != "" {
-		urls = []string{cfg.RelayURL}
-	}
+	urls := cfg.Relays() // duplicates collapsed: one control socket per relay instance
 	serve := func(ctx context.Context, sock *conn.Socket) error {
 		return reg.Serve(ctx, sock, conn.LinkRelay, sc)
 	}
