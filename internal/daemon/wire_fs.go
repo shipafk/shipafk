@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/fs"
@@ -21,7 +22,9 @@ func init() { Register(Module{Name: "fs", Order: OrderFS, Init: initFS}) }
 // fs.write.begin and fs.upload.begin grant an upload channel on the caller's connection; the
 // one "upload" channel handler hands its bytes to the Uploader, which routes an
 // fs.write.begin id to the Writer (provided here). Upload stagings are purged at start and
-// daily like the trash.
+// daily like the trash. fs.download.begin and the blob descriptors of fs.read (the
+// Downloader replaces the Service's fs.read) grant a "download" or "blob" channel; their
+// handlers stream the file and half-close at its end, or reset on any refusal or change.
 func initFS(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
@@ -55,6 +58,22 @@ func initFS(d *Deps) error {
 		_ = ch.Close()
 	}); err != nil {
 		return err
+	}
+	dl, err := fs.NewDownloader(wr, fs.DownloadConfig{Clock: clock.Real{}, Grant: conn.Grant})
+	if err != nil {
+		return err
+	}
+	dl.Register(router)
+	for kind, send := range map[string]func(context.Context, string, io.Writer) error{"download": dl.Send, "blob": dl.SendBlob} {
+		if err := reg.HandleChannel(kind, func(ctx context.Context, ch *conn.ServerChannel) {
+			if send(ctx, ch.Ref(), ch) != nil {
+				_ = ch.Reset()
+				return
+			}
+			_ = ch.Close()
+		}); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.OnStop(func() error { cancel(); return nil })
