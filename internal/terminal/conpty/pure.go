@@ -203,13 +203,14 @@ const (
 	sigTerminate             // TerminateJobObject
 )
 
-// signalAction maps a signal to its action: an interrupt (os.Interrupt) is Ctrl-C, a kill
-// (os.Kill) ends the job; nothing else has a Windows equivalent.
+// signalAction maps a signal to its action: an interrupt (os.Interrupt) is Ctrl-C; a kill
+// (os.Kill), a hangup (the manager's close) and a terminate end the job; nothing else has
+// a Windows equivalent.
 func signalAction(sig os.Signal) sigAction {
 	switch sig {
 	case syscall.SIGINT:
 		return sigCtrlC
-	case syscall.SIGKILL:
+	case syscall.SIGKILL, syscall.SIGHUP, syscall.SIGTERM:
 		return sigTerminate
 	}
 	return sigUnsupported
