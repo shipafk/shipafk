@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	iofs "io/fs"
+	"os"
 	"path"
 	"slices"
 	"unicode/utf8"
@@ -140,23 +141,11 @@ func (s *Service) read(ctx context.Context, req *rpc.Request) (any, error) {
 	if c.viewer && secretName(p.Path) {
 		return nil, errDenied
 	}
-	if fi, err := c.root.Stat(p.Path); err != nil {
-		return nil, pathErr(err)
-	} else if !fi.Mode().IsRegular() {
-		return nil, errNotFile
-	}
-	f, err := c.root.Open(p.Path)
+	f, st, err := c.openRead(p.Path)
 	if err != nil {
-		return nil, pathErr(err)
+		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, errDenied
-	}
-	if c.viewer && c.secret(p.Path, st) {
-		return nil, errDenied
-	}
 	size := st.Size()
 	etag := fmt.Sprintf("m%d-%d", st.ModTime().UnixMilli(), size)
 	if size <= maxInline {
@@ -172,4 +161,34 @@ func (s *Service) read(ctx context.Context, req *rpc.Request) (any, error) {
 		}
 	}
 	return readResult{Blob: s.ids.Prefixed(id.PrefixBlob), Size: &size, Etag: etag}, nil
+}
+
+// openRead opens the regular file p for fs.read. For a Viewer the opened file must also be
+// the file p resolves to, and not a secret. A save renaming a new file over p between the
+// open and that check makes the two differ although nothing is wrong, so a refusal opens p
+// once more; only a second refusal denies. The reader gets the old or the new file.
+func (c *call) openRead(p string) (*os.File, iofs.FileInfo, error) {
+	for try := 0; ; try++ {
+		if fi, err := c.root.Stat(p); err != nil {
+			return nil, nil, pathErr(err)
+		} else if !fi.Mode().IsRegular() {
+			return nil, nil, errNotFile
+		}
+		f, err := c.root.Open(p)
+		if err != nil {
+			return nil, nil, pathErr(err)
+		}
+		st, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return nil, nil, errDenied
+		}
+		if !c.viewer || !c.secret(p, st) {
+			return f, st, nil
+		}
+		_ = f.Close()
+		if try > 0 {
+			return nil, nil, errDenied
+		}
+	}
 }
