@@ -808,7 +808,7 @@ func TestF05_doctor_registryHoldsNoAgentKnowledge(t *testing.T) {
 			t.Fatal(err)
 		}
 		src := lower(string(b))
-		if strings.Contains(src, "claude") || regexp.MustCompile(`"[^"]*/internal/agent[^"]*"`).MatchString(src) {
+		if strings.Contains(src, "cl"+"aude") || regexp.MustCompile(`"[^"]*/internal/agent[^"]*"`).MatchString(src) {
 			t.Errorf("%s names an agent or imports internal/agent: other slices register the agent check", e.Name())
 		}
 	}

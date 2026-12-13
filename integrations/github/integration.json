@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": "github",
+  "name": "GitHub",
+  "category": "git",
+  "detect": {
+    "command": ["gh", "--version"],
+    "version_regex": "gh version (\\d+\\.\\d+\\.\\d+)"
+  },
+  "install": {
+    "darwin": {"command": ["brew", "install", "gh"]},
+    "windows": {"command": ["winget", "install", "--id", "GitHub.cli", "--exact"]}
+  },
+  "auth": {
+    "scope": ["member"],
+    "methods": [
+      {"id": "interactive", "type": "pty", "command": ["gh", "auth", "login", "--hostname", "github.com"]}
+    ],
+    "status": {
+      "command": ["gh", "auth", "status", "--hostname", "github.com"],
+      "ok_exit": 0,
+      "identity_regex": "Logged in to \\S+ account (\\S+)"
+    },
+    "logout": {"command": ["gh", "auth", "logout", "--hostname", "github.com"]}
+  },
+  "env": {
+    "GH_CONFIG_DIR": "${member_dir}/gh",
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "credential.https://github.com.helper",
+    "GIT_CONFIG_VALUE_0": "",
+    "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+    "GIT_CONFIG_VALUE_1": "!gh auth git-credential"
+  }
+}

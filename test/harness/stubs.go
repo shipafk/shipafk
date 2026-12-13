@@ -8,7 +8,7 @@ import (
 	"github.com/shipafk/shipafk/internal/testkit"
 )
 
-// Stubs is a temp directory of stub executables (git, gh or claude-like tools), written
+// Stubs is a temp directory of stub executables (git, gh or other external tools), written
 // at run time by testkit.StubTool: sh scripts on Unix, .cmd files on Windows.
 type Stubs struct {
 	Dir string

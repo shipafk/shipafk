@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "id": "claude-code",
+  "name": "Claude Code",
+  "category": "agent",
+  "adapter": "claude-code",
+  "detect": {
+    "command": ["claude", "--version"],
+    "version_regex": "(\\d+\\.\\d+\\.\\d+)",
+    "min_version": "2.1.295"
+  },
+  "auth": {
+    "scope": ["member"],
+    "methods": [
+      {"id": "interactive", "type": "pty", "command": ["claude", "auth", "login"]}
+    ],
+    "status": {"command": ["claude", "auth", "status"], "ok_exit": 0},
+    "logout": {"command": ["claude", "auth", "logout"]}
+  }
+}
