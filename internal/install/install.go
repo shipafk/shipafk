@@ -33,7 +33,9 @@ const (
 )
 
 // Options are the flags of `install`. Empty fields keep the config.json value, or the
-// config.Default value on a first install.
+// config.Default value on a first install, except the direct flags (DirectDomain, TLSCert,
+// TLSKey, BehindProxy): giving any of them replaces the whole direct configuration with
+// exactly what was given (D-60). A BehindProxyPort given alone changes only that port.
 type Options struct {
 	WorkspaceRoot   string // --workspace-root
 	Relay           string // --relay
@@ -291,14 +293,11 @@ func writeConfig(path, home string, o Options) error {
 	if o.Relay != "" {
 		cfg.RelayURL = o.Relay
 	}
-	if o.DirectDomain != "" {
-		cfg.DirectDomain = o.DirectDomain
-	}
-	if o.TLSCert != "" {
-		cfg.TLSCertFile, cfg.TLSKeyFile, cfg.BehindProxy = o.TLSCert, o.TLSKey, false
-	}
-	if o.BehindProxy {
-		cfg.BehindProxy, cfg.TLSCertFile, cfg.TLSKeyFile = true, "", ""
+	if o.DirectDomain != "" || o.TLSCert != "" || o.TLSKey != "" || o.BehindProxy {
+		// D-60: a direct flag replaces the whole direct configuration with what was given.
+		// acme_directory_url is test-only and no flag sets it, so it stays.
+		cfg.DirectDomain, cfg.TLSCertFile, cfg.TLSKeyFile = o.DirectDomain, o.TLSCert, o.TLSKey
+		cfg.BehindProxy, cfg.BehindProxyPort = o.BehindProxy, config.DefaultBehindProxyPort
 	}
 	if o.BehindProxyPort != 0 {
 		cfg.BehindProxyPort = o.BehindProxyPort

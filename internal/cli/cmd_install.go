@@ -24,11 +24,11 @@ func runInstall(args []string, stdout, stderr io.Writer) int {
 	var o install.Options
 	fs.StringVar(&o.WorkspaceRoot, "workspace-root", "", "directory new projects live in (default: workspaces in your home directory)")
 	fs.StringVar(&o.Relay, "relay", "", "relay URL, ws:// or wss:// (default: the product relay)")
-	fs.StringVar(&o.DirectDomain, "direct-domain", "", "serve direct connections on this domain with an automatic certificate")
+	fs.StringVar(&o.DirectDomain, "direct-domain", "", "serve direct connections on this domain with an automatic certificate; this flag, --tls-cert/--tls-key and --behind-proxy each replace the whole direct setup with what is given (anything not given is cleared), and without any of them it stays as it is")
 	fs.StringVar(&o.TLSCert, "tls-cert", "", "certificate file for direct connections; needs --tls-key")
 	fs.StringVar(&o.TLSKey, "tls-key", "", "private key file for direct connections; needs --tls-cert")
 	fs.BoolVar(&o.BehindProxy, "behind-proxy", false, "serve plain HTTP on localhost for a reverse proxy")
-	fs.IntVar(&o.BehindProxyPort, "behind-proxy-port", 0, fmt.Sprintf("localhost port for --behind-proxy (default %d)", config.DefaultBehindProxyPort))
+	fs.IntVar(&o.BehindProxyPort, "behind-proxy-port", 0, fmt.Sprintf("localhost port for --behind-proxy (default %d); given alone it changes only the port", config.DefaultBehindProxyPort))
 	fs.BoolVar(&o.ForceRoot, "force-root", false, "install although the user is root or Administrator")
 	if code, done := statusParse(fs, args, stdout, stderr); done {
 		return code
