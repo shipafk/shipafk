@@ -18,12 +18,15 @@ func init() { Register(Module{Name: "fs", Order: OrderFS, Init: initFS}) }
 // (fs.write, fs.write.begin, fs.mkdir, fs.rename, fs.delete) on the core router and purges
 // the trash at start and daily. A root is projects.path for "main" and sessions.workdir for
 // a session of the same project; the data directory of the layout is never a root (D-59).
-// fs.write.begin grants an upload channel on the caller's connection; the channel handler
-// (S63a) hands the bytes to the Writer, provided here, through ReceiveUpload.
+// fs.write.begin and fs.upload.begin grant an upload channel on the caller's connection; the
+// one "upload" channel handler hands its bytes to the Uploader, which routes an
+// fs.write.begin id to the Writer (provided here). Upload stagings are purged at start and
+// daily like the trash.
 func initFS(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
-	if !ok1 || !ok2 {
+	reg, ok3 := Lookup[*conn.Registry](d)
+	if !ok1 || !ok2 || !ok3 {
 		return errors.New("daemon: the fs module needs the services of the core module")
 	}
 	svc, err := fs.New(fs.Config{Roots: dbRoots(db), DataDir: d.Layout.Data, Logger: d.Log})
@@ -39,10 +42,27 @@ func initFS(d *Deps) error {
 	if err := Provide(d, wr); err != nil {
 		return err
 	}
+	up, err := fs.NewUploader(wr, fs.UploadConfig{Clock: clock.Real{}, Grant: conn.Grant})
+	if err != nil {
+		return err
+	}
+	up.Register(router)
+	if err := reg.HandleChannel("upload", func(ctx context.Context, ch *conn.ServerChannel) {
+		if up.Receive(ctx, ch.Ref(), ch) != nil {
+			_ = ch.Reset()
+			return
+		}
+		_ = ch.Close()
+	}); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.OnStop(func() error { cancel(); return nil })
 	if err := wr.StartPurge(ctx); err != nil {
 		d.Log.Warn("trash not purged", "error_type", fmt.Sprintf("%T", err))
+	}
+	if err := up.StartPurge(ctx); err != nil {
+		d.Log.Warn("upload stagings not purged", "error_type", fmt.Sprintf("%T", err))
 	}
 	return nil
 }
