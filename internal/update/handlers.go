@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,9 @@ type Control struct {
 	Sessions func() int   // live sessions that an update parks (a parker reporting 0 until F-13)
 	Log      *slog.Logger // optional: failures of the background update and of the daily check
 	State    State        // the check state across restarts; nil keeps it in memory only
+	// Perform runs a started update; the daemon sets Updater.Handoff. Nil runs Updater.Apply
+	// in this process, which a real service restart kills (tests only).
+	Perform func(ctx context.Context, rel Release) error
 
 	mu        sync.Mutex
 	loaded    bool      // State has been read into last, available and notified
@@ -88,7 +92,7 @@ func (c *Control) start(ctx context.Context) (*started, error) {
 	}
 	c.mu.Lock()
 	c.load()
-	if c.job != nil && !c.job.finished() {
+	if (c.job != nil && !c.job.finished()) || c.Updater.Busy() {
 		c.mu.Unlock()
 		return nil, refuse("failed_precondition", "An update is already running.")
 	}
@@ -107,9 +111,16 @@ func (c *Control) start(ctx context.Context) (*started, error) {
 		close(j.done) // a Wait that already holds j must not block
 		return nil, err
 	}
+	perform := c.Perform
+	if perform == nil {
+		perform = func(ctx context.Context, rel Release) error {
+			_, err := c.Updater.Apply(ctx, rel)
+			return err
+		}
+	}
 	go func() {
 		defer close(j.done)
-		if _, j.err = c.Updater.Apply(context.WithoutCancel(ctx), rel); j.err != nil && c.Log != nil {
+		if j.err = perform(context.WithoutCancel(ctx), rel); j.err != nil && c.Log != nil {
 			c.Log.Warn("update failed", "to", to, "err", j.err)
 		}
 	}()
@@ -308,7 +319,7 @@ func (c *Control) Ctl(ctx context.Context, params json.RawMessage) (any, error) 
 	return rep, nil
 }
 
-// Run repeats Check until ctx ends.
+// Run repeats Check until ctx ends and sweeps update leftovers every hour.
 func (c *Control) Run(ctx context.Context) {
 	for {
 		if _, err := c.Check(ctx); err != nil && ctx.Err() == nil && c.Log != nil {
@@ -318,6 +329,9 @@ func (c *Control) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-c.Updater.Clock.After(runEvery):
+			if u := c.Updater; u.RunDir != "" {
+				Sweep(filepath.Dir(u.DaemonPath), u.RunDir, u.Clock.Now(), c.Log)
+			}
 		}
 	}
 }

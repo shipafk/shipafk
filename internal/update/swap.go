@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/release"
@@ -21,28 +22,67 @@ type SessionParker interface {
 }
 
 // Result reports an applied update: From is the replaced version, To the version the
-// restarted daemon reports, Parked the number of sessions parked.
+// restarted daemon reports, Parked the number of sessions parked. Outcome is the state
+// Commit ended in (StateDone, StateRolledBack, StateRollbackUnhealthy or StateFailed); it
+// is empty when Commit never ran.
 type Result struct {
-	From   string
-	To     string
-	Parked int
+	From    string
+	To      string
+	Parked  int
+	Outcome string
 }
 
-// Apply downloads rel, verifies it, swaps both binaries and restarts the service. Nothing
-// is written before the signature checks; any failure leaves or puts back the old binaries.
+// Staged is a verified release extracted into a stage directory beside the binaries,
+// ready for Commit. Discard removes it.
+type Staged struct {
+	dir string
+	s   staging
+}
+
+// Discard removes the stage directory; calling it again does nothing.
+func (st *Staged) Discard() {
+	if st != nil {
+		os.RemoveAll(st.dir)
+	}
+}
+
+// staged is the Staged of an existing stage directory.
+func (u *Updater) staged(dir string) *Staged {
+	return &Staged{dir: dir, s: staging{newDir: filepath.Join(dir, "new"), oldDir: filepath.Join(dir, "old"), bins: u.binaries()}}
+}
+
+// Apply downloads rel, verifies it, swaps both binaries and restarts the service, all in
+// this process (tests and the fallback; the daemon hands off through Handoff). Nothing is
+// written before the signature checks; any failure leaves or puts back the old binaries.
 // Once the binaries are swapped, cancelling ctx no longer interrupts the health wait or
 // the rollback.
 func (u *Updater) Apply(ctx context.Context, rel Release) (Result, error) {
-	res := Result{From: u.Current}
+	st, err := u.Stage(ctx, rel)
+	if err != nil {
+		return Result{From: u.Current}, err
+	}
+	defer st.Discard()
+	parked, err := u.Parker.Park(ctx)
+	if err != nil {
+		return Result{From: u.Current, Parked: parked}, fmt.Errorf("update: parking sessions: %w", err)
+	}
+	res, err := u.Commit(context.WithoutCancel(ctx), st, rel.Tag)
+	res.Parked = parked
+	return res, err
+}
+
+// Stage downloads rel, verifies its signature and extracts it into a new stage directory
+// beside the daemon. Nothing is written before the signature checks; it parks nothing.
+func (u *Updater) Stage(ctx context.Context, rel Release) (*Staged, error) {
 	if u.PublicKey == "" {
-		return res, errNoKey
+		return nil, errNoKey
 	}
 	if err := release.CheckUpgrade(u.Current, rel.Tag); err != nil {
-		return res, err
+		return nil, err
 	}
 	name, err := release.ArchiveName(runtime.GOOS, runtime.GOARCH)
 	if err != nil {
-		return res, err
+		return nil, err
 	}
 	var sums, sig, archive []byte
 	for _, f := range []struct {
@@ -51,61 +91,88 @@ func (u *Updater) Apply(ctx context.Context, rel Release) (Result, error) {
 		limit int64
 	}{{&sums, release.SumsName, maxSums}, {&sig, release.SigName, maxSig}, {&archive, name, maxArchive}} {
 		if *f.dst, err = u.fetch(ctx, assetURL(rel.Tag, f.name), f.limit); err != nil {
-			return res, err
+			return nil, err
 		}
 	}
 	if err := release.Verify(u.PublicKey, sums, sig, name, archive); err != nil {
-		return res, err
+		return nil, err
 	}
 
-	stage, err := os.MkdirTemp(filepath.Dir(u.DaemonPath), ".update-")
+	dir, err := os.MkdirTemp(filepath.Dir(u.DaemonPath), stagePrefix)
 	if err != nil {
-		return res, fmt.Errorf("update: staging: %w", err)
+		return nil, fmt.Errorf("update: staging: %w", err)
 	}
-	defer os.RemoveAll(stage)
-	s := staging{newDir: filepath.Join(stage, "new"), oldDir: filepath.Join(stage, "old"), bins: u.binaries()}
-	for _, d := range []string{s.newDir, s.oldDir} {
+	st := u.staged(dir)
+	for _, d := range []string{st.s.newDir, st.s.oldDir} {
 		if err := os.Mkdir(d, 0o700); err != nil {
-			return res, fmt.Errorf("update: staging: %w", err)
+			st.Discard()
+			return nil, fmt.Errorf("update: staging: %w", err)
 		}
 	}
-	if err := release.Extract(runtime.GOOS, archive, s.newDir); err != nil {
-		return res, err
+	if err := release.Extract(runtime.GOOS, archive, st.s.newDir); err != nil {
+		st.Discard()
+		return nil, err
 	}
+	return st, nil
+}
 
-	if res.Parked, err = u.Parker.Park(ctx); err != nil {
-		return res, fmt.Errorf("update: parking sessions: %w", err)
-	}
-	ctx = context.WithoutCancel(ctx)
-	if err := s.install(); err != nil {
+// Commit swaps the staged binaries in, restarts the service and waits for the new version
+// to answer; otherwise it puts the old binaries back, restarts them and waits for the old
+// version to answer. Result.Outcome names the end state. It does not remove the stage.
+func (u *Updater) Commit(ctx context.Context, st *Staged, tag string) (Result, error) {
+	res := Result{From: u.Current}
+	s := &st.s
+	if err, rerr := s.install(); err != nil {
+		if rerr != nil {
+			res.Outcome = StateRollbackUnhealthy
+			return res, errors.Join(err, rerr)
+		}
+		res.Outcome = StateFailed
 		return res, err
 	}
 	if err := u.Service.Restart(u.ServiceName); err != nil {
-		if rerr := u.rollback(&s); rerr != nil {
-			return res, errors.Join(fmt.Errorf("update: service restart: %w", err), rerr)
-		}
-		return res, fmt.Errorf("update: service restart failed, previous version restored: %w", err)
+		return u.undo(ctx, s, res, fmt.Errorf("update: service restart failed, previous version restored: %w", err),
+			fmt.Errorf("update: service restart: %w", err))
 	}
-	v, ok := u.awaitHealthy(ctx, rel.Tag)
+	v, ok := u.awaitHealthy(ctx, tag)
 	if !ok {
-		if rerr := u.rollback(&s); rerr != nil {
-			return res, errors.Join(errNotHealthy, rerr)
-		}
-		return res, ErrRolledBack
+		return u.undo(ctx, s, res, ErrRolledBack, errNotHealthy)
 	}
-	res.To = v
+	res.To, res.Outcome = v, StateDone
 	return res, nil
+}
+
+// undo rolls back after a failed restart or health check: restored is the error when the
+// previous version came back (joined with ErrRollbackUnhealthy when it does not answer),
+// cause the error joined with the rollback failure when it could not be put back.
+func (u *Updater) undo(ctx context.Context, s *staging, res Result, restored, cause error) (Result, error) {
+	err := u.rollback(ctx, s)
+	switch {
+	case err == nil:
+		res.Outcome = StateRolledBack
+		return res, restored
+	case errors.Is(err, ErrRollbackUnhealthy):
+		res.Outcome = StateRollbackUnhealthy
+		return res, errors.Join(restored, err)
+	default:
+		res.Outcome = StateRollbackUnhealthy
+		return res, errors.Join(cause, err)
+	}
 }
 
 // binary is one installed file and its name inside the release archive.
 type binary struct{ target, name string }
 
 func (u *Updater) binaries() []binary {
-	exe := ""
+	return []binary{{u.DaemonPath, exeName(brand.DaemonBinary)}, {u.CLIPath, exeName(brand.CLIBinary)}}
+}
+
+// exeName is the file name of the binary name on this OS.
+func exeName(name string) string {
 	if runtime.GOOS == "windows" {
-		exe = ".exe"
+		return name + ".exe"
 	}
-	return []binary{{u.DaemonPath, brand.DaemonBinary + exe}, {u.CLIPath, brand.CLIBinary + exe}}
+	return name
 }
 
 // staging holds the verified new binaries (newDir) and, once swapped, the old ones (oldDir).
@@ -114,14 +181,15 @@ type staging struct {
 	bins           []binary
 }
 
-// install swaps every new binary in; if one fails, those already swapped are put back.
-func (s *staging) install() error {
+// install swaps every new binary in; if one fails, those already swapped are put back and
+// rerr reports a failure to put them back.
+func (s *staging) install() (err, rerr error) {
 	for i, b := range s.bins {
 		if err := swap(b.target, filepath.Join(s.newDir, b.name), filepath.Join(s.oldDir, b.name)); err != nil {
-			return errors.Join(fmt.Errorf("update: swapping %s: %w", b.name, err), s.restore(s.bins[:i]))
+			return fmt.Errorf("update: swapping %s: %w", b.name, err), s.restore(s.bins[:i])
 		}
 	}
-	return nil
+	return nil, nil
 }
 
 // restore swaps the old binaries back in.
@@ -142,13 +210,34 @@ func (s *staging) restore(bins []binary) error {
 func swap(target, staged, aside string) error {
 	keep := os.Link
 	if runtime.GOOS == "windows" {
-		keep = os.Rename
+		keep = rename
 	}
 	if err := keep(target, aside); err != nil {
 		return err
 	}
-	if err := os.Rename(staged, target); err != nil {
-		return errors.Join(err, os.Rename(aside, target))
+	if err := rename(staged, target); err != nil {
+		return errors.Join(err, rename(aside, target))
 	}
 	return nil
+}
+
+// rename is os.Rename, retried on Windows where an exiting process or a virus scanner can
+// hold the file open for a moment.
+func rename(from, to string) error {
+	attempts := 1
+	if runtime.GOOS == "windows" {
+		attempts = 5
+	}
+	return retry(attempts, 200*time.Millisecond, time.Sleep, func() error { return os.Rename(from, to) })
+}
+
+// retry calls fn up to attempts times, sleeping wait between calls, and returns the last
+// error.
+func retry(attempts int, wait time.Duration, sleep func(time.Duration), fn func() error) error {
+	err := fn()
+	for i := 1; i < attempts && err != nil; i++ {
+		sleep(wait)
+		err = fn()
+	}
+	return err
 }

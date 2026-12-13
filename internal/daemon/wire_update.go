@@ -36,8 +36,8 @@ func (noSessionsParker) Park(context.Context) (int, error) { return 0, nil }
 
 // initUpdate registers server.update.start on the router of the core module, the "update"
 // control command and the daily update check, whose state lives in the meta table and whose
-// finding server.status reports. The daemon file is the running executable; the CLI sits
-// beside it.
+// finding server.status reports. It logs the last update result and sweeps what an
+// interrupted update left behind. The daemon file is the running executable.
 func initUpdate(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	notifier, ok2 := Lookup[rpc.Notifier](d)
@@ -52,12 +52,36 @@ func initUpdate(d *Deps) error {
 	if err != nil {
 		return fmt.Errorf("daemon: the update module cannot find its executable: %w", err)
 	}
+	db, _ := Lookup[*sql.DB](d)
+	c := newUpdateControl(d, sm, exe, notifier, db, &http.Client{Timeout: downloadTimeout})
+	if err := Provide[status.UpdateSource](d, c); err != nil {
+		return err
+	}
+	now := c.Updater.Clock.Now()
+	update.LogLast(d.Layout.Run, now, d.Log)
+	update.Sweep(filepath.Dir(exe), d.Layout.Run, now, d.Log)
+	router.Register("server.update.start", c.ServerUpdateStart)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Run(ctx)
+	}()
+	d.OnStop(func() error { cancel(); <-done; return nil })
+	return HandleCtl(d, update.CtlCommand, c.Ctl)
+}
+
+// newUpdateControl builds the daemon's update Control: exe is the daemon file, the CLI sits
+// beside it, and a started update is always handed off to the detached supervisor
+// (Perform = Updater.Handoff), never applied in this process, which the restart kills. A
+// nil db keeps the check state in memory.
+func newUpdateControl(d *Deps, sm platform.ServiceManager, exe string, notifier rpc.Notifier, db *sql.DB, httpc *http.Client) *update.Control {
 	cliName := brand.CLIBinary
 	if runtime.GOOS == "windows" {
 		cliName += ".exe"
 	}
 	u := &update.Updater{
-		HTTP:        &http.Client{Timeout: downloadTimeout},
+		HTTP:        httpc,
 		PublicKey:   brand.ReleasePublicKey,
 		Current:     version.Version,
 		CLIPath:     filepath.Join(filepath.Dir(exe), cliName),
@@ -70,7 +94,9 @@ func initUpdate(d *Deps) error {
 			err := ctl.Call(ctx, d.Layout.Ctl, "status", nil, &rep)
 			return rep.Version, err
 		},
-		Clock: clock.Real{},
+		Clock:  clock.Real{},
+		RunDir: d.Layout.Run,
+		Ctl:    d.Layout.Ctl,
 	}
 	c := &update.Control{
 		Updater: u,
@@ -85,20 +111,10 @@ func initUpdate(d *Deps) error {
 		Notifier: notifier,
 		Sessions: func() int { return 0 },
 		Log:      d.Log,
+		Perform:  u.Handoff,
 	}
-	if db, ok := Lookup[*sql.DB](d); ok {
+	if db != nil {
 		c.State = update.NewMetaState(db)
 	}
-	if err := Provide[status.UpdateSource](d, c); err != nil {
-		return err
-	}
-	router.Register("server.update.start", c.ServerUpdateStart)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		c.Run(ctx)
-	}()
-	d.OnStop(func() error { cancel(); <-done; return nil })
-	return HandleCtl(d, update.CtlCommand, c.Ctl)
+	return c
 }

@@ -1,5 +1,6 @@
 // Package update finds, verifies and installs a newer release of the CLI and the daemon (F-05).
-// It logs nothing; callers report its errors.
+// The daemon hands an update off to a detached supervisor (Handoff, Supervise), which logs
+// its steps to the logger it is given; the rest reports errors to its callers.
 package update
 
 import (
@@ -33,8 +34,9 @@ type Release struct {
 	Tag string
 }
 
-// Updater updates the installed binaries in place. Every field is required. All network
-// access goes through HTTP, to brand.ReleaseAPIURL and brand.ReleaseDownloadURL only.
+// Updater updates the installed binaries in place. Every field but RunDir, Ctl and
+// HealthWindow is required. All network access goes through HTTP, to brand.ReleaseAPIURL
+// and brand.ReleaseDownloadURL only.
 type Updater struct {
 	HTTP        *http.Client
 	PublicKey   string // Base64 Ed25519 release key (brand.ReleasePublicKey); empty refuses
@@ -47,6 +49,12 @@ type Updater struct {
 	// Health asks the daemon on its control socket for the version it runs.
 	Health func(ctx context.Context) (version string, err error)
 	Clock  clock.Clock
+	// RunDir holds the hand-off files (Layout.Run); empty refuses Handoff.
+	RunDir string
+	// Ctl is the control endpoint the supervisor health-checks (Layout.Ctl).
+	Ctl string
+	// HealthWindow is how long a restarted daemon has to answer; 0 means 30 s.
+	HealthWindow time.Duration
 }
 
 // Latest returns the latest published release.

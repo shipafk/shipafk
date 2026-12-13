@@ -16,6 +16,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/platform"
+	"github.com/shipafk/shipafk/internal/update"
 	"github.com/shipafk/shipafk/internal/version"
 )
 
@@ -87,6 +88,9 @@ func ParseFlags(args []string) (Options, error) {
 
 // Main is the body of cmd/daemon; it returns the process exit code.
 func Main(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == update.SuperviseArg {
+		return superviseMain(args[1:], stderr)
+	}
 	opts, err := ParseFlags(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):

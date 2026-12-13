@@ -169,6 +169,9 @@ type FakeServiceManager struct {
 	specs   map[string]ServiceSpec
 	running map[string]bool
 	calls   []ServiceCall
+
+	detached []DetachSpec           // StartDetached calls, kept out of calls
+	onDetach func(DetachSpec) error // the StartDetached hook, nil runs nothing
 }
 
 // NewFakeServiceManager returns an empty fake.
