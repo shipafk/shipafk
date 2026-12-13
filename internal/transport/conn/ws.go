@@ -57,6 +57,10 @@ func Dial(ctx context.Context, url string, header http.Header) (*Socket, error) 
 	return newSocket(ws), nil
 }
 
+// NewSocket wraps a WebSocket the caller opened and already used for the text rounds of
+// the relay (PROTOCOL.md section 10); from here on it carries binary messages only.
+func NewSocket(ws *websocket.Conn) *Socket { return newSocket(ws) }
+
 // Close closes the socket at once, without a close handshake.
 func (s *Socket) Close() error { return s.ws.CloseNow() }
 

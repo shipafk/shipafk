@@ -21,6 +21,7 @@ import (
 
 const (
 	certPrefix  = "device-cert/1\x00" // PROTOCOL 2.4: signed bytes start with this
+	relayPrefix = "relay/1\x00"       // PROTOCOL 10.1: relay authentication signed bytes
 	certVersion = 0x01
 	certSize    = 305
 	signedEnd   = 241 // certificate bytes 0 to 240 are signed
@@ -119,6 +120,13 @@ func (s *Server) IssueCertificate(d Device) ([]byte, error) {
 	cert = append(cert, d.SignPublic...)
 	cert = append(cert, d.ProofPublic...)
 	return append(cert, ed25519.Sign(s.sign, signedBytes(cert))...), nil
+}
+
+// SignRelayNonce signs the relay/1 bytes of PROTOCOL.md 10.1: the prefix, then the 32 nonce
+// bytes a relay chose. It signs nothing else, so a relay never obtains a certificate or push
+// signature (RELAY-AUTH).
+func (s *Server) SignRelayNonce(nonce *[32]byte) []byte {
+	return ed25519.Sign(s.sign, append([]byte(relayPrefix), nonce[:]...))
 }
 
 // VerifyCertificate checks a 305-byte device certificate against the server signing key
