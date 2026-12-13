@@ -1,0 +1,148 @@
+# CI for the core repository: the SPEC 9 core definition of done, run on Linux, macOS and
+# Windows. WRITTEN BUT NOT ENABLED: no remote repository exists yet, so nothing here has
+# run. It starts running when the file reaches the default branch of the public core repo.
+#
+# Rules this file follows (checked by internal/ci, no network):
+#   - the Go lines of SPEC 9 run directly as steps, not through make: GNU make is absent on
+#     Windows and the gate is POSIX shell, so every step uses Git Bash (shell: bash);
+#   - every third-party action is pinned by its full commit SHA, the version in a comment;
+#   - read-only token, no secrets, no pull_request_target, one job timeout, stale runs cancel.
+#
+# Left out on purpose: the -tags=agent line (the Claude Code adapter arrives at M4) and
+# product/check --release (release check, M8). SPEC 9 lists both for later milestones.
+#
+# The product/ submodule is a relative URL in .gitmodules and its repository is public, so
+# the job token can clone it. The six-target cross-build runs on the Linux and macOS legs
+# only: it passes -o /dev/null, whose handling under Git Bash on Windows is unverified.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  gate:
+    name: gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # others: the two other OS targets that staticcheck also analyses from this runner.
+          - os: ubuntu-latest
+            others: darwin windows
+          - os: macos-latest
+            others: linux windows
+          - os: windows-latest
+            others: linux darwin
+    env:
+      # go test -race needs cgo; the cross-build lines switch it off for themselves.
+      CGO_ENABLED: "1"
+      # The toolchain named by go.mod may be downloaded.
+      GOTOOLCHAIN: auto
+      OTHER_GOOS: ${{ matrix.others }}
+    steps:
+      - name: Keep LF line endings on every runner
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Check out with the product submodule
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Require git 2.40 or newer
+        run: |
+          v="$(git --version)"
+          echo "$v"
+          ver="${v#git version }"
+          major="${ver%%.*}"
+          rest="${ver#*.}"
+          minor="${rest%%.*}"
+          if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 40 ]; }; then
+            echo "git 2.40 or newer is required, found: $v" >&2
+            exit 1
+          fi
+
+      - name: Require cgo for the race detector
+        run: |
+          go version
+          test "$(go env CGO_ENABLED)" = 1
+          cc="$(go env CC)"
+          command -v "$cc"
+
+      - name: Generated files are up to date (make product, run directly)
+        run: |
+          go run ./product/gen -repo core -out .
+          go run ./protocol/cmd/rpcgen -out internal/rpc/permissions_gen.go
+          generated="$(sed -n 's/^GENERATED = //p' Makefile)"
+          test -n "$generated"
+          git diff --exit-code -- $generated
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)"
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go build
+        run: go build ./...
+
+      - name: staticcheck on this runner
+        run: go tool staticcheck ./...
+
+      - name: staticcheck for the other two OS targets
+        run: |
+          sc="$(go tool -n staticcheck)"
+          for other in $OTHER_GOOS; do
+            GOOS="$other" CGO_ENABLED=0 "$sc" ./... || exit 1
+          done
+
+      - name: Unit tests with the race detector
+        run: go test -race -count=1 ./...
+
+      - name: Integration tests with the race detector
+        run: go test -race -count=1 -tags=integration ./test/...
+
+      - name: Protocol vectors
+        run: go run ./protocol/cmd/vectors --verify
+
+      - name: Protocol schema fixtures
+        run: go run ./protocol/cmd/schema --check-fixtures
+
+      - name: govulncheck
+        run: go tool govulncheck ./...
+
+      - name: Product schema and brand-literal check
+        run: go run ./product/check
+
+      - name: Cross-build of the binaries for all six targets (windows/arm64 builds only)
+        if: runner.os != 'Windows'
+        run: |
+          for os in linux darwin windows; do for arch in amd64 arm64; do GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -o /dev/null ./cmd/... || exit 1; done; done
+
+      - name: No leftover markers
+        run: |
+          ! git grep -nwE 'TO''DO|FIX''ME|XX''X|HA''CK' -- . ':!docs/' ':!*.md'

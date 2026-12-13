@@ -1,0 +1,66 @@
+# Contributor License Agreement check for the core repository (decision D-02: outside
+# contributions need a signed CLA; D-26: the core CLA also covers the product repository,
+# so only this repository has the workflow). It uses the CLA Assistant GitHub Action and
+# stores the signatures as a JSON file on a branch of this same repository.
+#
+# WRITTEN BUT NOT ENABLED. No remote repository exists yet. Before the owner turns it on:
+#   1. The signatures branch named in CLA_SIGNATURES_BRANCH must exist and must not be
+#      protected. The action creates the signatures file itself: never create it by hand.
+#   2. The document named in CLA_DOCUMENT_PATH must exist. It is a generated placeholder and
+#      the legal text is owed by the owner (open question Q-08, due at M8); this workflow
+#      holds no legal text of its own.
+#   3. This check is not a required check: do not add it to branch protection until the
+#      real CLA text exists.
+# Then push the file to the default branch of the public core repository.
+#
+# This is the only workflow that uses pull_request_target, because the action must run in
+# the base repository to comment on pull requests from forks and to write the signatures.
+# It never checks out code and runs no shell step, and internal/ci keeps it that way.
+# The only credential is the built-in GITHUB_TOKEN. Repository and owner names come from
+# the github context, not from this file.
+# No allowlist is set, so every contributor must sign. A bot exemption (the action reads
+# each entry as an unanchored pattern) needs an owner decision first.
+
+name: CLA Assistant
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions:
+  contents: read
+
+env:
+  CLA_DOCUMENT_PATH: CLA.md
+  CLA_SIGNATURES_BRANCH: cla-signatures
+  CLA_SIGNATURES_FILE: signatures/version1/cla.json
+
+# One run at a time per pull request: two runs would race on the same signatures file.
+concurrency:
+  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  cla:
+    name: CLA Assistant
+    # The sign and recheck comments below are the action's stock phrases (its README).
+    # If custom-pr-sign-comment is set later, change this condition to match.
+    if: github.event_name == 'pull_request_target' || (github.event.issue.pull_request && (github.event.comment.body == 'recheck' || github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: CLA Assistant
+        uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-signatures: ${{ env.CLA_SIGNATURES_FILE }}
+          path-to-document: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.event.repository.default_branch }}/${{ env.CLA_DOCUMENT_PATH }}
+          branch: ${{ env.CLA_SIGNATURES_BRANCH }}
