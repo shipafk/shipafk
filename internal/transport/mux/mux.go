@@ -66,11 +66,13 @@ type Grants interface {
 	Allow(kind, ref string) bool
 }
 
-// Config configures a Mux. A nil Grants admits no OPEN; a nil Logger discards.
+// Config configures a Mux. A nil Grants admits no OPEN; a nil Logger discards. Pacer turns
+// on the adaptive outstanding-DATA cap (pacer.go); the daemon's server side sets it.
 type Config struct {
 	Side   Side
 	Grants Grants
 	Logger *slog.Logger
+	Pacer  bool
 }
 
 // EventType says what Receive surfaced to the consumer.
@@ -103,6 +105,8 @@ type channel struct {
 	recvCredit int           // what this side still lets the peer send
 	unconsumed int           // received, not yet Consumed
 	unreturned int           // Consumed, not yet returned by a WINDOW
+	out        int           // DATA sent, not yet returned by a WINDOW (outstanding)
+	terminal   bool          // kind "terminal": interactive, never held back by the pacer
 	closing    bool          // Close called: CLOSE follows pending
 	closeSent  bool          // this side's direction is closed
 	peerClosed bool          // the peer's direction is closed
@@ -123,6 +127,9 @@ type Mux struct {
 	flight  int           // DATA payload bytes handed out and not yet Sent
 	heard   time.Time     // last frame received
 	ping    time.Time     // next PING is due at this time without a received frame
+	pending int           // outstanding bytes over all channels (pacer.go)
+	p       *pacer        // nil when Config.Pacer is off
+	paced   bool          // the pacer held DATA back since its state was last logged
 }
 
 // New returns the mux of one connection. Its keepalive silence starts now.
@@ -132,6 +139,9 @@ func New(cfg Config) *Mux {
 		l = slog.New(slog.DiscardHandler)
 	}
 	m := &Mux{side: cfg.Side, grants: cfg.Grants, log: l, chans: map[uint32]*channel{}}
+	if cfg.Pacer {
+		m.p = newPacer()
+	}
 	m.heard = time.Now()
 	m.ping = m.heard.Add(pingAfter)
 	return m
@@ -155,7 +165,7 @@ func (m *Mux) reset(ch uint32, reason string, typ byte) Event {
 	m.row(slog.LevelWarn, "reset", reason, typ, ch)
 	m.out = append(m.out, frame.Frame{Type: frame.TypeReset, Channel: ch})
 	if _, live := m.chans[ch]; live {
-		delete(m.chans, ch)
+		m.drop(ch)
 		return Event{Type: EventEnded, Channel: ch}
 	}
 	return Event{}
@@ -189,6 +199,10 @@ func (m *Mux) Receive(plaintext []byte) (Event, error) {
 			return Event{Type: EventControl, Payload: f.Payload}, nil
 		case frame.TypePing:
 			m.pongs++
+		case frame.TypePong:
+			if m.p != nil {
+				m.p.ponged(m.heard, m.credit())
+			}
 		}
 		return Event{}, nil
 	}
@@ -232,6 +246,7 @@ func (m *Mux) Receive(plaintext []byte) (Event, error) {
 		if c.closeSent || v == 0 {
 			return Event{}, nil
 		}
+		m.release(c, int(min(v, uint64(c.out))))
 		if c.sendCredit+v > math.MaxUint32 {
 			return m.reset(ch, "WINDOW raises the credit above 4294967295", typ), nil
 		}
@@ -243,11 +258,11 @@ func (m *Mux) Receive(plaintext []byte) (Event, error) {
 		}
 		c.peerClosed = true
 		if c.closeSent {
-			delete(m.chans, ch)
+			m.drop(ch)
 		}
 		return Event{Type: EventClosed, Channel: ch}, nil
 	default: // RESET: ends both directions, never answered
-		delete(m.chans, ch)
+		m.drop(ch)
 		return Event{Type: EventEnded, Channel: ch}, nil
 	}
 }
@@ -271,7 +286,7 @@ func (m *Mux) open(ch uint32, payload []byte, typ byte) Event {
 	if m.grants == nil || !m.grants.Allow(o.Kind, o.Ref) {
 		return m.reset(ch, "OPEN not granted", typ)
 	}
-	m.chans[ch] = &channel{sendCredit: initialCredit, recvCredit: initialCredit}
+	m.chans[ch] = &channel{sendCredit: initialCredit, recvCredit: initialCredit, terminal: o.Kind == "terminal"}
 	return Event{Type: EventOpened, Channel: ch, Kind: o.Kind, Ref: o.Ref}
 }
 
@@ -299,7 +314,7 @@ func (m *Mux) Open(kind, ref string) (uint32, error) {
 	ch := uint32(next)
 	m.ownHWM = ch
 	m.out = append(m.out, frame.Frame{Type: frame.TypeOpen, Channel: ch, Payload: p})
-	m.chans[ch] = &channel{sendCredit: initialCredit, recvCredit: initialCredit}
+	m.chans[ch] = &channel{sendCredit: initialCredit, recvCredit: initialCredit, terminal: kind == "terminal"}
 	return ch, nil
 }
 
@@ -379,7 +394,7 @@ func (m *Mux) Reset(ch uint32) error {
 	if _, err := m.live(ch); err != nil {
 		return err
 	}
-	delete(m.chans, ch)
+	m.drop(ch)
 	m.out = append(m.out, frame.Frame{Type: frame.TypeReset, Channel: ch})
 	return nil
 }
@@ -394,6 +409,10 @@ func (m *Mux) Next() (frame.Frame, bool) {
 		m.pongs--
 		return frame.Frame{Type: frame.TypePong}, true
 	}
+	if m.p != nil && m.p.probeDue(time.Now(), m.pending) {
+		m.p.probed(time.Now())
+		return frame.Frame{Type: frame.TypePing}, true
+	}
 	if len(m.out) > 0 {
 		f := m.out[0]
 		m.out[0] = frame.Frame{}
@@ -403,6 +422,9 @@ func (m *Mux) Next() (frame.Frame, bool) {
 		}
 		if f.Type == frame.TypeData {
 			m.outData -= len(f.Payload)
+		}
+		if f.Type == frame.TypePing && m.p != nil {
+			m.p.pinged(time.Now())
 		}
 		return f, true
 	}
@@ -421,7 +443,7 @@ func (m *Mux) Next() (frame.Frame, bool) {
 		c.recvCredit += int(binary.BigEndian.Uint32(f.Payload)) // the grant has left
 		return f, true
 	case m.canData(c):
-		n := min(len(c.pending), frame.MaxPayload, InFlightCap-m.flight, int(min(c.sendCredit, math.MaxInt32)))
+		n := min(len(c.pending), frame.MaxPayload, InFlightCap-m.flight, int(min(c.sendCredit, math.MaxInt32)), m.capRoom(c))
 		f := frame.Frame{Type: frame.TypeData, Channel: ch, Payload: c.pending[:n:n]}
 		c.pending = c.pending[n:]
 		if len(c.pending) == 0 {
@@ -429,18 +451,72 @@ func (m *Mux) Next() (frame.Frame, bool) {
 		}
 		c.sendCredit -= uint64(n)
 		m.flight += n
+		c.out += n
+		m.pending += n
+		if m.p != nil {
+			m.p.sinceProbe += n
+		}
 		return f, true
 	default: // CLOSE
 		c.closeSent = true
+		m.ended(c) // no WINDOW is read after this side's CLOSE
 		if c.peerClosed {
-			delete(m.chans, ch)
+			m.drop(ch)
 		}
 		return frame.Frame{Type: frame.TypeClose, Channel: ch}, true
 	}
 }
 
 func (m *Mux) canData(c *channel) bool {
-	return len(c.pending) > 0 && c.sendCredit > 0 && m.flight < InFlightCap
+	return len(c.pending) > 0 && c.sendCredit > 0 && m.flight < InFlightCap && m.capRoom(c) > 0
+}
+
+// capRoom is how many DATA bytes the pacer lets c send now. Below the limit it does not
+// cut. A terminal channel is interactive and never held back (its credit still bounds it),
+// so an echo never waits for a bulk channel's returns. At or above the limit any other
+// channel whose own outstanding bytes are under windowStep may still fill up to
+// windowStep, so every channel can make the peer owe it a WINDOW, which the peer sends only
+// once 65,536 bytes are unreturned. Only DATA is gated: WINDOW, CLOSE, RESET and channel-0
+// frames never consult it.
+func (m *Mux) capRoom(c *channel) int {
+	if m.p == nil || c.terminal || m.pending < m.p.limit {
+		return math.MaxInt
+	}
+	m.paced = true
+	m.p.capped = true
+	return max(windowStep-c.out, 0)
+}
+
+// credit is the credit window of the live channels, the ceiling of the pacer's limit.
+func (m *Mux) credit() int { return initialCredit * max(len(m.chans), 1) }
+
+// release accounts n outstanding bytes of c as returned.
+func (m *Mux) release(c *channel, n int) {
+	c.out -= n
+	m.pending -= n
+	if m.p == nil {
+		return
+	}
+	m.p.returned(time.Now(), n, m.pending, m.credit())
+}
+
+// ended runs when a channel's sending ends: once the pacer has held DATA back since the
+// last report it logs its state, numbers only.
+func (m *Mux) ended(c *channel) {
+	m.pending -= c.out // released, not delivered: no rate sample
+	c.out = 0
+	if m.p != nil && m.paced {
+		m.paced = false
+		m.log.Info("mux: pacer", "limit", m.p.limit, "min_rtt", m.p.minRTT, "rate_max_bps", int64(8*m.p.rateMax))
+	}
+}
+
+// drop ends channel ch: its outstanding bytes are released.
+func (m *Mux) drop(ch uint32) {
+	if c := m.chans[ch]; c != nil {
+		m.ended(c)
+	}
+	delete(m.chans, ch)
 }
 
 // pick returns the live channel with a sendable frame whose id follows the cursor in

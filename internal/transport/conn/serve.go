@@ -158,7 +158,7 @@ func serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig, reg *R
 		grants:    g,
 		reg:       reg,
 		log:       log,
-		mux:       mux.New(mux.Config{Side: mux.Server, Grants: g, Logger: log}),
+		mux:       mux.New(mux.Config{Side: mux.Server, Grants: g, Logger: log, Pacer: true}), // D-63
 		kick:      make(chan struct{}, 1),
 		slots:     make(chan struct{}, maxRequests),
 	}
