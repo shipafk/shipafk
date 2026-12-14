@@ -1,0 +1,17 @@
+# Local and editor files
+.DS_Store
+.claude/settings.local.json
+
+# Keys, certificates and credentials must never be committed
+*.key
+*.pem
+*.p8
+*.p12
+*.jks
+*.keystore
+*.mobileprovision
+.env
+.env.*
+google-services.json
+GoogleService-Info.plist
+release-key*/
