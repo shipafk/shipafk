@@ -123,6 +123,9 @@ jobs:
       - name: Unit tests with the race detector
         run: go test -race -count=1 ./...
 
+      - name: Unit tests again through the skip check (SPEC 9: no skipped test)
+        run: go test -race -count=1 ./... -json | go run ./tools/noskip
+
       - name: Integration tests with the race detector
         run: go test -race -count=1 -tags=integration ./test/...
 
