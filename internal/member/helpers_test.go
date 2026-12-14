@@ -303,6 +303,35 @@ func drain(sc *conn.Secure, d time.Duration) chan received {
 	return out
 }
 
+// drainN is drain that also ends as soon as n channel-0 messages have arrived: a test that
+// counts events sent to a device it does not close first must not close the connection
+// while the last event is still in flight (event delivery to admins is asynchronous).
+func drainN(sc *conn.Secure, n int, d time.Duration) chan received {
+	out := make(chan received, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), d)
+		defer cancel()
+		var got received
+		for len(got.msgs) < n {
+			pt, err := sc.ReadFrame(ctx)
+			if err != nil {
+				got.stillOpen = ctx.Err() != nil
+				break
+			}
+			fr, err := frame.Decode(pt)
+			if err != nil || fr.Type != frame.TypeData || fr.Channel != 0 {
+				continue
+			}
+			var m msg
+			if json.Unmarshal(fr.Payload, &m) == nil {
+				got.msgs = append(got.msgs, m)
+			}
+		}
+		out <- got
+	}()
+	return out
+}
+
 func recv[T any](t *testing.T, ch chan T, what string) T {
 	t.Helper()
 	select {

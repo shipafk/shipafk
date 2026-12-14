@@ -38,8 +38,8 @@ func TestF06_A5_revokeSendsDeviceRevokedThenClosesDeterministically(t *testing.T
 	admin := r.device(owner, "")
 	ac := r.dial(admin)
 	r.online(1, "the admin device")
-	adminGot := drain(ac, time.Minute)
 	const rounds = 50
+	adminGot := drainN(ac, rounds, time.Minute)
 	for i := range rounds {
 		d := r.device(owner, "")
 		sc := r.dial(d)
@@ -63,8 +63,8 @@ func TestF06_A5_revokeSendsDeviceRevokedThenClosesDeterministically(t *testing.T
 			t.Fatalf("round %d: the revoked device received %d messages, want only device.revoked before the close", i, len(res.msgs))
 		}
 	}
+	res := recv(t, adminGot, "the admin device to receive every device.revoked event")
 	_ = ac.Close()
-	res := recv(t, adminGot, "the admin connection to end")
 	if len(res.msgs) != rounds {
 		t.Fatalf("the admin device received %d messages, want %d device.revoked events", len(res.msgs), rounds)
 	}
@@ -113,7 +113,7 @@ func TestF06_A5_revokeUnknownOrAlreadyRevokedDenied(t *testing.T) {
 	admin := r.device(owner, "")
 	ac := r.dial(admin)
 	r.online(1, "the admin device")
-	adminGot := drain(ac, time.Minute)
+	adminGot := drainN(ac, 2, time.Minute)
 
 	wantDenied(t, r.revoke(r.ids.ULID(), owner), "unknown device")
 
@@ -133,11 +133,20 @@ func TestF06_A5_revokeUnknownOrAlreadyRevokedDenied(t *testing.T) {
 	if got := r.push.deleted(); len(got) != 1 {
 		t.Errorf("PushRegistrar.Delete called %d times, want once (only the first, successful Revoke)", len(got))
 	}
-	_ = ac.Close()
-	res := recv(t, adminGot, "the admin connection to end")
-	if len(res.msgs) != 1 {
-		t.Errorf("the admin device received %d events, want 1 (only the successful Revoke sends device.revoked)", len(res.msgs))
+	// A second successful Revoke is the barrier: events reach the admin in order, so once its
+	// device.revoked has arrived, nothing the two refused calls could have sent is still in
+	// flight (closing the connection right after the calls would race the delivery).
+	d2 := r.device(owner, "")
+	if err := r.revoke(d2.id, owner); err != nil {
+		t.Fatalf("barrier Revoke: %v", err)
 	}
+	res := recv(t, adminGot, "the admin device to receive both device.revoked events")
+	_ = ac.Close()
+	if len(res.msgs) != 2 {
+		t.Fatalf("the admin device received %d events, want 2 (only the two successful Revokes send device.revoked)", len(res.msgs))
+	}
+	checkRevoked(t, res.msgs[0], d.id, owner, "Asha", "first event to the admin")
+	checkRevoked(t, res.msgs[1], d2.id, owner, "Asha", "second event to the admin")
 	r.log.AssertNoSecrets(t)
 }
 
