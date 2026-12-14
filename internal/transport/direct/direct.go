@@ -25,6 +25,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/transport/conn"
+	"github.com/shipafk/shipafk/internal/transport/pace"
 )
 
 // MaxPending is the pre-handshake cap: connections accepted but not yet handed to Serve.
@@ -166,7 +167,7 @@ func (s *Server) Start() error {
 		}
 		return fmt.Errorf("direct: listen on %s: %w", s.addr, err)
 	}
-	var l net.Listener = &limitListener{Listener: ln}
+	var l net.Listener = &limitListener{Listener: ln, log: s.cfg.Logger}
 	if s.tlsCfg != nil {
 		l = tls.NewListener(l, s.tlsCfg)
 	}
@@ -259,9 +260,11 @@ func (s *Server) Close() error {
 }
 
 // limitListener refuses a connection at once while MaxPending accepted connections are not
-// yet handed to Serve (TLS handshake and upgrade request still running).
+// yet handed to Serve (TLS handshake and upgrade request still running), and paces every
+// connection it keeps (D-62).
 type limitListener struct {
 	net.Listener
+	log     *slog.Logger
 	pending atomic.Int32
 }
 
@@ -276,7 +279,7 @@ func (l *limitListener) Accept() (net.Conn, error) {
 			_ = c.Close()
 			continue
 		}
-		return &pendingConn{Conn: c, l: l}, nil
+		return &pendingConn{Conn: pace.Wrap(c, l.log), l: l}, nil
 	}
 }
 
@@ -288,6 +291,9 @@ type pendingConn struct {
 }
 
 func (c *pendingConn) release() { c.once.Do(func() { c.l.pending.Add(-1) }) }
+
+// NetConn is the accepted connection, as tls.Conn has it (pace unwraps both).
+func (c *pendingConn) NetConn() net.Conn { return c.Conn }
 
 func (c *pendingConn) Close() error {
 	c.release()

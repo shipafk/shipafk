@@ -37,6 +37,7 @@ import (
 	"github.com/shipafk/shipafk/internal/testkit"
 	"github.com/shipafk/shipafk/internal/transport/client"
 	"github.com/shipafk/shipafk/internal/transport/conn"
+	"github.com/shipafk/shipafk/internal/transport/pace"
 	"github.com/shipafk/shipafk/internal/transport/relay"
 )
 
@@ -266,7 +267,7 @@ func (r *Rig) attach(d *daemon.Deps, listen bool) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	var served sync.WaitGroup
-	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	hs := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		served.Add(1)
 		defer served.Done()
 		sock, err := conn.Accept(w, req)
@@ -275,6 +276,8 @@ func (r *Rig) attach(d *daemon.Deps, listen bool) error {
 		}
 		_ = reg.Serve(ctx, sock, conn.LinkDirect, cfg)
 	}))
+	hs.Listener = paceListener(hs.Listener, d.Log) // the production pacing of the direct listener (D-62)
+	hs.Start()
 	r.URL = "ws" + strings.TrimPrefix(hs.URL, "http")
 	d.OnStop(func() error {
 		cancel()
@@ -284,6 +287,10 @@ func (r *Rig) attach(d *daemon.Deps, listen bool) error {
 	})
 	return nil
 }
+
+// paceListener is pace.Listener; a variable so the harness self-test can watch the sockets
+// the rig listener accepts.
+var paceListener = pace.Listener
 
 // track hands c to Stop.
 func (r *Rig) track(c *client.Client) {

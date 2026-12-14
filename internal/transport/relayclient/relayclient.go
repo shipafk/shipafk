@@ -24,6 +24,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/transport/conn"
+	"github.com/shipafk/shipafk/internal/transport/pace"
 )
 
 // Reconnect backoff of the control socket: the n-th retry since the last stable socket waits
@@ -66,6 +67,22 @@ var httpClient = func() *http.Client {
 	return &http.Client{Transport: t}
 }()
 
+// pacedHTTP is httpClient with every dialed socket paced (D-62) before the TLS handshake:
+// the daemon serves the client pipes it accepts on these sockets. Relay sockets dialed by
+// the Go client through Dial stay unpaced.
+func pacedHTTP(log *slog.Logger) *http.Client {
+	t := httpClient.Transport.(*http.Transport).Clone()
+	dial := t.DialContext
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return pace.Wrap(c, log), nil
+	}
+	return &http.Client{Transport: t}
+}
+
 // CheckURL accepts wss:// URLs, and ws:// URLs whose host is a loopback IP address (tests).
 func CheckURL(raw string) error {
 	u, err := url.Parse(raw)
@@ -86,10 +103,14 @@ func CheckURL(raw string) error {
 // Dial opens a WebSocket to a relay URL that passes CheckURL. A failure is errDial or
 // errURL, with the cause kept for errors.Is and errors.As but not in the text.
 func Dial(ctx context.Context, raw string) (*websocket.Conn, error) {
+	return dial(ctx, raw, httpClient)
+}
+
+func dial(ctx context.Context, raw string, hc *http.Client) (*websocket.Conn, error) {
 	if err := CheckURL(raw); err != nil {
 		return nil, err
 	}
-	ws, _, err := websocket.Dial(ctx, raw, &websocket.DialOptions{HTTPClient: httpClient})
+	ws, _, err := websocket.Dial(ctx, raw, &websocket.DialOptions{HTTPClient: hc})
 	if err != nil {
 		return nil, dialError{err}
 	}
@@ -127,6 +148,7 @@ type Client struct {
 	clk    clock.Clock
 	jitter *rand.Rand
 	log    *slog.Logger
+	http   *http.Client  // pacedHTTP: control and accept sockets
 	slots  chan struct{} // accept rounds in flight
 }
 
@@ -149,6 +171,7 @@ func New(cfg Config) (*Client, error) {
 	if c.log == nil {
 		c.log = slog.Default()
 	}
+	c.http = pacedHTTP(c.log)
 	return c, nil
 }
 
@@ -271,7 +294,7 @@ func (c *Client) accept(ctx context.Context, id string) {
 func (c *Client) round(ctx context.Context, u string) (*websocket.Conn, error) {
 	rctx, stop := c.deadline(ctx, roundTimeout)
 	defer stop()
-	ws, err := Dial(rctx, u)
+	ws, err := dial(rctx, u, c.http)
 	if err != nil {
 		return nil, err
 	}
