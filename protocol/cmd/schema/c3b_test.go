@@ -34,6 +34,8 @@ member.list admin never server
 member.invite admin never server
 member.update admin never server
 member.remove admin never server
+member.profile.get viewer never server
+member.profile.set member never server
 notify.settings.get viewer never server
 notify.settings.set viewer never server
 audit.list admin never server
@@ -378,8 +380,9 @@ func c3bMethodField(e c3bEntry, key string) string {
 
 // ---- tests ----
 
-// The table itself: 117 methods in 22 namespaces, no name twice (116 plus the
-// S13 GitHub repository list; terminal.list is server scope since S13).
+// The table itself: 119 methods in 22 namespaces, no name twice (116 plus the
+// S13 GitHub repository list and the two member profile methods; terminal.list is
+// server scope since S13).
 func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 	rows := c3bRows(t)
 	seen := map[string]bool{}
@@ -391,8 +394,8 @@ func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 		seen[r.name] = true
 		ns[c3bFile(r.name)] = true
 	}
-	if len(rows) != 117 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
-		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 117, 22, 12, 19",
+	if len(rows) != 119 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
+		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 119, 22, 12, 19",
 			len(rows), len(ns), len(c3bEvents), len(c3bKinds))
 	}
 }
@@ -417,7 +420,7 @@ func TestF02_M0_c3b_schema_files(t *testing.T) {
 	c3bDiff(t, "schema files", got, want)
 }
 
-// Rule 1: the set of method names is the 117 rows.
+// Rule 1: the set of method names is the 119 rows.
 func TestF02_M0_c3b_method_set(t *testing.T) {
 	tr := c3bLoad(t)
 	var want []string

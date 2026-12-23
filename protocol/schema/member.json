@@ -15,6 +15,20 @@
       "required": ["id", "display_name", "role", "devices", "git_name", "git_email", "created_at", "project_ids"],
       "additionalProperties": false,
       "description": "A member as the member list shows it; project_ids are the projects a member or viewer may open."
+    },
+    "git_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^<>\\x00-\\x1f\\x7f-\\x9f]+$",
+      "description": "The author name of a member's commits: 1 to 128 characters, no control characters or angle brackets."
+    },
+    "git_email": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 254,
+      "pattern": "^[^@\\s]+@[^@\\s]+$",
+      "description": "The author email of a member's commits: 3 to 254 characters, one @ and no spaces."
     }
   },
   "methods": {
@@ -81,6 +95,37 @@
         "additionalProperties": false
       },
       "result": {"type": "object", "additionalProperties": false}
+    },
+    "member.profile.get": {
+      "description": "The caller's own git name and email; null until set.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"git_name": {"type": ["string", "null"]}, "git_email": {"type": ["string", "null"]}},
+        "required": ["git_name", "git_email"],
+        "additionalProperties": false
+      }
+    },
+    "member.profile.set": {
+      "description": "Set the caller's own git name and email.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"git_name": {"$ref": "#/$defs/git_name"}, "git_email": {"$ref": "#/$defs/git_email"}},
+        "required": ["git_name", "git_email"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"git_name": {"type": "string"}, "git_email": {"type": "string"}},
+        "required": ["git_name", "git_email"],
+        "additionalProperties": false
+      }
     }
   }
 }

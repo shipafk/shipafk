@@ -16,7 +16,7 @@ import (
 // adopted as TERMINAL-LIST, FS-LIST-FRAME, FS-RESUME and GITHUB-PICKER, and the
 // PROTOCOL.md section 8 reword of APPS-SEC8. Black box: documents are checked
 // through jsonschema.Set.Validate and the files of protocol/fixtures; the
-// method table counts and metadata are in c3b_test.go (117 methods).
+// method table counts and metadata are in c3b_test.go (119 methods).
 //
 // Naming: the slice has no numbered acceptance criteria, so a test is named
 // after the feature that owns the amendment (F-09 terminal, F-10 projects,
