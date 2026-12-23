@@ -19,6 +19,7 @@ type Command struct {
 	Name    string
 	Summary string
 	Run     func(args []string, stdout, stderr io.Writer) int
+	Hidden  bool // left out of the usage text; it still runs
 }
 
 // App is a subcommand dispatcher with no third-party parser.
@@ -67,6 +68,7 @@ func (a *App) Run(args []string, stdout, stderr io.Writer) int {
 
 func (a *App) usage(w io.Writer) {
 	cmds := slices.SortedFunc(slices.Values(a.cmds), func(x, y Command) int { return strings.Compare(x.Name, y.Name) })
+	cmds = slices.DeleteFunc(cmds, func(c Command) bool { return c.Hidden })
 	width := 0
 	for _, c := range cmds {
 		width = max(width, len(c.Name))

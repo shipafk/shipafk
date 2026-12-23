@@ -48,9 +48,9 @@ var methodRows = []methodRow{
 	{"S61", "", []string{"fs.delete", "fs.mkdir", "fs.rename", "fs.write", "fs.write.begin"}},
 	{"S63a", "", []string{"fs.upload.begin"}},
 	{"S63b", "", []string{"fs.download.begin"}},
+	{"S1-M14", "", []string{"agent.auth.login.start", "agent.auth.status"}},
 
 	// Deferred to M4 (core B: agent sign-in, sessions, approvals, git, landing, GitHub).
-	{"F-12", "M4", []string{"agent.auth.login.start", "agent.auth.status"}},
 	{"F-13", "M4", []string{"session.end", "session.get", "session.interrupt", "session.list", "session.prompt", "session.rename", "session.resume", "session.start"}},
 	{"F-14", "M4", []string{"session.attach.begin", "session.event.blob", "session.events"}},
 	{"F-15", "M4", []string{"approval.decide"}},

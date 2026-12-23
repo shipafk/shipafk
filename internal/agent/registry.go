@@ -3,6 +3,8 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 )
 
@@ -28,6 +30,13 @@ func Register(a AgentAdapter) error {
 	}
 	adapters[id] = a
 	return nil
+}
+
+// IDs returns the ids of the registered adapters, sorted.
+func IDs() []string {
+	mu.RLock()
+	defer mu.RUnlock()
+	return slices.Sorted(maps.Keys(adapters))
 }
 
 // Lookup returns the adapter registered under id. Nothing is registered until an adapter
