@@ -1,9 +1,13 @@
 package daemon
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
+	"strings"
+	"time"
+	"unicode"
 
 	"github.com/shipafk/shipafk/internal/agentauth"
 	"github.com/shipafk/shipafk/internal/clock"
@@ -19,9 +23,14 @@ import (
 
 func init() { Register(Module{Name: "session", Order: OrderSession, Init: initSession}) }
 
+// sweepTimeout bounds the repair of the worktree records at the start.
+const sweepTimeout = 30 * time.Second
+
 // initSession builds the worktree and session services, registers the session methods on
-// the core router behind the sessions switch and provides both services. It starts and
-// resumes nothing. The session_id scope resolver is the one the terminal module sets.
+// the core router behind the sessions switch and provides both services. With the switch on
+// it also starts the overlap watcher and, in the background, the sweep of worktree records.
+// It starts and resumes no session. The session_id scope resolver is the one the terminal
+// module sets.
 func initSession(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
@@ -59,6 +68,69 @@ func initSession(d *Deps) error {
 	}
 	// Stops run in reverse, so the sessions end before the terminals they run in.
 	d.OnStop(svc.Close)
-	svc.Register(router)
+	svc.Register(router, baseCheck(runner))
+	if features.On(feature.Sessions) {
+		if err := startWorktreeWork(d, svc, trees, features, clk); err != nil {
+			return err
+		}
+	}
 	return errors.Join(Provide(d, svc), Provide(d, trees))
+}
+
+// startWorktreeWork connects the overlap watcher to the sessions and sweeps the worktree
+// records. The sweep runs in the background: the daemon must answer soon after its start.
+// Both are stopped before the sessions.
+func startWorktreeWork(d *Deps, svc *session.Service, trees *worktree.Service, features *feature.Set, clk clock.Clock) error {
+	watcher, err := worktree.NewWatcher(worktree.WatcherConfig{
+		Service: trees, Sessions: svc.Watched, OnChange: svc.OverlapsChanged,
+		Features: features, Clock: clk, Logger: d.Log,
+	})
+	if err != nil {
+		return err
+	}
+	d.OnStop(watcher.Close)
+	svc.TouchOnEdit(watcher.Touch)
+	watcher.Start(context.Background())
+
+	ctx, cancel := context.WithTimeout(context.Background(), sweepTimeout)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := trees.Sweep(ctx); err != nil && !errors.Is(ctx.Err(), context.Canceled) {
+			d.Log.Warn("worktree records not swept", "error", err)
+		}
+	}()
+	d.OnStop(func() error {
+		cancel()
+		<-done
+		return nil
+	})
+	return nil
+}
+
+// baseCheck refuses a base that names no commit of the repository, as the worktree service
+// does when it creates the worktree, but before a session exists.
+func baseCheck(runner *git.Runner) session.BaseCheck {
+	refuse := func(code, message string) error {
+		return &rpc.Error{Code: -32000, DataCode: code, Message: message}
+	}
+	return func(ctx context.Context, dir, base string) error {
+		if !strings.ContainsFunc(base, unicode.IsControl) {
+			_, err := runner.RevParse(ctx, dir, "--verify", "--quiet", "--end-of-options", base+"^{commit}")
+			if err == nil {
+				return nil
+			}
+			if _, said := errors.AsType[*git.Error](err); !said {
+				return err
+			}
+		}
+		res, err := runner.Run(ctx, git.Cmd{Dir: dir, Sub: "rev-list", Args: []string{"--max-count=1", "--all"}, ReadOnly: true})
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(string(res.Stdout)) == "" {
+			return refuse("failed_precondition", "This project has no commits yet. Make a first commit, then start a session.")
+		}
+		return refuse("invalid_argument", "The base branch was not found in this project.")
+	}
 }
