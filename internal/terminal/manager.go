@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -180,6 +181,9 @@ func (m *Manager) Open(ctx context.Context, c Caller, req OpenRequest) (Info, er
 		if env, err = m.env.Env(ctx, c.MemberID, req.Kind); err != nil {
 			return Info{}, fmt.Errorf("terminal: member environment: %w", err)
 		}
+	}
+	if len(req.Env) > 0 {
+		env = append(slices.Clone(env), req.Env...)
 	}
 	proc, err := m.spawner.Start(context.WithoutCancel(ctx), SpawnSpec{
 		Kind: req.Kind, Shell: shell, Argv: req.Argv, Cwd: req.Cwd, Env: env, Cols: req.Cols, Rows: req.Rows,
