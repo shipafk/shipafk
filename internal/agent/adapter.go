@@ -93,6 +93,7 @@ type Event struct {
 type Suggestion struct {
 	Label string
 	Index int
+	Raw   json.RawMessage `json:"-"` // the agent's own object, sent back unchanged when picked; never sent to a client
 }
 
 // ApprovalRequest is a tool call waiting for a member's decision.
