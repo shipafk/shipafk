@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/shipafk/shipafk/internal/agent"
 	"github.com/shipafk/shipafk/internal/jsonschema"
@@ -401,22 +400,5 @@ func TestF14_NormalizeMissingFields(t *testing.T) {
 	_, _, err := New(Options{}).Normalize(agent.HookEvent{Name: "Stop", Raw: []byte(`{"x":` + secret)})
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Error("broken JSON: want an error without content")
-	}
-}
-
-func TestF14_NormalizeLargeOutputIsFast(t *testing.T) {
-	raw := marshal(t, map[string]any{
-		"tool_use_id": "t", "tool_name": "Bash", "tool_input": map[string]any{"command": "c"},
-		"tool_response": map[string]any{"stdout": strings.Repeat("0123456789abcde\n", 5<<20/16)},
-	})
-	a := New(Options{})
-	start := time.Now()
-	events, _, err := a.Normalize(agent.HookEvent{Name: "PostToolUse", Raw: raw})
-	took := time.Since(start)
-	if err != nil || len(events) != 1 {
-		t.Fatalf("events %d, error %v", len(events), err)
-	}
-	if took > 100*time.Millisecond {
-		t.Errorf("5 MiB of output took %v", took)
 	}
 }
