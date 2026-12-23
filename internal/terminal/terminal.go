@@ -83,8 +83,9 @@ type Resolved struct {
 }
 
 // SpawnSpec is what the manager asks a Spawner to start. Shell is set for kind shell;
-// Argv holds the command of every other kind. Env is only the extra environment from the
-// EnvProvider: the spawner adds TERM, COLORTERM and the filtered daemon environment.
+// Argv holds the command of every other kind. Env is the extra environment from the
+// EnvProvider, followed by OpenRequest.Env: the spawner adds TERM, COLORTERM and the
+// filtered daemon environment.
 type SpawnSpec struct {
 	Kind       Kind
 	Shell      Resolved
@@ -164,6 +165,10 @@ type OpenRequest struct {
 	Argv       []string
 	Cwd        string
 	Cols, Rows int
+	// Env is extra "KEY=value" entries for this terminal only, added after the
+	// EnvProvider's, so a later entry of the same name wins. It is never set from a client
+	// request, never logged or stored.
+	Env []string
 }
 
 // AttachRequest attaches a device. Replay asks for the scrollback first.
