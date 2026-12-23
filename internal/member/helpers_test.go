@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/identity"
@@ -170,7 +171,7 @@ func newRig(t *testing.T) *rig {
 	r.devs = &rigDevices{db: db, holds: map[string]hold{}}
 	r.reg = conn.NewRegistry(r.log.Logger())
 	r.svc = New(Config{DB: db, Notifier: r.reg, Clock: clk, Logger: r.log.Logger(), Conns: r.reg,
-		Push: func() (PushRegistrar, bool) { return r.push, true }})
+		Push: func() (PushRegistrar, bool) { return r.push, true }, Audit: audit.New(db, clk)})
 
 	nr, err := noise.NewResponder(noise.ResponderConfig{Static: r.server, ServerID: r.serverID, Devices: r.devs, Tokens: noTokens{}, Clock: clk})
 	if err != nil {

@@ -83,7 +83,7 @@ func startMembers(t *testing.T) (*pairRig, *fakePush) {
 	useMasterKey(t, newMasterKey(t))
 	l := coreLayout(t.TempDir())
 	r := &coreRun{t: t, l: l, served: make(chan error, 64)}
-	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), memberModule(t), pm, r.listener()})
+	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), auditModule(t), memberModule(t), pm, r.listener()})
 	var once sync.Once
 	var stopErr error
 	r.stop = func() error {

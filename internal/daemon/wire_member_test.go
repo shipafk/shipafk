@@ -35,16 +35,17 @@ import (
 // tests rely on, besides the S27b core contract described in wire_core_test.go:
 //
 //   - exactly one module is registered at daemon.OrderMember (wire_member.go). Started
-//     with the core module it provides the noise.PairTokens service the core handshake
-//     looks up at call time, so tokens from internal/invite open pairing connections, and
-//     it registers pair.complete on the router;
+//     with the core and audit modules it provides the noise.PairTokens service the core
+//     handshake looks up at call time, so tokens from internal/invite open pairing
+//     connections, and it registers pair.complete on the router;
 //   - the app side is the Go reference client (internal/transport/client) holding a real
 //     pair token; once pair.complete succeeds the same connection is the new device's.
 //
 // PAIR-EDGES (adopted): display_name defaults to the device name; a second owner, in
 // sequence or in a race, is failed_precondition; re-pairing with a revoked Noise key is
 // invalid_argument; limits are resource_exhausted counted on active rows (25 members, 10
-// devices per member); last_seen_at is set at accept; M3 writes no audit rows.
+// devices per member); last_seen_at is set at accept; each successful pairing writes one
+// device.pair audit row, a refused one writes none.
 
 const pairComplete = "pair.complete"
 
@@ -63,8 +64,14 @@ func memberModule(t *testing.T) daemon.Module {
 	return found[0]
 }
 
-// pairRig is a started daemon (core, member module, loopback listener) plus an invite
-// service on the same database for minting real pairing tokens.
+// auditModule is the one module wire_audit.go registers; the member module needs its recorder.
+func auditModule(t *testing.T) daemon.Module {
+	t.Helper()
+	return moduleAt(t, daemon.OrderAudit, "the audit module of wire_audit.go")
+}
+
+// pairRig is a started daemon (core, audit and member modules, loopback listener) plus an
+// invite service on the same database for minting real pairing tokens.
 type pairRig struct {
 	*coreRun
 	invites *invite.Service
@@ -77,7 +84,7 @@ func startPairing(t *testing.T) *pairRig {
 	useMasterKey(t, newMasterKey(t))
 	l := coreLayout(t.TempDir())
 	r := &coreRun{t: t, l: l, served: make(chan error, 64)}
-	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), memberModule(t), r.listener()})
+	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), auditModule(t), memberModule(t), r.listener()})
 	var once sync.Once
 	var stopErr error
 	r.stop = func() error {
@@ -379,8 +386,8 @@ func TestF06_B_ownerInvitePairCompleteCreatesOwnerMemberAndDevice(t *testing.T) 
 	if !bytes.Equal(sign, mustB64(t, a.sign)) || !bytes.Equal(proof, mustB64(t, a.proof)) {
 		t.Error("devices.sign_pubkey or proof_pubkey is not the SPKI DER from the params")
 	}
-	if got, want := r.counts(t), (rowCounts{members: 1, devices: 1}); got != want {
-		t.Errorf("rows after the owner pairing %+v, want %+v (no project_access, no audit rows in M3)", got, want)
+	if got, want := r.counts(t), (rowCounts{members: 1, devices: 1, audit: 1}); got != want {
+		t.Errorf("rows after the owner pairing %+v, want %+v (no project_access, one device.pair audit row)", got, want)
 	}
 	if n := r.count(t, `SELECT count(*) FROM invites WHERE kind = 'owner' AND used_at IS NULL`); n != 0 {
 		t.Errorf("%d unused owner invites after pairing, want 0", n)
@@ -665,7 +672,7 @@ func TestF06_B_ownerUniquenessUnderRace(t *testing.T) {
 	if ok != 1 {
 		t.Errorf("%d racing owner pairings succeeded, want exactly 1", ok)
 	}
-	if got, want := r.counts(t), (rowCounts{members: 1, devices: 1}); got != want {
+	if got, want := r.counts(t), (rowCounts{members: 1, devices: 1, audit: 1}); got != want {
 		t.Errorf("rows after the race %+v, want %+v", got, want)
 	}
 }
@@ -683,7 +690,7 @@ func TestF06_B_concurrentPairCompleteOnOneConnectionCreatesOneDevice(t *testing.
 	if ok != 1 {
 		t.Errorf("%d concurrent pair.complete calls on one pairing connection succeeded, want exactly 1", ok)
 	}
-	if got, want := r.counts(t), (rowCounts{members: 2, devices: 2}); got != want {
+	if got, want := r.counts(t), (rowCounts{members: 2, devices: 2, audit: 2}); got != want {
 		t.Errorf("rows after concurrent pair.complete %+v, want %+v", got, want)
 	}
 	if n := r.count(t, `SELECT count(*) FROM devices WHERE noise_pubkey = ?`, a.key.Public); n != 1 {

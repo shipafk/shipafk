@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
@@ -30,10 +31,14 @@ func initMember(d *Deps) error {
 	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 		return errors.New("daemon: the member module needs the services of the core module")
 	}
+	rec, ok := Lookup[audit.Recorder](d)
+	if !ok || rec == nil {
+		return errors.New("daemon: the member module needs the audit recorder")
+	}
 	clk := clock.Real{}
 	invites := invite.New(invite.Config{DB: db, Clock: clk, Logger: d.Log})
 	svc := member.New(member.Config{
-		DB: db, Server: srv, Notifier: n, Clock: clk, Logger: d.Log, Invites: invites, Conns: reg,
+		DB: db, Server: srv, Notifier: n, Clock: clk, Logger: d.Log, Invites: invites, Conns: reg, Audit: rec,
 		Push: func() (member.PushRegistrar, bool) { return Lookup[member.PushRegistrar](d) },
 		Link: func(token string) (string, error) { return pairingURI(d, db, srv, token) },
 	})

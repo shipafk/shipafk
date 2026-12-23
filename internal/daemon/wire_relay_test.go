@@ -76,7 +76,7 @@ func TestF03_A1_pairedDeviceHelloThroughRelayDaemonNoListener(t *testing.T) {
 	}
 
 	stop := sync.OnceValue(startDaemon(t, coreOpts(l), []daemon.Module{
-		coreModule(t), memberModule(t),
+		coreModule(t), auditModule(t), memberModule(t),
 		moduleAt(t, daemon.OrderCtl, "the ctl module of wire_ctl.go"),
 		moduleAt(t, daemon.OrderPair, "the pair module of wire_pair.go"),
 		moduleAt(t, daemon.OrderRelay, "the relay module of wire_relay.go"),

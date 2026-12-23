@@ -176,7 +176,7 @@ func (r *Rig) ScanSecrets(t testkit.Reporter) {
 // module: it captures the core services and, in direct mode, serves the loopback listener.
 func (r *Rig) modules(t testing.TB, viaRelay bool, ready chan<- struct{}) []daemon.Module {
 	mods := []daemon.Module{
-		moduleAt(t, daemon.OrderCore), moduleAt(t, daemon.OrderMember), moduleAt(t, daemon.OrderProof),
+		moduleAt(t, daemon.OrderCore), moduleAt(t, daemon.OrderAudit), moduleAt(t, daemon.OrderMember), moduleAt(t, daemon.OrderProof),
 		{Name: "harness", Order: daemon.OrderRelay - 1, Init: func(d *daemon.Deps) error { return r.attach(d, !viaRelay) }},
 	}
 	if viaRelay {
