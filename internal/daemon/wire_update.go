@@ -16,28 +16,57 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/ctl"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/platform"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/update"
 	"github.com/shipafk/shipafk/internal/version"
 )
 
-func init() { Register(Module{Name: "update", Order: OrderUpdate, Init: initUpdate}) }
+// orderSessionResume starts after the listeners, so that every module has started.
+const orderSessionResume = OrderDirect + 10
+
+func init() {
+	Register(Module{Name: "update", Order: OrderUpdate, Init: initUpdate})
+	Register(Module{Name: "session-resume", Order: orderSessionResume, Init: initSessionResume})
+}
 
 // downloadTimeout bounds one request to the release host, archive included.
 const downloadTimeout = 10 * time.Minute
 
-// noSessionsParker is the M3 SessionParker: there are no sessions to park until F-13 (M4)
-// replaces it with the real one.
+// noSessionsParker is the SessionParker while the sessions switch is off: there are no
+// sessions to park.
 type noSessionsParker struct{}
 
 func (noSessionsParker) Park(context.Context) (int, error) { return 0, nil }
 
+// liveSessions is the session service when the sessions switch is on.
+func liveSessions(d *Deps) (*session.Service, bool) {
+	features, ok1 := Lookup[*feature.Set](d)
+	svc, ok2 := Lookup[*session.Service](d)
+	if !ok1 || !ok2 || !features.On(feature.Sessions) {
+		return nil, false
+	}
+	return svc, true
+}
+
+// initSessionResume resumes the parked sessions in the background, once everything they
+// need has started. With the sessions switch off it does nothing.
+func initSessionResume(d *Deps) error {
+	if svc, ok := liveSessions(d); ok {
+		svc.ResumeParked()
+	}
+	return nil
+}
+
 // initUpdate registers server.update.start on the router of the core module, the "update"
 // control command and the daily update check, whose state lives in the meta table and whose
 // finding server.status reports. It logs the last update result and sweeps what an
-// interrupted update left behind. The daemon file is the running executable.
+// interrupted update left behind. The daemon file is the running executable. With the
+// sessions switch on it also parks the sessions the last run left live, before any listener
+// lets a device reach them.
 func initUpdate(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	notifier, ok2 := Lookup[rpc.Notifier](d)
@@ -61,6 +90,12 @@ func initUpdate(d *Deps) error {
 	update.LogLast(d.Layout.Run, now, d.Log)
 	update.Sweep(filepath.Dir(exe), d.Layout.Run, now, d.Log)
 	router.Register("server.update.start", c.ServerUpdateStart)
+	if svc, ok := liveSessions(d); ok {
+		// A failure here must not fail the start: the updater would roll the version back.
+		if err := svc.Recover(context.Background()); err != nil {
+			d.Log.Warn("not every cut-off session was parked", "error", err)
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
@@ -112,6 +147,22 @@ func newUpdateControl(d *Deps, sm platform.ServiceManager, exe string, notifier 
 		Sessions: func() int { return 0 },
 		Log:      d.Log,
 		Perform:  u.Handoff,
+	}
+	if svc, ok := liveSessions(d); ok {
+		u.Parker = svc
+		c.Sessions = func() int {
+			list, err := svc.Active(context.Background(), "")
+			if err != nil {
+				d.Log.Warn("the sessions were not counted", "error", err)
+			}
+			n := 0
+			for _, v := range list {
+				if v.State != session.StateParked {
+					n++
+				}
+			}
+			return n
+		}
 	}
 	if db != nil {
 		c.State = update.NewMetaState(db)

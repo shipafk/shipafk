@@ -15,6 +15,7 @@ import (
 	"github.com/shipafk/shipafk/internal/job"
 	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/session"
 )
 
 func init() { Register(Module{Name: "project", Order: OrderProject, Init: initProject}) }
@@ -64,6 +65,13 @@ func initProject(d *Deps) error {
 		return err
 	}
 	svc.Register(router)
+	// The session module starts later, so its service is looked up when a project is
+	// archived. With the sessions switch off it ends nothing.
+	svc.OnArchive(func(ctx context.Context, projectID string) {
+		if s, ok := Lookup[*session.Service](d); ok {
+			s.EndProject(ctx, projectID)
+		}
+	})
 	ctx, stop := context.WithCancel(context.Background())
 	jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
 	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
