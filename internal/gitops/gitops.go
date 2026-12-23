@@ -67,8 +67,9 @@ type Service struct {
 	log *slog.Logger
 	git *git.Runner // no member's sign-in: for work that stays on the server
 
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex // by project id
+	mu      sync.Mutex
+	locks   map[string]*sync.Mutex  // by project id
+	runners map[string]memberRunner // by member id
 }
 
 // New returns the service. It does not start git.
@@ -85,7 +86,8 @@ func New(cfg Config) (*Service, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Service{cfg: cfg, log: log, git: runner, locks: map[string]*sync.Mutex{}}, nil
+	return &Service{cfg: cfg, log: log, git: runner,
+		locks: map[string]*sync.Mutex{}, runners: map[string]memberRunner{}}, nil
 }
 
 // Register registers the git.* and member.profile.* methods on r, each behind the git
