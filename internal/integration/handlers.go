@@ -53,6 +53,24 @@ type ServiceConfig struct {
 	// exit; nil answers both methods with failed_precondition.
 	Embedded  fs.FS
 	Terminals Terminals
+	// Agent answers for the member-scope rows of a manifest that names an adapter, so that
+	// they agree with what the adapter's own methods say. applies is false when nobody
+	// answers for adapterID, and the manifest's commands run as for any other row. An error
+	// means the member's environment cannot be built: nothing runs and the row is kept.
+	// nil: no row is answered this way.
+	Agent func(ctx context.Context, adapterID, memberID string) (member AgentMember, applies bool, err error)
+}
+
+// AgentMember is what ServiceConfig.Agent reports about one member.
+type AgentMember struct {
+	Env      []string // the member's environment, "K=V"
+	Path     string   // the program found, "" when there is none
+	Version  string   // "" when unknown
+	Missing  bool
+	TooOld   bool
+	SignedIn bool
+	Identity string
+	Failure  string // why the sign-in state could not be read: a fixed text, safe to show
 }
 
 // Service serves integration.list and integration.disconnect and re-checks status.
@@ -135,11 +153,27 @@ func (s *Service) refresh(ctx context.Context, m Manifest, scope Scope, scopeID 
 // from prior. A row that did not exist counts as changed only when it is now connected: a
 // first look at an installed or missing tool is not news. The caller holds the row lock.
 func (s *Service) check(ctx context.Context, m Manifest, scope Scope, scopeID string, prior State, had bool) (State, error) {
-	env, err := s.env(m, scope, scopeID)
+	a, applies, err := s.agentMember(ctx, m, scope, scopeID)
 	if err != nil {
 		return State{}, err
 	}
-	next, err := s.chk.Check(ctx, m, scope, scopeID, env)
+	var next State
+	if applies {
+		// The row as stored now, which after a disconnect is no longer prior.
+		stored, has, err := s.cfg.Store.Get(ctx, m.ID, scope, scopeID)
+		if err != nil {
+			return State{}, err
+		}
+		if next, err = s.chk.save(ctx, stored, agentState(m, scopeID, a, stored, has)); err != nil {
+			return State{}, err
+		}
+	} else {
+		var env []string
+		if env, err = s.env(m, scope, scopeID); err != nil {
+			return State{}, err
+		}
+		next, err = s.chk.Check(ctx, m, scope, scopeID, env)
+	}
 	if err != nil {
 		return State{}, err
 	}
@@ -152,6 +186,61 @@ func (s *Service) check(ctx context.Context, m Manifest, scope Scope, scopeID st
 			updated{ID: m.ID, Status: string(next.Status), Identity: opt(next.Identity)}, to)
 	}
 	return next, nil
+}
+
+// agentMember asks ServiceConfig.Agent about a row; only a member-scope row of a manifest
+// that names an adapter is ever asked about.
+func (s *Service) agentMember(ctx context.Context, m Manifest, scope Scope, scopeID string) (AgentMember, bool, error) {
+	if s.cfg.Agent == nil || scope != ScopeMember || m.Adapter == "" {
+		return AgentMember{}, false, nil
+	}
+	return s.cfg.Agent(ctx, m.Adapter, scopeID)
+}
+
+// agentState is the row an adapter's answer stands for. A version that is too old is missing
+// with that version, as the adapter's own status shows it.
+func agentState(m Manifest, memberID string, a AgentMember, prior State, had bool) State {
+	next := State{IntegrationID: m.ID, Scope: ScopeMember, ScopeID: memberID, InstalledVer: a.Version}
+	switch {
+	case a.Missing:
+		next.Status, next.InstalledVer = StatusMissing, ""
+	case a.TooOld:
+		next.Status = StatusMissing
+	case a.SignedIn:
+		next.Status, next.Identity = StatusConnected, a.Identity
+	case had && (prior.Status == StatusConnected || prior.Status == StatusError):
+		next.Status, next.Detail = StatusError, a.Failure
+	default:
+		next.Status, next.Detail = StatusInstalled, a.Failure
+	}
+	return next
+}
+
+// MarkNotice records that a notice for date is being sent to a member, in the row of the
+// manifest that names adapterID, and reports whether another date, or none, was recorded
+// before. A row that does not exist yet is checked first.
+func (s *Service) MarkNotice(ctx context.Context, adapterID, memberID, date string) (bool, error) {
+	ms := s.cfg.Manifests()
+	i := slices.IndexFunc(ms, func(m Manifest) bool { return m.Adapter == adapterID })
+	if i < 0 {
+		return false, errors.New("integration: no manifest with that adapter")
+	}
+	m := ms[i]
+	defer s.lock(m.ID, ScopeMember, memberID)()
+	st, had, err := s.cfg.Store.Get(ctx, m.ID, ScopeMember, memberID)
+	if err != nil {
+		return false, err
+	}
+	if !had {
+		if st, err = s.check(ctx, m, ScopeMember, memberID, st, false); err != nil {
+			return false, err
+		}
+	}
+	old, message := splitNotice(st.Detail)
+	if old == date {
+		return false, nil
+	}
+	return true, s.cfg.Store.setDetail(ctx, st, joinNotice(date, message))
 }
 
 // env is the environment the tool of a member-scope row runs with: the manifest env
@@ -276,9 +365,10 @@ func (s *Service) list(ctx context.Context, req *rpc.Request) (any, error) {
 		if !sl.ok {
 			continue
 		}
+		_, detail := splitNotice(sl.st.Detail) // the notice line is never sent
 		r := row{
 			ID: sl.m.ID, Name: sl.m.Name, Status: string(sl.st.Status), Identity: opt(sl.st.Identity),
-			Installed: opt(sl.st.InstalledVer), Scope: string(sl.scope), Detail: opt(sl.st.Detail),
+			Installed: opt(sl.st.InstalledVer), Scope: string(sl.scope), Detail: opt(detail),
 			CheckedAt: sl.st.CheckedAt.UnixMilli(),
 		}
 		b, err := json.Marshal(r)
@@ -336,13 +426,19 @@ func (s *Service) disconnect(ctx context.Context, req *rpc.Request) (any, error)
 	if !had && p.Scope == ScopeServer {
 		return nil, errNotFound
 	}
-	env, err := s.env(m, p.Scope, scopeID)
+	a, applies, err := s.agentMember(ctx, m, p.Scope, scopeID)
 	if err != nil {
 		return nil, err
 	}
+	argv, env := m.Auth.Logout, a.Env
+	if applies {
+		argv = atPath(argv, a.Path)
+	} else if env, err = s.env(m, p.Scope, scopeID); err != nil {
+		return nil, err
+	}
 	failed := false
-	if len(m.Auth.Logout) > 0 {
-		r, err := runTool(ctx, s.cfg.Clock, m.Auth.Logout, env)
+	if len(argv) > 0 {
+		r, err := runTool(ctx, s.cfg.Clock, argv, env)
 		if err != nil {
 			return nil, err
 		}
@@ -350,7 +446,8 @@ func (s *Service) disconnect(ctx context.Context, req *rpc.Request) (any, error)
 			s.cfg.Logger.Warn("integration logout failed", "integration", m.ID, "scope", p.Scope, "timed_out", r.timedOut, "exit", r.exit)
 		}
 	}
-	if err := s.cfg.Store.Set(ctx, State{IntegrationID: m.ID, Scope: p.Scope, ScopeID: scopeID, Status: StatusInstalled}); err != nil {
+	date, _ := splitNotice(prior.Detail)
+	if err := s.cfg.Store.Set(ctx, State{IntegrationID: m.ID, Scope: p.Scope, ScopeID: scopeID, Status: StatusInstalled, Detail: joinNotice(date, "")}); err != nil {
 		return nil, err
 	}
 	next, err := s.check(ctx, m, p.Scope, scopeID, prior, had)

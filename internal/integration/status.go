@@ -94,7 +94,7 @@ func (c *Checker) Check(ctx context.Context, m Manifest, scope Scope, scopeID st
 		}
 		if det.Status == StatusMissing {
 			next.Status = StatusMissing
-			return c.st.put(ctx, next)
+			return c.save(ctx, prior, next)
 		}
 		next.InstalledVer = det.Version
 	}
@@ -102,9 +102,10 @@ func (c *Checker) Check(ctx context.Context, m Manifest, scope Scope, scopeID st
 	if len(m.Auth.Status.Command) == 0 {
 		next.Status = StatusInstalled
 		if wasConnected {
-			next.Status, next.Identity, next.Detail = prior.Status, prior.Identity, prior.Detail
+			next.Status, next.Identity = prior.Status, prior.Identity
+			_, next.Detail = splitNotice(prior.Detail)
 		}
-		return c.st.put(ctx, next)
+		return c.save(ctx, prior, next)
 	}
 	res, err := RunStatus(ctx, c.clk, m.Auth.Status, env)
 	if err != nil {
@@ -118,7 +119,52 @@ func (c *Checker) Check(ctx context.Context, m Manifest, scope Scope, scopeID st
 	default:
 		next.Status, next.Detail = StatusInstalled, res.Detail
 	}
+	return c.save(ctx, prior, next)
+}
+
+// save stores next, carrying the notice line of the earlier row over in every state.
+func (c *Checker) save(ctx context.Context, prior, next State) (State, error) {
+	date, _ := splitNotice(prior.Detail)
+	next.Detail = joinNotice(date, next.Detail)
 	return c.st.put(ctx, next)
+}
+
+// setDetail replaces the detail of a stored row and nothing else: checked_at stays, because
+// no check ran.
+func (s *Store) setDetail(ctx context.Context, st State, detail string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE integration_state SET detail = ?
+		WHERE integration_id = ? AND scope = ? AND scope_id = ?`,
+		nullable(capUTF8(detail, DetailMax)), st.IntegrationID, string(st.Scope), st.ScopeID)
+	if err != nil {
+		return fmt.Errorf("integration: storing state: %w", err)
+	}
+	return nil
+}
+
+// noticePrefix starts the first line of a detail that records the date a notice was sent
+// for. The line is the daemon's own note: it never reaches a client. The control character
+// keeps a tool's message from being read as one.
+const noticePrefix = "\x1enotice-sent:"
+
+// splitNotice separates the notice line of a detail from the tool's message.
+func splitNotice(detail string) (date, message string) {
+	line, ok := strings.CutPrefix(detail, noticePrefix)
+	if !ok {
+		return "", detail
+	}
+	date, message, _ = strings.Cut(line, "\n")
+	return date, message
+}
+
+// joinNotice is the reverse of splitNotice; with no date the message stays as it is.
+func joinNotice(date, message string) string {
+	switch {
+	case date == "":
+		return message
+	case message == "":
+		return noticePrefix + date
+	}
+	return noticePrefix + date + "\n" + message
 }
 
 // ran is what one command run left behind.

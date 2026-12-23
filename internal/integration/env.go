@@ -72,6 +72,9 @@ type EnvConfig struct {
 	State     *Store
 	// Values returns the per-member values (secret fields from the vault, from M5); nil: none.
 	Values func(ctx context.Context, memberID string) (map[string]string, error)
+	// Member returns more "K=V" entries of one member, added to every terminal kind whether
+	// or not anything is connected; an error stops the terminal. nil: none.
+	Member func(ctx context.Context, memberID string) ([]string, error)
 }
 
 // EnvProvider implements terminal.EnvProvider.
@@ -124,6 +127,19 @@ func (p *EnvProvider) Env(ctx context.Context, memberID string, kind terminal.Ki
 		}
 		for k, v := range vals {
 			if !envNameRe.MatchString(k) || strings.IndexByte(v, 0) >= 0 {
+				return nil, errors.New("integration: a member value has a bad name or a NUL character")
+			}
+			env[k] = v
+		}
+	}
+	if p.cfg.Member != nil {
+		more, err := p.cfg.Member(ctx, memberID)
+		if err != nil {
+			return nil, fmt.Errorf("integration: member environment: %w", err)
+		}
+		for _, kv := range more {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok || !envNameRe.MatchString(k) || strings.IndexByte(v, 0) >= 0 {
 				return nil, errors.New("integration: a member value has a bad name or a NUL character")
 			}
 			env[k] = v

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -149,11 +150,31 @@ func (s *Service) connectStart(ctx context.Context, req *rpc.Request) (any, erro
 	}
 	switch meth := m.Auth.Methods[i]; meth.Type {
 	case "pty":
-		return s.openLogin(ctx, c, m, "Sign in to "+m.Name, meth.Command)
+		a, applies, err := s.agentMember(ctx, m, ScopeMember, c.MemberID())
+		if err != nil {
+			return nil, err
+		}
+		argv := meth.Command
+		if applies {
+			argv = atPath(argv, a.Path)
+		}
+		return s.openLogin(ctx, c, m, "Sign in to "+m.Name, argv)
 	case "secret":
 		return nil, errSecretLater
 	}
 	return nil, errNoMethod
+}
+
+// atPath replaces a first word that is the bare name of the program at path by path, so
+// that a program outside PATH still starts. Any other command is returned as it is.
+func atPath(argv []string, path string) []string {
+	base := filepath.Base(path)
+	if path == "" || len(argv) == 0 || argv[0] != strings.TrimSuffix(base, filepath.Ext(base)) {
+		return argv
+	}
+	out := slices.Clone(argv)
+	out[0] = path
+	return out
 }
 
 // openLogin opens a login terminal for the caller in the member's home directory

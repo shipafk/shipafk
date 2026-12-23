@@ -13,6 +13,16 @@ import (
 // id is the adapter id the bundled integration manifest names.
 const id = "claude-code"
 
+// What the sign-in service needs to keep members apart, without knowing this agent.
+const (
+	// ConfigDirVar is the variable that points the agent at a configuration folder.
+	ConfigDirVar = "CLAUDE_CONFIG_DIR"
+	// ConfigDirName is that folder inside a member's own directory.
+	ConfigDirName = "claude"
+	// MinVersion is the oldest version of the agent the adapter works with.
+	MinVersion = minVersion
+)
+
 // errNotBuilt is the answer of every method that has no body yet.
 var errNotBuilt = errors.New("claudecode: not available yet")
 
