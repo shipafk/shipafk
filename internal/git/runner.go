@@ -10,6 +10,7 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -134,10 +135,13 @@ func configOK(p ConfigPair) bool {
 }
 
 // perCall is what one call adds to the runner-wide setup: configuration entries after the
-// runner's own and environment variables that passed callEnv.
+// runner's own, environment variables that passed callEnv, and the author and standard
+// input of a Cmd.
 type perCall struct {
 	config []ConfigPair
 	env    map[string]string
+	author *Signature
+	stdin  []byte
 }
 
 // maxCallConfig bounds the GIT_CONFIG_COUNT of a per-call environment.
@@ -265,6 +269,10 @@ func (r *Runner) environ(x perCall) []string {
 		env["GIT_CONFIG_KEY_"+strconv.Itoa(i)] = p.Key
 		env["GIT_CONFIG_VALUE_"+strconv.Itoa(i)] = p.Value
 	}
+	if a := x.author; a != nil {
+		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"] = a.Name, a.Email
+		env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = a.Name, a.Email
+	}
 	out := make([]string, 0, len(env))
 	for k, v := range env {
 		out = append(out, k+"="+v)
@@ -280,6 +288,24 @@ type Cmd struct {
 	Sub      string
 	Args     []string
 	ReadOnly bool // prepends --no-optional-locks
+
+	// Author, when set, is both the author and the committer for this one git process (and
+	// the programs it starts). It is never logged.
+	Author *Signature
+	Stdin  []byte // written to git's standard input; none when nil
+}
+
+// Signature is the name and email git records in a commit.
+type Signature struct{ Name, Email string }
+
+// usable reports whether neither part is blank or holds a NUL.
+func (s Signature) usable() bool {
+	for _, v := range []string{s.Name, s.Email} {
+		if strings.TrimSpace(v) == "" || strings.ContainsRune(v, 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // Result is the structured outcome of a command.
@@ -313,6 +339,10 @@ func (r *Runner) run(ctx context.Context, c Cmd, x perCall, onLine func(string))
 	if !subRe.MatchString(c.Sub) {
 		return Result{}, fmt.Errorf("%w: subcommand %q", ErrInvalidArgument, c.Sub)
 	}
+	if c.Author != nil && !c.Author.usable() {
+		return Result{}, fmt.Errorf("%w: author", ErrInvalidArgument)
+	}
+	x.author, x.stdin = c.Author, c.Stdin
 	path, _, err := r.ready(ctx)
 	if err != nil {
 		return Result{}, err
@@ -557,6 +587,9 @@ func (r *Runner) exec(ctx context.Context, path, dir string, argv []string, x pe
 	cmd := exec.CommandContext(tctx, path, argv...)
 	cmd.Dir = dir
 	cmd.Env = r.environ(x)
+	if x.stdin != nil {
+		cmd.Stdin = bytes.NewReader(x.stdin)
+	}
 	cmd.WaitDelay = 3 * time.Second // a last resort if a pipe stays open after the group is killed
 	confineProcess(cmd)
 	stdout := &capWriter{max: r.opts.MaxStdout}

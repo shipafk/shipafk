@@ -8,6 +8,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/feature"
+	"github.com/shipafk/shipafk/internal/fs"
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/id"
@@ -34,7 +35,7 @@ func initGitOps(d *Deps) error {
 	ctx, stop := context.WithCancel(context.Background())
 	jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
 	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
-	svc, err := gitops.New(gitops.Config{
+	cfg := gitops.Config{
 		DB: db, Clock: clk, IDs: ids, Jobs: jobs, Logger: d.Log, Notifier: notifier,
 		// Hooks and fsmonitor are off, as for the projects service: a repository's own
 		// configuration must never start a program.
@@ -44,7 +45,12 @@ func initGitOps(d *Deps) error {
 		}},
 		Project: projectDir(db),
 		Env:     githubEnv(d, integration.NewStore(db, clk)),
-	})
+	}
+	// The fs module starts first and provides the writer whose trash git.discard uses.
+	if wr, ok := Lookup[*fs.Writer](d); ok {
+		cfg.Trash = wr.Trash
+	}
+	svc, err := gitops.New(cfg)
 	if err != nil {
 		return err
 	}

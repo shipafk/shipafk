@@ -34,43 +34,55 @@ var errNoRenameAt = errors.New("fs: no rename between opened folders")
 // (time from the clock). The root and .git are refused. There is no restore method.
 func (w *Writer) delete(ctx context.Context, req *rpc.Request) (any, error) {
 	var p writeParams
-	if json.Unmarshal(req.Params, &p) != nil || !id.Valid(p.ProjectID) {
+	if json.Unmarshal(req.Params, &p) != nil {
 		return nil, errParams
 	}
-	c, err := w.s.open(ctx, req, p.ProjectID, p.Root)
-	if err != nil {
+	if err := w.Trash(ctx, req, p.ProjectID, p.Root, p.Path); err != nil {
 		return nil, err
+	}
+	return struct{}{}, nil
+}
+
+// Trash moves the entry p of a checkout to the trash, with every check of fs.delete. req is
+// the caller's request; its principal decides the access.
+func (w *Writer) Trash(ctx context.Context, req *rpc.Request, projectID, root, p string) error {
+	if !id.Valid(projectID) {
+		return errParams
+	}
+	c, err := w.s.open(ctx, req, projectID, root)
+	if err != nil {
+		return err
 	}
 	defer c.close()
-	fi, err := c.mutable(p.Path)
+	fi, err := c.mutable(p)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	dir, base := path.Split(path.Clean(p.Path))
+	dir, base := path.Split(path.Clean(p))
 	dir = cleanDir(dir)
-	unlock := w.locks.lock(c.canon+"\x00"+path.Clean(p.Path), "trash\x00"+p.ProjectID)
+	unlock := w.locks.lock(c.canon+"\x00"+path.Clean(p), "trash\x00"+projectID)
 	defer unlock()
-	tdir := filepath.Join(w.s.cfg.DataDir, trashDir, p.ProjectID)
+	tdir := filepath.Join(w.s.cfg.DataDir, trashDir, projectID)
 	if err := os.MkdirAll(tdir, 0o700); err != nil {
-		return nil, err
+		return err
 	}
 	troot, err := os.OpenRoot(tdir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer troot.Close()
 	name, err := freeName(troot, w.cfg.Clock.Now().UnixMilli(), base)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	parent, err := c.root.OpenDir(dir)
 	if err != nil {
-		return nil, pathErr(err)
+		return pathErr(err)
 	}
 	defer parent.Close()
 	// The parent must still hold the entry checked above.
-	if got, err := c.root.Lstat(p.Path); err != nil || !os.SameFile(got, fi) {
-		return nil, errConflict
+	if got, err := c.root.Lstat(p); err != nil || !os.SameFile(got, fi) {
+		return errConflict
 	}
 	err = w.step("trash-rename")
 	if err == nil {
@@ -79,10 +91,7 @@ func (w *Writer) delete(ctx context.Context, req *rpc.Request) (any, error) {
 	if errors.Is(err, syscall.EXDEV) || errors.Is(err, errNoRenameAt) {
 		err = w.copyThenRemove(c, path.Join(dir, base), troot, name)
 	}
-	if err != nil {
-		return nil, err
-	}
-	return struct{}{}, nil
+	return err
 }
 
 // freeName is <ms>-<base>, the base cut to fit one file name, with ms raised by one until
