@@ -178,6 +178,84 @@ func TestF10_A1_callEnvAcceptsTheGithubManifestForThatCallOnly(t *testing.T) {
 	}
 }
 
+func TestF18_credentialEnvOfARunnerReachesItsOrdinaryCommands(t *testing.T) {
+	t.Setenv("GH_CONFIG_DIR", "/daemon/gh")
+	fake := fakeGit(t, "2.45.1", false, "")
+	member := t.TempDir()
+	env := manifestEnv(t, member)
+	manifest := manifestEnv(t, member)
+	r := newRunner(t, Options{CredentialEnv: env, Config: []ConfigPair{{"http.sslVerify", "true"}}})
+	clear(env) // the runner keeps its own checked copy
+
+	dir := t.TempDir()
+	if _, err := r.Run(t.Context(), Cmd{Dir: dir, Sub: "status"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := lastEnv(t, fake)
+	if got["GH_CONFIG_DIR"] != filepath.Join(member, "gh") {
+		t.Errorf("GH_CONFIG_DIR = %q, want the member's %q", got["GH_CONFIG_DIR"], filepath.Join(member, "gh"))
+	}
+	ps := pairs(t, got)
+	reset := indexOf(ps, "credential.helper", "")
+	if reset < 0 {
+		t.Fatalf("the runner's reset is missing in %v", ps)
+	}
+	n, _ := strconv.Atoi(manifest["GIT_CONFIG_COUNT"])
+	last := reset
+	for i := range n {
+		at := indexOf(ps[last+1:], manifest["GIT_CONFIG_KEY_"+strconv.Itoa(i)], manifest["GIT_CONFIG_VALUE_"+strconv.Itoa(i)])
+		if at < 0 {
+			t.Fatalf("manifest pair %d missing or before the runner's reset in %v", i, ps)
+		}
+		last += 1 + at
+	}
+	if indexOf(ps, "http.sslVerify", "true") < last {
+		t.Errorf("the runner-wide configuration must follow the credential pairs: %v", ps)
+	}
+
+	other := filepath.Join(t.TempDir(), "gh")
+	if _, err := r.Clone(t.Context(), CloneRequest{Dir: dir, Name: "c", URL: "https://example.invalid/o/r.git", Env: helperEnv(other)}); err != nil {
+		t.Fatalf("Clone: %v", err)
+	}
+	if v := lastEnv(t, fake)["GH_CONFIG_DIR"]; v != other {
+		t.Errorf("GH_CONFIG_DIR = %q, want the value of the call %q", v, other)
+	}
+}
+
+func TestF18_newRefusesABadCredentialEnv(t *testing.T) {
+	for name, c := range map[string]struct{ key, value string }{
+		"relative GH_CONFIG_DIR": {"GH_CONFIG_DIR", "relative/gh-dir"},
+		"another variable":       {"GH_TOKEN", "not-a-real-token"},
+		"another helper":         {"GIT_CONFIG_VALUE_1", "!sh -c id"},
+	} {
+		env := helperEnv("/abs/gh")
+		env[c.key] = c.value
+		r, err := New(Options{CredentialEnv: env})
+		if r != nil || !errors.Is(err, ErrEnvNotAllowed) {
+			t.Errorf("%s: New = %v, want ErrEnvNotAllowed", name, err)
+			continue
+		}
+		if strings.Contains(err.Error(), c.value) {
+			t.Errorf("%s: the refusal repeats the value", name)
+		}
+	}
+}
+
+func TestF18_aRunnerWithoutCredentialEnvGetsNoneOfIt(t *testing.T) {
+	t.Setenv("GH_CONFIG_DIR", "/daemon/gh")
+	fake := fakeGit(t, "2.45.1", false, "")
+	if _, err := newRunner(t, Options{}).Run(t.Context(), Cmd{Dir: t.TempDir(), Sub: "status"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := lastEnv(t, fake)
+	if v, ok := got["GH_CONFIG_DIR"]; ok {
+		t.Errorf("a runner without credentials saw GH_CONFIG_DIR=%q", v)
+	}
+	if hasPair(pairs(t, got), "credential.helper", credentialHelpers[0]) {
+		t.Error("a runner without credentials saw the credential helper")
+	}
+}
+
 // stubGhHelper puts a gh stub first on PATH that logs "$GH_CONFIG_DIR|$*" of every call and
 // answers `auth git-credential get` with user u and the password stored next to it.
 func stubGhHelper(t *testing.T, password string) string {

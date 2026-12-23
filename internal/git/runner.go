@@ -74,12 +74,18 @@ type Options struct {
 	Env               map[string]string // extra child environment, allow-listed names only
 	Config            []ConfigPair      // extra per-process config, after the runner's own
 	Logger            *slog.Logger
+
+	// CredentialEnv is the trusted credential environment of every command of this runner,
+	// built from an integration manifest under the callEnv rules, never from RPC params or
+	// a URL, and never logged.
+	CredentialEnv map[string]string
 }
 
 // Runner runs git. It is safe for concurrent use.
 type Runner struct {
 	opts Options
 	log  *slog.Logger
+	cred perCall // Options.CredentialEnv, checked
 
 	mu     sync.Mutex
 	okPath string // the git binary that passed the version check
@@ -120,11 +126,15 @@ func New(opts Options) (*Runner, error) {
 			return nil, fmt.Errorf("git: configuration key %q is not allowed", p.Key)
 		}
 	}
+	cred, err := callEnv(opts.CredentialEnv)
+	if err != nil {
+		return nil, err
+	}
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Runner{opts: opts, log: log}, nil
+	return &Runner{opts: opts, log: log, cred: cred}, nil
 }
 
 // configOK is the check every per-process configuration entry passes: a well-formed key
@@ -250,6 +260,9 @@ func (r *Runner) environ(x perCall) []string {
 	for k, v := range r.opts.Env {
 		env[k] = v
 	}
+	for k, v := range r.cred.env {
+		env[k] = v
+	}
 	for k, v := range x.env {
 		env[k] = v
 	}
@@ -263,7 +276,7 @@ func (r *Runner) environ(x perCall) []string {
 		{"credential.helper", ""}, // resets every helper a lower level could add
 		{"core.sshCommand", "ssh -o BatchMode=yes"},
 	}
-	pairs = append(append(pairs, x.config...), r.opts.Config...)
+	pairs = append(append(append(pairs, r.cred.config...), x.config...), r.opts.Config...)
 	env["GIT_CONFIG_COUNT"] = strconv.Itoa(len(pairs))
 	for i, p := range pairs {
 		env["GIT_CONFIG_KEY_"+strconv.Itoa(i)] = p.Key
