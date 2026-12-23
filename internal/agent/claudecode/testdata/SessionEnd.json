@@ -1,0 +1,9 @@
+{
+  "cwd": "/work/repo/sub",
+  "hook_event_name": "SessionEnd",
+  "prompt_id": "5beb10bb-6dd3-41c3-bcac-927fbe3d21ba",
+  "reason": "prompt_input_exit",
+  "scratchpad_dir": "/private/tmp/claude-501/s/705748474957/scratchpad",
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/home/user/.claude/projects/-work-repo/00000000-0000-4000-8000-000000000000.jsonl"
+}

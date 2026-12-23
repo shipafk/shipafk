@@ -1,0 +1,13 @@
+{
+  "cwd": "/work/repo",
+  "delta": "ready",
+  "final": true,
+  "hook_event_name": "MessageDisplay",
+  "index": 0,
+  "message_id": "bbcffce7-bc66-4bf8-ac4f-c890de824bf3",
+  "prompt_id": "22f476e9-f602-4155-bfe5-3298b4bee222",
+  "scratchpad_dir": "/private/tmp/claude-501/s/705748474957/scratchpad",
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/home/user/.claude/projects/-work-repo/00000000-0000-4000-8000-000000000000.jsonl",
+  "turn_id": "e0407160-2481-47f6-8bca-17a69da94c6b"
+}

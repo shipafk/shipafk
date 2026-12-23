@@ -1,0 +1,10 @@
+{
+  "agent_id": "a76d75c75b61ee2a3",
+  "agent_type": "general-purpose",
+  "cwd": "/work/repo",
+  "hook_event_name": "SubagentStart",
+  "prompt_id": "9cc8d73a-1197-4555-98a2-e5a644ca399b",
+  "scratchpad_dir": "/private/tmp/claude-501/s/705748474957/scratchpad",
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/home/user/.claude/projects/-work-repo/00000000-0000-4000-8000-000000000000.jsonl"
+}

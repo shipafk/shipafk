@@ -1,0 +1,25 @@
+{
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "cwd": "/work/repo",
+  "duration_ms": 613,
+  "effort": {
+    "level": "xhigh"
+  },
+  "error": "Exit code 128\nfatal: Needed a single revision",
+  "hook_event_name": "PostToolUseFailure",
+  "is_interrupt": false,
+  "model": "claude-opus-5-6",
+  "permission_mode": "default",
+  "prompt_id": "1a8e5eb5-f7e0-40b6-9fa2-6d50d793ee72",
+  "scratchpad_dir": "/private/tmp/claude-501/s/705748474957/scratchpad",
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "tool_input": {
+    "command": "git rev-parse --verify no-such-ref",
+    "description": "Verify whether a ref named no-such-ref exists"
+  },
+  "tool_name": "Bash",
+  "tool_use_id": "toolu_013QXfXdSbXGxM5HRudQUDKt",
+  "transcript_path": "/home/user/.claude/projects/-work-repo/00000000-0000-4000-8000-000000000000.jsonl"
+}

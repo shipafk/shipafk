@@ -1,0 +1,10 @@
+{
+  "cwd": "/work/repo",
+  "hook_event_name": "UserPromptSubmit",
+  "permission_mode": "default",
+  "prompt": "Reply with only the word ready.",
+  "prompt_id": "22f476e9-f602-4155-bfe5-3298b4bee222",
+  "scratchpad_dir": "/private/tmp/claude-501/s/705748474957/scratchpad",
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "transcript_path": "/home/user/.claude/projects/-work-repo/00000000-0000-4000-8000-000000000000.jsonl"
+}

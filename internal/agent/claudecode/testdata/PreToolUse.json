@@ -1,0 +1,21 @@
+{
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "cwd": "/work/repo",
+  "effort": {
+    "level": "xhigh"
+  },
+  "hook_event_name": "PreToolUse",
+  "model": "claude-opus-5-6",
+  "permission_mode": "default",
+  "prompt_id": "8cc637a6-9bb4-46e0-a73f-0c0da69240b3",
+  "scratchpad_dir": "/private/tmp/claude-501/s/705748474957/scratchpad",
+  "session_id": "00000000-0000-4000-8000-000000000000",
+  "tool_input": {
+    "file_path": "/work/repo/README.md"
+  },
+  "tool_name": "Read",
+  "tool_use_id": "toolu_01YZex4njv27XVwc6Hma2Lpb",
+  "transcript_path": "/home/user/.claude/projects/-work-repo/00000000-0000-4000-8000-000000000000.jsonl"
+}
