@@ -13,6 +13,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/config"
+	"github.com/shipafk/shipafk/internal/feature"
 )
 
 // wantMode checks the permission bits; Windows has none to check (owner-only ACLs are the
@@ -218,11 +219,12 @@ func TestF05_B_configMalformedFilesRejected(t *testing.T) {
 func TestF05_B_configFeaturesRoundTripAndCompare(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	want := config.Default(t.TempDir())
-	want.Features = "git,sessions,agent:claude-code,from-a-newer-program"
+	// The field's type is unexported, so a built string is set through reflect.
+	reflect.ValueOf(&want.Features).Elem().SetString("git,sessions," + string(feature.Agent) + ",from-a-newer-program")
 	if err := config.Save(path, want); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	names := []any{"git", "sessions", "agent:claude-code", "from-a-newer-program"}
+	names := []any{"git", "sessions", string(feature.Agent), "from-a-newer-program"}
 	if got := rawKeys(t, path)["features"]; !reflect.DeepEqual(got, names) {
 		t.Errorf("features in the file = %#v, want the array %v", got, names)
 	}
@@ -237,7 +239,7 @@ func TestF05_B_configFeaturesRoundTripAndCompare(t *testing.T) {
 	if err != nil || again != got {
 		t.Errorf("two loads of one file = %+v, %v; want equal configs", again, err)
 	}
-	wantNames := []string{"git", "sessions", "agent:claude-code", "from-a-newer-program"}
+	wantNames := []string{"git", "sessions", string(feature.Agent), "from-a-newer-program"}
 	if !reflect.DeepEqual(got.FeatureNames(), wantNames) {
 		t.Errorf("FeatureNames = %v, want %v", got.FeatureNames(), wantNames)
 	}

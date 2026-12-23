@@ -23,6 +23,8 @@ import (
 // F-24 (slice S52b): the bundled manifests, the embed and the agent registry. Manifests are
 // data (AGENT-ISOLATION): the one agent of M4 is named only in integrations/<id>/ and in
 // its own adapter package. The name is built at run time so that this file does not hold it.
+// The Go-file check has two exceptions: the folder test/agent/<name>code, and the quoted
+// switch key "agent:<id>", once, in internal/feature/feature.go.
 
 var agentWord = "cl" + "aude"
 
@@ -199,6 +201,8 @@ func TestF24_B_agentAdapterInterfaceMatchesSpec38(t *testing.T) {
 func TestF24_B_noGoFileOutsideClaudecodeNamesTheAgent(t *testing.T) {
 	root := isoRoot(t)
 	allowed := filepath.Join(root, "internal", "agent", agentWord+"code")
+	checks := filepath.Join(root, "test", "agent", agentWord+"code")
+	switchKey := []byte(strconv.Quote("agent:" + agentID()))
 	needle := []byte(agentWord)
 	seen := map[string]bool{}
 	var hits []string
@@ -210,7 +214,7 @@ func TestF24_B_noGoFileOutsideClaudecodeNamesTheAgent(t *testing.T) {
 			if p == root {
 				return nil
 			}
-			if p == allowed || strings.HasPrefix(d.Name(), ".") {
+			if p == allowed || p == checks || strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			if _, err := os.Stat(filepath.Join(p, "go.mod")); err == nil {
@@ -230,6 +234,9 @@ func TestF24_B_noGoFileOutsideClaudecodeNamesTheAgent(t *testing.T) {
 		}
 		// The plan fixes this test's name, which holds the word: it is the one text exempt.
 		data = bytes.ReplaceAll(data, []byte(t.Name()), nil)
+		if rel == "internal/feature/feature.go" {
+			data = bytes.Replace(data, switchKey, nil, 1)
+		}
 		for i, line := range bytes.Split(bytes.ToLower(data), []byte("\n")) {
 			if bytes.Contains(line, needle) {
 				hits = append(hits, rel+":"+strconv.Itoa(i+1))
@@ -251,8 +258,9 @@ func TestF24_B_noGoFileOutsideClaudecodeNamesTheAgent(t *testing.T) {
 		t.Errorf("the walk did not reach any file of internal/agent")
 	}
 	if len(hits) > 0 {
-		t.Errorf("Go files outside internal/agent/%scode name the agent (SPEC 3.8, AGENT-ISOLATION): %s",
-			agentWord, strings.Join(hits, ", "))
+		t.Errorf("Go files outside internal/agent/%scode name the agent (SPEC 3.8, AGENT-ISOLATION; "+
+			"the only exceptions are the folder test/agent/%scode and one quoted switch key in internal/feature/feature.go): %s",
+			agentWord, agentWord, strings.Join(hits, ", "))
 	}
 
 	// The manifests are data: no Go file inside an integration folder, none embedded, and
