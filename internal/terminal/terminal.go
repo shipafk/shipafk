@@ -122,6 +122,7 @@ type Lookups struct {
 // An id the OS does not know returns ErrInvalidArgument; a known id whose program is not
 // installed returns ErrFailedPrecondition.
 func ResolveShell(goos, shell string, lk Lookups) (Resolved, error) {
+	lk = realLookups(lk)
 	if goos == "windows" {
 		return resolveWindows(shell, lk)
 	}

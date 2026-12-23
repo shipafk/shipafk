@@ -30,8 +30,6 @@ import (
 
 const serverError = -32000
 
-var errUnavailable = &rpc.Error{Code: serverError, DataCode: "unavailable", Message: "This is not available on this server yet."}
-
 var (
 	errNoCommits = &rpc.Error{Code: serverError, DataCode: "failed_precondition",
 		Message: "This project has no commits yet. Make a first commit, then start a session."}
