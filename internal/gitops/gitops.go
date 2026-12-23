@@ -44,7 +44,7 @@ type ProjectLookup func(ctx context.Context, projectID string) (string, error)
 // member has not connected GitHub.
 type EnvProvider func(ctx context.Context, memberID string) (map[string]string, error)
 
-// Config configures the service. Every field but Logger is required.
+// Config configures the service. Every field but Logger and Trash is required.
 type Config struct {
 	DB       *sql.DB
 	Git      git.Options // the base of every runner of this package
@@ -55,6 +55,10 @@ type Config struct {
 	Project  ProjectLookup
 	Env      EnvProvider
 	Notifier rpc.Notifier // member.updated
+
+	// Trash moves one untracked entry of a checkout to the trash, as fs.delete does. While
+	// it is nil, discarding an untracked file answers unavailable.
+	Trash func(ctx context.Context, req *rpc.Request, projectID, root, path string) error
 }
 
 // Service serves git.* and member.profile.*.
