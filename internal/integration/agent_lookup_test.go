@@ -119,7 +119,7 @@ func newAL(t *testing.T, lookup bool) *alRig {
 	if lookup {
 		cfg.Agent = fake.lookup
 	}
-	f.router = rpc.NewRouter(nil)
+	f.router = rpc.NewRouter(f.log)
 	f.svc = integration.NewService(cfg)
 	f.svc.Register(f.router)
 	t.Cleanup(func() { _ = f.svc.Close() })
@@ -345,7 +345,7 @@ func TestF12_noLookupLeavesRowsAndEnvironmentAsTheyWere(t *testing.T) {
 						return integration.AgentMember{}, false, nil
 					},
 				}
-				r.router = rpc.NewRouter(nil)
+				r.router = rpc.NewRouter(r.log)
 				r.svc = integration.NewService(cfg)
 				r.svc.Register(r.router)
 			}
