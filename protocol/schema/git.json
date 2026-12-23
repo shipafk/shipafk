@@ -52,7 +52,8 @@
               "required": ["path", "index", "worktree"],
               "additionalProperties": false
             }
-          }
+          },
+          "truncated": {"type": "boolean", "description": "True when the list was cut; absent when it is complete."}
         },
         "required": ["branch", "ahead", "behind", "files"],
         "additionalProperties": false
