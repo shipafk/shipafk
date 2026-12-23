@@ -162,7 +162,7 @@ func TestF14_NormalizeRemovesPasteMarks(t *testing.T) {
 	set := kindSchemas(t)
 	for in, want := range map[string]string{
 		"<pasted_content id=\"a1\">\none\ntwo\n</pasted_content id=\"a1\">": "one\ntwo",
-		"\n\n<pasted_content id=\"a1\">\none\n</pasted_content>\n":         "one",
+		"\n\n<pasted_content id=\"a1\">\none\n</pasted_content>\n":          "one",
 		"keep </pasted_content> as typed":                                   "keep </pasted_content> as typed",
 		"plain\ntext\n":                                                     "plain\ntext\n",
 	} {

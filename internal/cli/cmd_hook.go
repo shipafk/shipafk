@@ -23,11 +23,11 @@ func init() {
 
 const (
 	// hookMaxEvent caps the event read from stdin.
-	hookMaxEvent  = 8 << 20
+	hookMaxEvent = 8 << 20
 	// hookDialLimit is how long the daemon has to accept the connection.
 	hookDialLimit = time.Second
 	// hookLimit bounds the whole call of every event but hookWaitEvent.
-	hookLimit     = 4 * time.Second
+	hookLimit = 4 * time.Second
 	// hookWaitEvent is the event whose reply a person gives, so it has no time limit.
 	hookWaitEvent = "PermissionRequest"
 )
