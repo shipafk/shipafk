@@ -18,7 +18,7 @@ import (
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/platform"
-	"github.com/shipafk/shipafk/internal/session"
+	sessionpkg "github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/update"
 	"github.com/shipafk/shipafk/test/harness"
@@ -174,9 +174,9 @@ func (s *restartServer) restart() {
 	s.start()
 }
 
-func (s *restartServer) sessions() *session.Service {
+func (s *restartServer) sessions() *sessionpkg.Service {
 	s.t.Helper()
-	svc, ok := daemon.Lookup[*session.Service](s.deps)
+	svc, ok := daemon.Lookup[*sessionpkg.Service](s.deps)
 	if !ok {
 		s.t.Fatal("there is no session service")
 	}
@@ -192,7 +192,7 @@ func (s *restartServer) until(what string, ok func() bool) {
 	}
 }
 
-func (s *restartServer) state(id string) session.State {
+func (s *restartServer) state(id string) sessionpkg.State {
 	s.t.Helper()
 	v, err := s.sessions().Get(context.Background(), id)
 	if err != nil {
@@ -237,7 +237,7 @@ func (s *restartServer) twoSessions() (waiting, working string) {
 	for i, project := range []string{"01J0000000000000000000000P", "01J0000000000000000000000Q"} {
 		exec(`INSERT INTO projects (id, slug, name, path, default_branch, created_at) VALUES (?, ?, 'P', ?, 'main', 1)`,
 			project, "p"+strconv.Itoa(i), t.TempDir())
-		v, err := s.sessions().Start(context.Background(), session.StartRequest{
+		v, err := s.sessions().Start(context.Background(), sessionpkg.StartRequest{
 			ProjectID: project, MemberID: restartMember, Name: "restart",
 		})
 		if err != nil {
@@ -246,12 +246,12 @@ func (s *restartServer) twoSessions() (waiting, working string) {
 		ids = append(ids, v.ID)
 	}
 	for _, id := range ids {
-		s.until("a session that waits for input", func() bool { return s.state(id) == session.StateAwaitingInput })
+		s.until("a session that waits for input", func() bool { return s.state(id) == sessionpkg.StateAwaitingInput })
 	}
 	if _, err := s.sessions().Prompt(context.Background(), ids[1], "a task", ""); err != nil {
 		t.Fatal(err)
 	}
-	if s.state(ids[1]) != session.StateWorking {
+	if s.state(ids[1]) != sessionpkg.StateWorking {
 		t.Fatal("the prompted session is not working")
 	}
 	return ids[0], ids[1]
@@ -262,7 +262,7 @@ func (s *restartServer) back(waiting, working string) {
 	s.t.Helper()
 	for id, interrupted := range map[string]int{waiting: 0, working: 1} {
 		s.until("a resumed session", func() bool { return s.kinds(id)["resumed"] == 1 })
-		if got := s.state(id); got != session.StateAwaitingInput {
+		if got := s.state(id); got != sessionpkg.StateAwaitingInput {
 			s.t.Errorf("state = %s, want awaiting_input", got)
 		}
 		n := s.kinds(id)
@@ -302,7 +302,7 @@ func TestF05_2_anUpdateParksTwoSessionsAndResumesTwo(t *testing.T) {
 		t.Fatalf("Park = %d, %v", parked, err)
 	}
 	for _, id := range []string{waiting, working} {
-		if got := s.state(id); got != session.StateParked {
+		if got := s.state(id); got != sessionpkg.StateParked {
 			t.Errorf("state = %s, want parked", got)
 		}
 	}
