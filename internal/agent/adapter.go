@@ -7,8 +7,15 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"time"
+)
+
+// The two reasons Detect refuses an installation. Both reach a client as agent_missing.
+var (
+	ErrMissing = errors.New("agent: not installed")
+	ErrTooOld  = errors.New("agent: installed version is too old")
 )
 
 // Env is an environment as KEY=value entries, the form os/exec takes.
@@ -45,6 +52,7 @@ type SessionSpec struct {
 	PermissionMode string
 	Model          string
 	Env            Env
+	AgentVersion   string // as Detect reported it; empty when unknown
 }
 
 // File is a file the adapter wants written before launch.
@@ -56,6 +64,12 @@ type File struct {
 
 // Scope says whose configuration ConfigFiles describes.
 type Scope string
+
+// The scopes of configuration: the member's own, or one project's.
+const (
+	ScopeGlobal  Scope = "global"
+	ScopeProject Scope = "project"
+)
 
 // ConfigFile is one piece of agent configuration: instructions, a skill or a setting.
 type ConfigFile struct {

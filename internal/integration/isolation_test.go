@@ -23,8 +23,9 @@ import (
 // F-24 (slice S52b): the bundled manifests, the embed and the agent registry. Manifests are
 // data (AGENT-ISOLATION): the one agent of M4 is named only in integrations/<id>/ and in
 // its own adapter package. The name is built at run time so that this file does not hold it.
-// The Go-file check has two exceptions: the folder test/agent/<name>code, and the quoted
-// switch key "agent:<id>", once, in internal/feature/feature.go.
+// The Go-file check has three exceptions: the folder test/agent/<name>code, the quoted
+// switch key "agent:<id>", once, in internal/feature/feature.go, and the quoted import path
+// of the adapter package, once, in internal/daemon/wire_agent.go.
 
 var agentWord = "cl" + "aude"
 
@@ -237,6 +238,9 @@ func TestF24_B_noGoFileOutsideClaudecodeNamesTheAgent(t *testing.T) {
 		if rel == "internal/feature/feature.go" {
 			data = bytes.Replace(data, switchKey, nil, 1)
 		}
+		if rel == "internal/daemon/wire_agent.go" {
+			data = bytes.Replace(data, []byte(strconv.Quote("github.com/shipafk/shipafk/internal/agent/"+agentWord+"code")), nil, 1)
+		}
 		for i, line := range bytes.Split(bytes.ToLower(data), []byte("\n")) {
 			if bytes.Contains(line, needle) {
 				hits = append(hits, rel+":"+strconv.Itoa(i+1))
@@ -259,7 +263,8 @@ func TestF24_B_noGoFileOutsideClaudecodeNamesTheAgent(t *testing.T) {
 	}
 	if len(hits) > 0 {
 		t.Errorf("Go files outside internal/agent/%scode name the agent (SPEC 3.8, AGENT-ISOLATION; "+
-			"the only exceptions are the folder test/agent/%scode and one quoted switch key in internal/feature/feature.go): %s",
+			"the only exceptions are the folder test/agent/%scode, one quoted switch key in internal/feature/feature.go "+
+			"and one quoted import path in internal/daemon/wire_agent.go): %s",
 			agentWord, agentWord, strings.Join(hits, ", "))
 	}
 
