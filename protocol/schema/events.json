@@ -18,6 +18,7 @@
         "session_id": {"$ref": "common.json#/$defs/session_id"},
         "tool": {"type": "string"},
         "input": {"type": "object", "additionalProperties": {}},
+        "truncated": {"type": "boolean", "description": "True when input was cut; absent when it is complete."},
         "suggestions": {
           "type": "array",
           "items": {
