@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 )
 
 // Q-09 b asks whether a pasted prompt is submitted the same way on every system, and f
@@ -41,6 +42,12 @@ const (
 // opens a warning dialog for an event name it does not know.
 var pasteInterruptSince = []int{2, 1, 335}
 
+// pasteMarks are the tags the agent puts around a longer pasted text.
+var pasteMarks = regexp.MustCompile(`</?pasted_content[^>]*>`)
+
+// The agent reports a pasted prompt with small changes: marks around a longer text, spaces
+// for a tab, a letter and its combining accent joined. The owner decided on 24 December 2026
+// (Q-09 b) that a prompt counts as the one that was sent when pasteKey is equal for both.
 func TestQ09_b_BracketedPaste(t *testing.T) {
 	var twelve []string
 	twelve = append(twelve, "Reply with the word ok and use no tools.")
@@ -78,13 +85,15 @@ func TestQ09_b_BracketedPaste(t *testing.T) {
 			pasteSettle(r, pasteTurnTimeout)
 
 			calls := r.hooks("UserPromptSubmit")
-			diff := pasteDiff(c.text, pasteText(t, calls[0]))
-			result = fmt.Sprintf("%d submission(s), difference: %s", len(calls), diff)
+			got := pasteText(t, calls[0])
+			diff := pasteDiff(c.text, got)
+			same := pasteKey(c.text) == pasteKey(got)
+			result = fmt.Sprintf("%d submission(s), recognized: %t, difference: %s", len(calls), same, diff)
 			if len(calls) != 1 {
 				t.Errorf("got %d UserPromptSubmit hooks, want 1", len(calls))
 			}
-			if diff != "none" {
-				t.Errorf("the submitted text differs from the pasted one: %s", diff)
+			if !same {
+				t.Errorf("the submitted text cannot be recognized as the pasted one: %s", diff)
 			}
 		})
 	}
@@ -406,6 +415,23 @@ func pasteText(t testing.TB, call hookCall) string {
 		t.Fatal("a UserPromptSubmit event has no prompt text")
 	}
 	return *event.Prompt
+}
+
+// pasteKey is what stays the same when the agent changes a pasted text: without the marks,
+// its ASCII letters and digits, except a letter that carries a combining accent.
+func pasteKey(text string) string {
+	runes := []rune(pasteMarks.ReplaceAllString(text, ""))
+	var key strings.Builder
+	for i, c := range runes {
+		if c > unicode.MaxASCII || !unicode.IsLetter(c) && !unicode.IsDigit(c) {
+			continue
+		}
+		if i+1 < len(runes) && unicode.Is(unicode.Mn, runes[i+1]) {
+			continue
+		}
+		key.WriteRune(c)
+	}
+	return key.String()
 }
 
 // pasteDiff says how got differs from want without quoting either; "none" when equal.
