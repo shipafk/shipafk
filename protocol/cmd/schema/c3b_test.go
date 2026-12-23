@@ -76,6 +76,7 @@ session.interrupt member never session
 session.end member never session
 session.resume member never session
 session.rename member never session
+session.worktree.remove member never session
 approval.decide member never session r
 git.status viewer never project
 git.diff viewer never project
@@ -149,13 +150,14 @@ var c3bEvents = []string{
 	"integration.updated", "member.updated", "device.revoked", "server.notice",
 }
 
-// c3bKinds are the 19 event kinds of SPEC 6.4 (design 4.2).
+// c3bKinds are the 20 event kinds: those of SPEC 6.4 (design 4.2) and setup_warning, an
+// addition to them.
 var c3bKinds = []string{
 	"session_started", "user_prompt", "assistant_delta", "assistant_message",
 	"tool_started", "tool_finished", "tool_failed", "approval_requested",
 	"approval_resolved", "needs_input", "turn_finished", "turn_failed",
 	"subagent_started", "subagent_finished", "compacted", "cwd_changed",
-	"parked", "resumed", "session_ended",
+	"parked", "resumed", "session_ended", "setup_warning",
 }
 
 type c3bRow struct {
@@ -380,9 +382,9 @@ func c3bMethodField(e c3bEntry, key string) string {
 
 // ---- tests ----
 
-// The table itself: 119 methods in 22 namespaces, no name twice (116 plus the
-// S13 GitHub repository list and the two member profile methods; terminal.list is
-// server scope since S13).
+// The table itself: 120 methods in 22 namespaces, no name twice (116 plus the
+// S13 GitHub repository list, the two member profile methods and
+// session.worktree.remove; terminal.list is server scope since S13).
 func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 	rows := c3bRows(t)
 	seen := map[string]bool{}
@@ -394,8 +396,8 @@ func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 		seen[r.name] = true
 		ns[c3bFile(r.name)] = true
 	}
-	if len(rows) != 119 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 19 {
-		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 119, 22, 12, 19",
+	if len(rows) != 120 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 20 {
+		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 120, 22, 12, 20",
 			len(rows), len(ns), len(c3bEvents), len(c3bKinds))
 	}
 }
@@ -420,7 +422,7 @@ func TestF02_M0_c3b_schema_files(t *testing.T) {
 	c3bDiff(t, "schema files", got, want)
 }
 
-// Rule 1: the set of method names is the 119 rows.
+// Rule 1: the set of method names is the 120 rows.
 func TestF02_M0_c3b_method_set(t *testing.T) {
 	tr := c3bLoad(t)
 	var want []string
@@ -563,7 +565,7 @@ func TestF02_M0_c3b_event_set(t *testing.T) {
 	}
 }
 
-// Rule 6: the 19 kinds, in event-kinds.json only.
+// Rule 6: the 20 kinds, in event-kinds.json only.
 func TestF02_M0_c3b_kind_set(t *testing.T) {
 	tr := c3bLoad(t)
 	c3bDiff(t, "kinds", c3bSet(tr.kinds), c3bKinds)
