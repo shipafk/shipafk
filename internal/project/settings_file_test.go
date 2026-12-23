@@ -400,7 +400,7 @@ func TestF10_B_projectFileInvalidGivesDefaultsWithOneWarning(t *testing.T) {
 	for name, content := range map[string]string{
 		"syntax":     `{"shell":"zzmark",,`,
 		"not object": `["zzmark"]`,
-		"too large": `{"shell":"zzmark"}` + strings.Repeat(" ", 1<<20),
+		"too large":  `{"shell":"zzmark"}` + strings.Repeat(" ", 1<<20),
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, warnings, out := sfLoad(t, content)
