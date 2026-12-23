@@ -323,7 +323,8 @@
       "properties": {
         "tool_use_id": {"type": "string"},
         "tool": {"type": "string"},
-        "input": {"type": "object", "additionalProperties": {}}
+        "input": {"type": "object", "additionalProperties": {}},
+        "truncated": {"type": "boolean", "description": "True when input was cut; absent when it is complete."}
       },
       "required": ["tool_use_id", "tool", "input"],
       "additionalProperties": false
