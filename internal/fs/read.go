@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	maxEntries = 5000      // fs.list entries per folder (F-11 edge cases)
-	maxInline  = 48 * 1024 // fs.read inline content (SPEC 6.2)
+	maxEntries   = 5000      // fs.list entries per folder (F-11 edge cases)
+	maxInline    = 48 * 1024 // fs.read inline content (SPEC 6.2)
+	maxOpenTries = 10        // openRead: opens of a path that saves keep replacing
 )
 
 type pathParams struct {
@@ -166,7 +167,9 @@ func (s *Service) read(ctx context.Context, req *rpc.Request) (any, error) {
 // openRead opens the regular file p for fs.read. For a Viewer the opened file must also be
 // the file p resolves to, and not a secret. A save renaming a new file over p between the
 // open and that check makes the two differ although nothing is wrong, so a refusal opens p
-// once more; only a second refusal denies. The reader gets the old or the new file.
+// again, up to maxOpenTries opens in all, and only the last refusal denies. Every try runs
+// the full check, so a secret is refused on every try and its content is never returned.
+// The reader gets the old or the new file.
 func (c *call) openRead(p string) (*os.File, iofs.FileInfo, error) {
 	for try := 0; ; try++ {
 		if fi, err := c.root.Stat(p); err != nil {
@@ -187,7 +190,7 @@ func (c *call) openRead(p string) (*os.File, iofs.FileInfo, error) {
 			return f, st, nil
 		}
 		_ = f.Close()
-		if try > 0 {
+		if try == maxOpenTries-1 {
 			return nil, nil, errDenied
 		}
 	}
