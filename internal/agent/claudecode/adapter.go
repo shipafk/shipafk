@@ -3,7 +3,6 @@
 package claudecode
 
 import (
-	"errors"
 	"log/slog"
 
 	"github.com/shipafk/shipafk/internal/agent"
@@ -22,9 +21,6 @@ const (
 	// MinVersion is the oldest version of the agent the adapter works with.
 	MinVersion = minVersion
 )
-
-// errNotBuilt is the answer of every method that has no body yet.
-var errNotBuilt = errors.New("claudecode: not available yet")
 
 // Options is what an Adapter is built from. Every field may be left zero.
 type Options struct {
