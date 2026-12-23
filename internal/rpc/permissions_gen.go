@@ -167,6 +167,8 @@ var table = map[string]MethodInfo{
 	"landing.retry":              {Name: "landing.retry", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "landing_id"},
 	"member.invite":              {Name: "member.invite", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeServer},
 	"member.list":                {Name: "member.list", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeServer},
+	"member.profile.get":         {Name: "member.profile.get", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeServer},
+	"member.profile.set":         {Name: "member.profile.set", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
 	"member.remove":              {Name: "member.remove", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeServer},
 	"member.update":              {Name: "member.update", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeServer},
 	"notify.settings.get":        {Name: "notify.settings.get", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeServer},
