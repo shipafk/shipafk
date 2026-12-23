@@ -534,17 +534,27 @@ func TestF01_C1_licenseHasTheCopyrightBlockAndAGPLText(t *testing.T) {
 	}
 }
 
-func TestF01_C1_claIsAPlaceholderWithTheLegalEntityLine(t *testing.T) {
+func TestF01_C1_claNamesTheLegalEntityAndHasEightClauses(t *testing.T) {
 	p := loadProd(t, root)
 	cla := readFile(t, root, "CLA.md")
-	if !strings.Contains(strings.ToLower(cla), "placeholder") {
-		t.Error("CLA.md does not say it is a placeholder")
+	if strings.Contains(strings.ToLower(cla), "placeholder") {
+		t.Error("CLA.md still calls itself a placeholder")
 	}
 	if !strings.Contains(cla, "\nLegal entity: "+p.entity()+"\n") {
 		t.Errorf("CLA.md has no line %q", "Legal entity: "+p.entity())
 	}
+	if party := "between You and " + p.entity() + ` (the "Licensee")`; !strings.Contains(cla, party) {
+		t.Errorf("CLA.md does not name the other party: want %q", party)
+	}
 	if !strings.Contains(cla, p.Name) {
 		t.Error("CLA.md does not carry the product name")
+	}
+	var clauses []string
+	for _, m := range regexp.MustCompile(`(?m)^## (\d+)\. \S`).FindAllStringSubmatch(cla, -1) {
+		clauses = append(clauses, m[1])
+	}
+	if want := []string{"1", "2", "3", "4", "5", "6", "7", "8"}; !slices.Equal(clauses, want) {
+		t.Errorf("CLA.md clause numbers = %v, want %v", clauses, want)
 	}
 }
 

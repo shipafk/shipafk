@@ -3,15 +3,13 @@
 # so only this repository has the workflow). It uses the CLA Assistant GitHub Action and
 # stores the signatures as a JSON file on a branch of this same repository.
 #
-# WRITTEN BUT NOT ENABLED. No remote repository exists yet. Before the owner turns it on:
+# What it needs:
 #   1. The signatures branch named in CLA_SIGNATURES_BRANCH must exist and must not be
 #      protected. The action creates the signatures file itself: never create it by hand.
-#   2. The document named in CLA_DOCUMENT_PATH must exist. It is a generated placeholder and
-#      the legal text is owed by the owner (open question Q-08, due at M8); this workflow
-#      holds no legal text of its own.
-#   3. This check is not a required check: do not add it to branch protection until the
-#      real CLA text exists.
-# Then push the file to the default branch of the public core repository.
+#   2. The document named in CLA_DOCUMENT_PATH must exist. It is generated from the product
+#      repository; this workflow holds no legal text of its own.
+# This check is not a required check: adding it to branch protection is a separate decision
+# for the owner.
 #
 # This is the only workflow that uses pull_request_target, because the action must run in
 # the base repository to comment on pull requests from forks and to write the signatures.
