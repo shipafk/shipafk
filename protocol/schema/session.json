@@ -93,14 +93,18 @@
         "type": "object",
         "properties": {
           "project_id": {"oneOf": [{"$ref": "common.json#/$defs/ulid"}, {"type": "null"}]},
-          "states": {"type": "array", "items": {"$ref": "#/$defs/session_state"}}
+          "states": {"type": "array", "items": {"$ref": "#/$defs/session_state"}},
+          "cursor": {"type": "string", "description": "The next_cursor of the previous result; absent for the first page."}
         },
         "required": ["project_id", "states"],
         "additionalProperties": false
       },
       "result": {
         "type": "object",
-        "properties": {"sessions": {"type": "array", "items": {"$ref": "#/$defs/session"}}},
+        "properties": {
+          "sessions": {"type": "array", "items": {"$ref": "#/$defs/session"}},
+          "next_cursor": {"type": "string", "description": "Present when more sessions follow; opaque to the app."}
+        },
         "required": ["sessions"],
         "additionalProperties": false
       }
@@ -127,7 +131,8 @@
               "type": "object",
               "properties": {
                 "session_id": {"$ref": "common.json#/$defs/session_id"},
-                "files": {"type": "array", "items": {"type": "string"}}
+                "files": {"type": "array", "items": {"type": "string"}},
+                "truncated": {"type": "boolean", "description": "True when files was cut; absent when it is complete."}
               },
               "required": ["session_id", "files"],
               "additionalProperties": false
