@@ -100,12 +100,12 @@ type Config struct {
 	Hooks     Hooks
 	Worktrees Worktrees
 	// Settings reads the project file of a checkout; nil: project.LoadSettings.
-	Settings  func(dir string, log *slog.Logger) project.Settings
+	Settings func(dir string, log *slog.Logger) project.Settings
 
 	DataDir string
 	Limits  Limits
 	// Memory returns the available memory in bytes; nil: the system's own reading.
-	Memory  func() (uint64, error)
+	Memory func() (uint64, error)
 }
 
 // Service is the session service.

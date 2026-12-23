@@ -198,6 +198,7 @@ var table = map[string]MethodInfo{
 	"session.rename":             {Name: "session.rename", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "session_id"},
 	"session.resume":             {Name: "session.resume", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "session_id"},
 	"session.start":              {Name: "session.start", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
+	"session.worktree.remove":    {Name: "session.worktree.remove", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "session_id"},
 	"terminal.attach":            {Name: "terminal.attach", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeServer},
 	"terminal.close":             {Name: "terminal.close", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
 	"terminal.list":              {Name: "terminal.list", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
