@@ -75,7 +75,7 @@ func (a *Adapter) Detect(ctx context.Context) (agent.Installation, error) {
 		return agent.Installation{}, fmt.Errorf("claudecode: reading the version: %w", err)
 	}
 	if cmp < 0 {
-		return agent.Installation{}, fmt.Errorf("%w: found %s, need %s or newer", agent.ErrTooOld, version, minVersion)
+		return agent.Installation{Path: path, Version: version}, fmt.Errorf("%w: found %s, need %s or newer", agent.ErrTooOld, version, minVersion)
 	}
 
 	found = agent.Installation{Path: path, Version: version}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/shipafk/shipafk/integrations"
 	"github.com/shipafk/shipafk/internal/agent"
+	"github.com/shipafk/shipafk/internal/agentauth"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/integration"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -43,6 +44,14 @@ func initIntegration(d *Deps) error {
 	if m, ok := Lookup[*terminal.Manager](d); ok {
 		cfg.Terminals = m
 	}
+	// The sign-in service starts after this module, so it is looked up at call time.
+	cfg.Agent = func(ctx context.Context, adapterID, memberID string) (integration.AgentMember, bool, error) {
+		a, ok := Lookup[*agentauth.Service](d)
+		if !ok {
+			return integration.AgentMember{}, false, nil
+		}
+		return a.Lookup(ctx, adapterID, memberID)
+	}
 	svc := integration.NewService(cfg)
 	svc.Register(router)
 	d.OnStop(svc.Close)
@@ -50,6 +59,13 @@ func initIntegration(d *Deps) error {
 		Provide(d, svc),
 		Provide[terminal.EnvProvider](d, integration.NewEnvProvider(integration.EnvConfig{
 			DataDir: d.Layout.Data, Manifests: svc.Manifests, State: st,
+			Member: func(ctx context.Context, memberID string) ([]string, error) {
+				a, ok := Lookup[*agentauth.Service](d)
+				if !ok {
+					return nil, nil
+				}
+				return a.ConfigEnv(ctx, memberID)
+			},
 		})),
 		HandleCtl(d, integration.CtlList, func(context.Context, json.RawMessage) (any, error) {
 			return svc.Listing(), nil
