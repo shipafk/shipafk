@@ -14,6 +14,7 @@ import (
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/platform"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -33,7 +34,8 @@ const (
 func init() { Register(Module{Name: "core", Order: OrderCore, Init: initCore}) }
 
 // initCore wires the services every feature builds on and provides them through the typed
-// registry: *sql.DB (migrated), *secret.Store, *identity.Server, *rpc.Router (hello
+// registry: *sql.DB (migrated), *secret.Store, *identity.Server, *feature.Set (the
+// switches of config.json, read once here), *rpc.Router (hello
 // registered; no proof checker, so x-proof methods fail closed until the proof module sets
 // one), *conn.Registry, rpc.Notifier (the same registry) and conn.ServeConfig, which a
 // listener module passes to Registry.Serve for each accepted socket. Nothing is listened
@@ -80,8 +82,9 @@ func initCore(d *Deps) error {
 	if err != nil {
 		return err
 	}
+	features := feature.New(cfg.FeatureNames(), d.Log)
 	router := rpc.NewRouter(d.Log)
-	conn.RegisterHello(router, helloInfo{db: db, serverID: srv.ID(), name: serverName(db), hosted: cfg.Hosted}, clk)
+	conn.RegisterHello(router, helloInfo{db: db, serverID: srv.ID(), name: serverName(db), hosted: cfg.Hosted, features: features}, clk)
 	reg := conn.NewRegistry(d.Log)
 	d.OnStop(func() error { closeConnections(d, reg, db, clk); return nil })
 
@@ -89,6 +92,7 @@ func initCore(d *Deps) error {
 		Provide(d, db),
 		Provide(d, sec),
 		Provide(d, srv),
+		Provide(d, features),
 		Provide(d, router),
 		Provide(d, reg),
 		Provide[rpc.Notifier](d, reg),
@@ -256,12 +260,14 @@ func (p pairTokens) Redeem(ctx context.Context, token string) (noise.RejectCode,
 	return noise.CodePairTokenInvalid, nil
 }
 
-// helloInfo answers hello: this server and the calling member, no capabilities yet.
+// helloInfo answers hello: this server, the calling member and, as capabilities, the
+// switches that are on.
 type helloInfo struct {
 	db       *sql.DB
 	serverID string
 	name     string
 	hosted   bool
+	features *feature.Set
 }
 
 func (h helloInfo) HelloInfo(ctx context.Context, c rpc.Caller) (conn.HelloInfo, error) {
@@ -270,7 +276,8 @@ func (h helloInfo) HelloInfo(ctx context.Context, c rpc.Caller) (conn.HelloInfo,
 		return conn.HelloInfo{}, err
 	}
 	return conn.HelloInfo{
-		Server: conn.HelloServer{ID: h.serverID, Name: h.name, Version: version.Version, OS: runtime.GOOS, Hosted: h.hosted},
-		Member: conn.HelloMember{ID: c.MemberID(), Role: c.Role(), DisplayName: display},
+		Server:       conn.HelloServer{ID: h.serverID, Name: h.name, Version: version.Version, OS: runtime.GOOS, Hosted: h.hosted},
+		Member:       conn.HelloMember{ID: c.MemberID(), Role: c.Role(), DisplayName: display},
+		Capabilities: h.features.Names(),
 	}, nil
 }

@@ -215,6 +215,104 @@ func TestF05_B_configMalformedFilesRejected(t *testing.T) {
 	}
 }
 
+func TestF05_B_configFeaturesRoundTripAndCompare(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	want := config.Default(t.TempDir())
+	want.Features = "git,sessions,agent:claude-code,from-a-newer-program"
+	if err := config.Save(path, want); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	names := []any{"git", "sessions", "agent:claude-code", "from-a-newer-program"}
+	if got := rawKeys(t, path)["features"]; !reflect.DeepEqual(got, names) {
+		t.Errorf("features in the file = %#v, want the array %v", got, names)
+	}
+	got, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got != want {
+		t.Errorf("Load = %+v, want %+v", got, want)
+	}
+	again, err := config.Load(path)
+	if err != nil || again != got {
+		t.Errorf("two loads of one file = %+v, %v; want equal configs", again, err)
+	}
+	wantNames := []string{"git", "sessions", "agent:claude-code", "from-a-newer-program"}
+	if !reflect.DeepEqual(got.FeatureNames(), wantNames) {
+		t.Errorf("FeatureNames = %v, want %v", got.FeatureNames(), wantNames)
+	}
+}
+
+func TestF05_B_configWithoutFeaturesLoadsNone(t *testing.T) {
+	for name, body := range map[string]string{
+		"no key":     `{}`,
+		"empty list": `{"features": []}`,
+		"null":       `{"features": null}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c, err := config.Load(path)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := c.FeatureNames(); len(got) != 0 {
+				t.Errorf("FeatureNames = %v, want none", got)
+			}
+			if err := config.Save(path, c); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			if _, ok := rawKeys(t, path)["features"]; ok {
+				t.Error("an empty features list was written, want the key omitted")
+			}
+		})
+	}
+}
+
+func TestF05_B_configRejectsBadFeatures(t *testing.T) {
+	for name, body := range map[string]string{
+		"not a list":     `{"features": "git"}`,
+		"not strings":    `{"features": [1]}`,
+		"empty name":     `{"features": [""]}`,
+		"null entry":     `{"features": [null]}`,
+		"upper case":     `{"features": ["Git"]}`,
+		"space":          `{"features": [" git"]}`,
+		"comma":          `{"features": ["git,sessions"]}`,
+		"leading digit":  `{"features": ["1git"]}`,
+		"underscore":     `{"features": ["agent_config"]}`,
+		"good then bad":  `{"features": ["git", "-x"]}`,
+		"trailing space": `{"features": ["git "]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := config.Load(path); err == nil || !strings.Contains(err.Error(), "features") {
+				t.Errorf("Load of %s = %v, want an error naming features", body, err)
+			}
+		})
+	}
+}
+
+// A relay list and a features list are read from one file together.
+func TestF05_B_configFeaturesBesideARelayList(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	body := `{"relay_url": ["wss://a.example.invalid", "wss://b.example.invalid"], "features": ["git"]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(c.Relays()) != 2 || !reflect.DeepEqual(c.FeatureNames(), []string{"git"}) {
+		t.Errorf("relays %v, features %v; want two relays and git", c.Relays(), c.FeatureNames())
+	}
+}
+
 func TestF05_B_configMissingFileIsNotExist(t *testing.T) {
 	_, err := config.Load(filepath.Join(t.TempDir(), "config.json"))
 	if !errors.Is(err, fs.ErrNotExist) {
