@@ -82,7 +82,7 @@ func startPairCLI(t *testing.T) *pairCLIRig {
 	}
 	r := &coreRun{t: t, l: l, served: make(chan error, 64)}
 	stop := startDaemon(t, coreOpts(l), []daemon.Module{
-		coreModule(t), memberModule(t),
+		coreModule(t), auditModule(t), memberModule(t),
 		moduleAt(t, daemon.OrderCtl, "the ctl module of wire_ctl.go"),
 		moduleAt(t, daemon.OrderPair, "the pair module of wire_pair.go"),
 		r.listener(),

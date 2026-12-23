@@ -47,7 +47,7 @@ func TestF07_A2_daemonWiresChallengeAndProofChecker(t *testing.T) {
 	useMasterKey(t, newMasterKey(t))
 	l := coreLayout(t.TempDir())
 	cr := &coreRun{t: t, l: l, served: make(chan error, 64)}
-	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), memberModule(t), proofModule(t), cr.listener()})
+	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), auditModule(t), memberModule(t), proofModule(t), cr.listener()})
 	var once sync.Once
 	var stopErr error
 	cr.stop = func() error {

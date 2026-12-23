@@ -90,7 +90,7 @@ func startIntegrationTerminals(t *testing.T) *termRig {
 		t.Fatal(err)
 	}
 	r := &coreRun{t: t, l: l, served: make(chan error, 64)}
-	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), memberModule(t), terminalModule(t), integrationModule(t), pm, r.listener()})
+	stop := startDaemon(t, coreOpts(l), []daemon.Module{coreModule(t), auditModule(t), memberModule(t), terminalModule(t), integrationModule(t), pm, r.listener()})
 	var once sync.Once
 	var stopErr error
 	r.stop = func() error {

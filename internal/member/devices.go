@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/invite"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -46,8 +47,9 @@ type inviteResult struct {
 }
 
 // invite stores r and returns its pairing string. The plaintext token lives only in the
-// answer; an invite whose pairing string cannot be built is deleted again.
-func (s *Service) invite(ctx context.Context, r invite.Request, limit error) (any, error) {
+// answer; an invite whose pairing string cannot be built, or whose audit entry (nil for
+// none) cannot be written, is deleted again.
+func (s *Service) invite(ctx context.Context, r invite.Request, limit error, entry *audit.Entry) (any, error) {
 	c, err := s.inv.Create(ctx, r)
 	if errors.Is(err, invite.ErrLimit) {
 		return nil, limit
@@ -55,6 +57,9 @@ func (s *Service) invite(ctx context.Context, r invite.Request, limit error) (an
 		return nil, err
 	}
 	uri, err := s.link(c.Token)
+	if err == nil && entry != nil {
+		err = s.record(ctx, *entry)
+	}
 	if err != nil {
 		return nil, errors.Join(err, s.inv.Revoke(context.WithoutCancel(ctx), c.ID))
 	}
@@ -68,7 +73,7 @@ func (s *Service) DeviceInvite(ctx context.Context, req *rpc.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return s.invite(ctx, invite.Request{Kind: invite.KindDevice, MemberID: c.MemberID(), CreatedBy: c.MemberID()}, errDevices)
+	return s.invite(ctx, invite.Request{Kind: invite.KindDevice, MemberID: c.MemberID(), CreatedBy: c.MemberID()}, errDevices, nil)
 }
 
 // MemberInvite is member.invite (admin and above): a 24-hour pairing string for a new
@@ -100,7 +105,8 @@ func (s *Service) MemberInvite(ctx context.Context, req *rpc.Request) (any, erro
 			return nil, fmt.Errorf("member: read project: %w", err)
 		}
 	}
-	return s.invite(ctx, invite.Request{Kind: invite.KindMember, Role: p.Role, ProjectIDs: p.ProjectIDs, CreatedBy: c.MemberID()}, errMembers)
+	return s.invite(ctx, invite.Request{Kind: invite.KindMember, Role: p.Role, ProjectIDs: p.ProjectIDs, CreatedBy: c.MemberID()}, errMembers,
+		&audit.Entry{MemberID: c.MemberID(), DeviceID: c.DeviceID(), Action: "member.invite", Target: p.Role})
 }
 
 type listedDevice struct {
@@ -218,7 +224,7 @@ func (s *Service) DeviceRevoke(ctx context.Context, req *rpc.Request) (any, erro
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return nil, fmt.Errorf("member: device.revoke params: %w", err)
 	}
-	if err := s.Revoke(ctx, p.DeviceID, c.MemberID()); err != nil {
+	if err := s.revoke(ctx, p.DeviceID, c.MemberID(), c.DeviceID()); err != nil {
 		return nil, err
 	}
 	return struct{}{}, nil
@@ -231,20 +237,26 @@ type deviceRevoked struct {
 }
 
 // Revoke revokes an active device on behalf of member by, who must exist: it stores
-// revoked_at, sends device.revoked to the device and the admins, then closes every live
-// connection of the device before it returns, and asks the push registrar to delete the
-// device's push registration. An unknown or already revoked device is permission_denied.
-// Callers check that by may revoke the device.
+// revoked_at with the device.revoke audit entry, sends device.revoked to the device and the
+// admins, then closes every live connection of the device before it returns, and asks the
+// push registrar to delete the device's push registration. An unknown or already revoked
+// device is permission_denied. Callers check that by may revoke the device.
 func (s *Service) Revoke(ctx context.Context, deviceID, by string) error {
+	return s.revoke(ctx, deviceID, by, "")
+}
+
+// revoke is Revoke; byDevice is the device by acts from, "" when there is none.
+func (s *Service) revoke(ctx context.Context, deviceID, by, byDevice string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("member: begin: %w", err)
 	}
 	defer tx.Rollback()
 	var ev deviceRevoked
+	var name string
 	var pushReg sql.NullString
 	err = tx.QueryRowContext(ctx, `UPDATE devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL
-		RETURNING id, member_id, push_reg_id`, s.clk.Now().UnixMilli(), deviceID).Scan(&ev.DeviceID, &ev.MemberID, &pushReg)
+		RETURNING id, member_id, name, push_reg_id`, s.clk.Now().UnixMilli(), deviceID).Scan(&ev.DeviceID, &ev.MemberID, &name, &pushReg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errDenied
 	} else if err != nil {
@@ -252,6 +264,9 @@ func (s *Service) Revoke(ctx context.Context, deviceID, by string) error {
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT display_name FROM members WHERE id = ?`, by).Scan(&ev.By); err != nil {
 		return fmt.Errorf("member: read the revoking member: %w", err)
+	}
+	if err := s.recordTx(ctx, tx, audit.Entry{MemberID: by, DeviceID: byDevice, Action: "device.revoke", Target: name}); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("member: commit: %w", err)

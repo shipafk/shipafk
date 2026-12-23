@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"unicode/utf8"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/identity"
@@ -42,12 +43,20 @@ var (
 	errMembers     = &rpc.Error{Code: serverError, DataCode: "resource_exhausted", Message: "This server has the most members it can have."}
 	errDevices     = &rpc.Error{Code: serverError, DataCode: "resource_exhausted", Message: "This member has the most devices they can have."}
 	errNoDevice    = errors.New("member: no active device with that id")
+	errNoAudit     = errors.New("member: no audit recorder that can write the entry")
 )
+
+// txRecorder is the part of *audit.Log that writes an entry inside a transaction.
+type txRecorder interface {
+	RecordTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error
+}
 
 // Config configures a Service. A nil Notifier sends no events; a nil Logger discards.
 // Invites, Conns, Push and Link serve the device and member methods (devices.go): Push
 // finds the push registrar at call time (false while none is provided), Link builds the
-// PROTOCOL 2.5 pairing string of a pairing token.
+// PROTOCOL 2.5 pairing string of a pairing token. Audit records pairing, member invites and
+// device revocation; without it those operations fail. Pairing and revocation also need it
+// to have the RecordTx method of *audit.Log.
 type Config struct {
 	DB       *sql.DB
 	Server   *identity.Server
@@ -58,6 +67,7 @@ type Config struct {
 	Conns    *conn.Registry
 	Push     func() (PushRegistrar, bool)
 	Link     func(token string) (string, error)
+	Audit    audit.Recorder
 }
 
 // Service serves pair.complete and the device and member methods, and reads device keys.
@@ -72,6 +82,7 @@ type Service struct {
 	conns *conn.Registry
 	push  func() (PushRegistrar, bool)
 	link  func(token string) (string, error)
+	audit audit.Recorder
 }
 
 // New returns a Service.
@@ -81,7 +92,30 @@ func New(cfg Config) *Service {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Service{db: cfg.DB, srv: cfg.Server, n: cfg.Notifier, clk: cfg.Clock, ids: id.NewGenerator(cfg.Clock.Now), log: log,
-		inv: cfg.Invites, conns: cfg.Conns, push: cfg.Push, link: cfg.Link}
+		inv: cfg.Invites, conns: cfg.Conns, push: cfg.Push, link: cfg.Link, audit: cfg.Audit}
+}
+
+// record writes e on its own, for an operation that has no transaction here.
+func (s *Service) record(ctx context.Context, e audit.Entry) error {
+	if s.audit == nil {
+		return errNoAudit
+	}
+	if err := s.audit.Record(ctx, e); err != nil {
+		return fmt.Errorf("member: %s: %w", e.Action, err)
+	}
+	return nil
+}
+
+// recordTx writes e inside tx, so it commits with the change or not at all.
+func (s *Service) recordTx(ctx context.Context, tx *sql.Tx, e audit.Entry) error {
+	r, ok := s.audit.(txRecorder)
+	if !ok {
+		return errNoAudit
+	}
+	if err := r.RecordTx(ctx, tx, e); err != nil {
+		return fmt.Errorf("member: %s: %w", e.Action, err)
+	}
+	return nil
 }
 
 type pairParams struct {
@@ -131,8 +165,9 @@ type created struct {
 
 // PairComplete is the pair.complete handler (PROTOCOL 3.7, PAIR-EDGES). In one
 // transaction it reads the invite the connection's handshake redeemed, re-checks the
-// limits, stores the member (owner and member invites), the device and the project
-// access, then promotes the connection to the new device. Any failure stores nothing.
+// limits, stores the member (owner and member invites), the device, the project access
+// and the device.pair audit entry, then promotes the connection to the new device. Any
+// failure stores nothing.
 func (s *Service) PairComplete(ctx context.Context, req *rpc.Request) (any, error) {
 	var p pairParams
 	if err := json.Unmarshal(req.Params, &p); err != nil { // the router validated them against the schema
@@ -252,6 +287,9 @@ func (s *Service) store(ctx context.Context, inviteID string, noiseKey, sign, pr
 	if err != nil {
 		return created{}, fmt.Errorf("member: device certificate: %w", err)
 	}
+	if err := s.recordTx(ctx, tx, audit.Entry{MemberID: c.memberID, DeviceID: c.deviceID, Action: "device.pair", Target: p.DeviceName}); err != nil {
+		return created{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return created{}, fmt.Errorf("member: commit: %w", err)
 	}
@@ -275,7 +313,8 @@ func (s *Service) checkNewMember(ctx context.Context, tx *sql.Tx, role string) e
 }
 
 // undo removes what a pair.complete stored when its connection could not be promoted,
-// so the failed call leaves no rows.
+// so the failed call leaves no rows. That includes its audit entry: the pairing never
+// completed.
 func (s *Service) undo(ctx context.Context, c created) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err == nil {
@@ -285,6 +324,10 @@ func (s *Service) undo(ctx context.Context, c created) {
 			if _, err = tx.ExecContext(ctx, `DELETE FROM project_access WHERE member_id = ?`, c.memberID); err == nil {
 				_, err = tx.ExecContext(ctx, `DELETE FROM members WHERE id = ?`, c.memberID)
 			}
+		}
+		if err == nil {
+			// The device id is new in this call, so this matches its own entry only.
+			_, err = tx.ExecContext(ctx, `DELETE FROM audit_log WHERE action = 'device.pair' AND device_id = ?`, c.deviceID)
 		}
 		if err == nil {
 			err = tx.Commit()
