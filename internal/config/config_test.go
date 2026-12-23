@@ -219,7 +219,8 @@ func TestF05_B_configMalformedFilesRejected(t *testing.T) {
 func TestF05_B_configFeaturesRoundTripAndCompare(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	want := config.Default(t.TempDir())
-	want.Features = "git,sessions," + string(feature.Agent) + ",from-a-newer-program"
+	// The field's type is unexported, so a built string is set through reflect.
+	reflect.ValueOf(&want.Features).Elem().SetString("git,sessions," + string(feature.Agent) + ",from-a-newer-program")
 	if err := config.Save(path, want); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
