@@ -1,6 +1,5 @@
 # CI for the core repository: the SPEC 9 core definition of done, run on Linux, macOS and
-# Windows. WRITTEN BUT NOT ENABLED: no remote repository exists yet, so nothing here has
-# run. It starts running when the file reaches the default branch of the public core repo.
+# Windows. It runs on pushes to main, on pull requests and when started by hand.
 #
 # Rules this file follows (checked by internal/ci, no network):
 #   - the Go lines of SPEC 9 run directly as steps, not through make: GNU make is absent on
@@ -8,8 +7,9 @@
 #   - every third-party action is pinned by its full commit SHA, the version in a comment;
 #   - read-only token, no secrets, no pull_request_target, one job timeout, stale runs cancel.
 #
-# Left out on purpose: the -tags=agent line (the Claude Code adapter arrives at M4) and
-# product/check --release (release check, M8). SPEC 9 lists both for later milestones.
+# Left out on purpose: the -tags=agent line (those tests need a signed-in Claude Code and
+# use its owner's plan, which a hosted runner does not have) and product/check --release
+# (release check, M8).
 #
 # The product/ submodule is a relative URL in .gitmodules and its repository is public, so
 # the job token can clone it. The six-target cross-build runs on the Linux and macOS legs

@@ -1,7 +1,7 @@
 package ci
 
-// S64 self-tests: the workflow files are checked for SYNTAX and policy only, because they
-// cannot run until a remote repository exists. No YAML parser is a dependency (SPEC 3.3),
+// S64 self-tests: the workflow files are checked for SYNTAX and policy only, because only
+// the hosting service can run them. No YAML parser is a dependency (SPEC 3.3),
 // so the checks are line based and rely on block style, which both workflows use. The
 // product name, slug, organisation and module path are read from product/product.json at
 // run time; no test writes them as literals.
@@ -341,7 +341,8 @@ func TestF05_B_everyWorkflowFilePassesSyntaxAndPolicyChecks(t *testing.T) {
 }
 
 // spec9 are the SPEC 9 core lines the CI runs directly, in the form the Makefile gate
-// uses them. Left out: the -tags=agent line (M4) and product/check --release (M8).
+// uses them. Left out: the -tags=agent line (it needs a signed-in agent, which a hosted
+// runner does not have) and product/check --release (M8).
 var spec9 = []string{
 	"go run ./product/gen -repo core -out .",
 	"go run ./protocol/cmd/rpcgen -out internal/rpc/permissions_gen.go",
@@ -402,7 +403,7 @@ func TestF05_B_ciRunsSpec9GoLinesDirectlyOnThreeOperatingSystems(t *testing.T) {
 		case l == "make" || strings.HasPrefix(l, "make ") || strings.Contains(l, "$(MAKE)"):
 			t.Errorf("ci.yml runs make (absent on Windows): %q", l)
 		case strings.Contains(l, "-tags=agent"), strings.Contains(l, "--release"):
-			t.Errorf("ci.yml carries a line that belongs to M4 or M8: %q", l)
+			t.Errorf("ci.yml carries an agent-tag or release-check line: %q", l)
 		case strings.Contains(l, "GOTOOLCHAIN") && !strings.HasSuffix(l, "auto"):
 			t.Errorf("ci.yml must allow toolchain download: %q", l)
 		}
@@ -459,11 +460,51 @@ func TestF05_B_claWorkflowUsesTheCLAActionWithSignaturesInThisRepository(t *test
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(m[1]))); err != nil {
 		t.Errorf("CLA_DOCUMENT_PATH %q does not exist in the repository: %v", m[1], err)
 	}
-	// The header says the workflow is not enabled and what must exist first.
+	// The header says what must exist first and that the check is not required.
 	head := strings.ToLower(text[:strings.Index(text, "\nname:")])
-	for _, want := range []string{"not enabled", "signatures branch", "not a required check", "legal"} {
+	for _, want := range []string{"signatures branch", "must exist", "not a required check", "legal"} {
 		if !strings.Contains(head, want) {
 			t.Errorf("cla.yml header comment lacks %q", want)
+		}
+	}
+	// The token is read-only by default; only the one job widens it.
+	if !strings.Contains(text, "\npermissions:\n  contents: read\n") {
+		t.Error("cla.yml top-level permissions must be exactly contents: read")
+	}
+}
+
+// No workflow comment describes itself as switched off or the CLA as unfinished.
+func TestF05_B_workflowsDoNotCallThemselvesDisabled(t *testing.T) {
+	for _, name := range []string{"ci.yml", "cla.yml"} {
+		text := strings.ToLower(readWorkflow(t, name))
+		for _, stale := range []string{"not enabled", "no remote repository", "placeholder"} {
+			if strings.Contains(text, stale) {
+				t.Errorf("%s still says %q", name, stale)
+			}
+		}
+	}
+}
+
+// The real cla.yml, broken one way at a time, is refused.
+func TestF05_B_claWorkflowStillRefusesUnpinnedActionWriteTokenAndRunStep(t *testing.T) {
+	text := readWorkflow(t, "cla.yml")
+	pol := policy{lits: literals(t), allowTarget: true}
+	if bad := check(text, pol); len(bad) != 0 {
+		t.Fatalf("cla.yml rejected before any change: %v", bad)
+	}
+	for _, c := range []struct{ name, text, want string }{
+		{"unpinned action", regexp.MustCompile(`@[0-9a-f]{40}`).ReplaceAllString(text, "@v2"), "40-hex"},
+		{"write-all token", strings.Replace(text, "\npermissions:\n  contents: read\n", "\npermissions: write-all\n", 1), "write-all"},
+		{"personal access token", strings.Replace(text, "secrets.GITHUB_TOKEN", "secrets.PERSONAL_ACCESS_TOKEN", 1), "PERSONAL_ACCESS_TOKEN"},
+		{"run step", text + "      - run: id\n", "must not run"},
+	} {
+		if c.text == text {
+			t.Errorf("%s: the change did not apply to cla.yml", c.name)
+			continue
+		}
+		bad := check(c.text, pol)
+		if !slices.ContainsFunc(bad, func(s string) bool { return strings.Contains(s, c.want) }) {
+			t.Errorf("%s: want a problem containing %q, got %v", c.name, c.want, bad)
 		}
 	}
 }
