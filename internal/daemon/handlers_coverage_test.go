@@ -49,12 +49,12 @@ var methodRows = []methodRow{
 	{"S63a", "", []string{"fs.upload.begin"}},
 	{"S63b", "", []string{"fs.download.begin"}},
 	{"S1-M14", "", []string{"agent.auth.login.start", "agent.auth.status"}},
+	{"S1-M16", "", []string{"git.branch.create", "git.branches", "git.checkout", "git.commit", "git.diff", "git.discard", "git.fetch", "git.log", "git.pull", "git.push", "git.stage", "git.status", "git.unstage", "member.profile.get", "member.profile.set"}},
 
 	// Deferred to M4 (core B: agent sign-in, sessions, approvals, git, landing, GitHub).
 	{"F-13", "M4", []string{"session.end", "session.get", "session.interrupt", "session.list", "session.prompt", "session.rename", "session.resume", "session.start"}},
 	{"F-14", "M4", []string{"session.attach.begin", "session.event.blob", "session.events"}},
 	{"F-15", "M4", []string{"approval.decide"}},
-	{"F-18", "M4", []string{"git.branch.create", "git.branches", "git.checkout", "git.commit", "git.diff", "git.discard", "git.fetch", "git.log", "git.pull", "git.push", "git.stage", "git.status", "git.unstage"}},
 	{"F-19", "M4", []string{"landing.cancel", "landing.enqueue", "landing.list", "landing.resolution.approve", "landing.retry"}},
 	{"F-20", "M4", []string{"github.pr.create", "github.pr.get", "github.pr.list", "github.pr.merge", "github.pr.review", "github.runs.get", "github.runs.list", "github.runs.rerun"}},
 
