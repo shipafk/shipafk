@@ -38,11 +38,11 @@ type rpcPrincipal struct {
 	projects       []string
 }
 
-func (p rpcPrincipal) Pairing() bool                  { return false }
-func (p rpcPrincipal) Role() rpc.Role                 { return p.role }
-func (p rpcPrincipal) Revoked() bool                  { return false }
-func (p rpcPrincipal) MemberID() string               { return p.member }
-func (p rpcPrincipal) DeviceID() string               { return p.device }
+func (p rpcPrincipal) Pairing() bool                   { return false }
+func (p rpcPrincipal) Role() rpc.Role                  { return p.role }
+func (p rpcPrincipal) Revoked() bool                   { return false }
+func (p rpcPrincipal) MemberID() string                { return p.member }
+func (p rpcPrincipal) DeviceID() string                { return p.device }
 func (p rpcPrincipal) HasProjectAccess(id string) bool { return slices.Contains(p.projects, id) }
 
 var rpcCallers = map[string]rpcPrincipal{
