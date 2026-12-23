@@ -28,6 +28,7 @@ const (
 	hkExamplesFolder = "q09-events"
 	hkFixedSession   = "00000000-0000-4000-8000-000000000000"
 	hkFixedUser      = "user"
+	hkFixedSummary   = "<summary>\nThe session was compacted.\n</summary>"
 )
 
 // hkRequired are the events that the steps of the ordinary session bring about. The other
@@ -184,6 +185,11 @@ func (rule hkRule) apply(s string) string {
 	return b.String()
 }
 
+var hkNotInFolderName = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+// hkFolderName is path as it appears in the name of a transcript's folder.
+func hkFolderName(path string) string { return hkNotInFolderName.ReplaceAllString(path, "-") }
+
 // hkRules lists the replacements for a session, longest paths first so that a path inside
 // the home folder is replaced before the home folder is.
 func hkRules(sessionID, repo string) ([]hkRule, error) {
@@ -209,6 +215,16 @@ func hkRules(sessionID, repo string) ([]hkRule, error) {
 		}
 	}
 	addPath(repo, fixedRepo, false)
+	// The agent names the folder that holds a transcript after the repository's path, with
+	// every other character than a letter or digit turned into a dash.
+	repos := []string{repo}
+	if resolved, err := filepath.EvalSymlinks(repo); err == nil && resolved != repo {
+		repos = append(repos, resolved)
+	}
+	slices.SortFunc(repos, func(a, b string) int { return len(b) - len(a) })
+	for _, r := range repos {
+		rules = append(rules, hkRule{old: hkFolderName(r), with: hkFolderName(fixedRepo), fold: windows})
+	}
 	homes := []string{home}
 	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != home {
 		homes = append(homes, resolved)
@@ -254,6 +270,11 @@ func hkScrubValue(v any, rules []hkRule) (any, error) {
 		for key := range v {
 			if hkScrubString(key, rules) != key {
 				return nil, errors.New("an object key holds personal text, so replacing it would change the structure")
+			}
+			// A compaction summary repeats the person's own instructions: none of it is kept.
+			if _, ok := v[key].(string); ok && key == "compact_summary" {
+				v[key] = hkFixedSummary
+				continue
 			}
 			scrubbed, err := hkScrubValue(v[key], rules)
 			if err != nil {
