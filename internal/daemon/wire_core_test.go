@@ -23,6 +23,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/daemon"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/jsonschema"
 	"github.com/shipafk/shipafk/internal/platform"
@@ -701,6 +702,57 @@ func TestF02_B_wiredDaemonHelloReturnsServerTimeAndVersion(t *testing.T) {
 				t.Fatal(err)
 			}
 			sec.AssertAbsent(t, "daemon log", logs)
+		})
+	}
+}
+
+// hello.capabilities is the switches config.json turns on: sorted, without duplicates or
+// unknown names, and [] (never null) when none is on.
+func TestF05_B_wiredHelloListsTheSwitchesThatAreOn(t *testing.T) {
+	for _, c := range []struct {
+		name, config, want string
+	}{
+		{"no config file", "", `[]`},
+		{"no features key", `{}`, `[]`},
+		{"only an unknown name", `{"features":["no-such-switch"]}`, `[]`},
+		{"some on", `{"features":["sessions","git","no-such-switch","git"]}`, `["git","sessions"]`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			useMasterKey(t, newMasterKey(t))
+			l := coreLayout(t.TempDir())
+			if c.config != "" {
+				if err := os.WriteFile(l.Config, []byte(c.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := startCore(t, l)
+			set, ok := daemon.Lookup[*feature.Set](run.d)
+			if !ok {
+				t.Fatal("*feature.Set is not provided by the core module")
+			}
+			dev := coreDeviceKey(t)
+			run.addDevice(dev, "owner")
+			ans := run.mustDial(dev).call("hello", `{}`)
+			if ans.Error != nil {
+				t.Fatalf("hello answered error %d %q", ans.Error.Code, ans.errCode())
+			}
+			if err := coreSchemas(t).Validate("hello.result", ans.Result); err != nil {
+				t.Errorf("hello result does not match the hello.result schema: %v", err)
+			}
+			var res struct {
+				Capabilities json.RawMessage `json:"capabilities"`
+			}
+			if err := json.Unmarshal(ans.Result, &res); err != nil {
+				t.Fatal(err)
+			}
+			if string(res.Capabilities) != c.want {
+				t.Errorf("capabilities = %s, want %s", res.Capabilities, c.want)
+			}
+			for _, k := range feature.Known() {
+				if on, listed := set.On(k), strings.Contains(c.want, `"`+string(k)+`"`); on != listed {
+					t.Errorf("provided set: %s on = %v, want %v", k, on, listed)
+				}
+			}
 		})
 	}
 }

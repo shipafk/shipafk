@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/shipafk/shipafk/internal/brand"
 )
@@ -25,6 +27,10 @@ type Config struct {
 	// order, unused entries empty; an array keeps Config comparable. Readers use Relays.
 	MoreRelays [MaxRelays - 1]string `json:"-"`
 
+	// Features holds the names of the features list, comma-joined, in file order; one string
+	// keeps Config comparable. Readers use FeatureNames.
+	Features featureList `json:"features,omitempty"`
+
 	// Direct mode (F-04, D-54, D-57), omitted while unset. DirectDomain alone means ACME; it
 	// is also the public host of the pairing string's direct URL with certificate files or
 	// behind a proxy. A BehindProxyPort of 0 is omitted and loads as the default.
@@ -34,6 +40,44 @@ type Config struct {
 	BehindProxy      bool   `json:"behind_proxy,omitempty"`
 	BehindProxyPort  int    `json:"behind_proxy_port,omitempty"`
 	ACMEDirectoryURL string `json:"acme_directory_url,omitempty"` // empty: the production Let's Encrypt endpoint
+}
+
+// featureName is the form of one entry of features. A name of this form that the program
+// does not know is kept: an older daemon must still start.
+var featureName = regexp.MustCompile(`^[a-z][a-z0-9:-]*$`)
+
+// featureList is a comma-joined string in Go and an array of names in config.json.
+type featureList string
+
+// UnmarshalJSON reads an array of names; null keeps the value already there.
+func (f *featureList) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var list []string
+	if json.Unmarshal(b, &list) != nil {
+		return errors.New("features must be a list of strings")
+	}
+	for i, name := range list {
+		if !featureName.MatchString(name) {
+			return fmt.Errorf("features[%d] is not a feature name (%s)", i, featureName)
+		}
+	}
+	*f = featureList(strings.Join(list, ","))
+	return nil
+}
+
+// MarshalJSON writes the names as an array.
+func (f featureList) MarshalJSON() ([]byte, error) {
+	return json.Marshal(Config{Features: f}.FeatureNames())
+}
+
+// FeatureNames returns the features list; nil when the file names none.
+func (c Config) FeatureNames() []string {
+	if c.Features == "" {
+		return nil
+	}
+	return strings.Split(string(c.Features), ",")
 }
 
 // DefaultBehindProxyPort is the loopback port behind a reverse proxy when none is set (D-57).

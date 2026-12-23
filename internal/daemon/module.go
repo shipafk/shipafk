@@ -13,17 +13,32 @@ import (
 // services first, the features on top of them, the listeners last (they stop first).
 const (
 	OrderCore        = 100 // store, identity, secret, router, hello, connection server
+	OrderVault       = 120 // secrets encrypted at rest
+	OrderAudit       = 130 // audit writer
 	OrderMember      = 200 // members, devices, audit
 	OrderProof       = 210 // auth.challenge and proof checking
 	OrderProject     = 300
 	OrderFS          = 310
 	OrderTerminal    = 320
 	OrderIntegration = 330
+	OrderAgent       = 340 // agent adapters
+	OrderHook        = 345 // local hook endpoint
+	OrderGitOps      = 350
+	OrderEnv         = 355
+	OrderSession     = 360
+	OrderApproval    = 365
+	OrderLanding     = 370
+	OrderGitHub      = 375
+	OrderAction      = 380
+	OrderAgentConfig = 385
+	OrderPreview     = 390
+	OrderDB          = 395
 	OrderPush        = 400
 	OrderStatus      = 500
 	OrderCtl         = 510 // local control socket
 	OrderPair        = 520
 	OrderUpdate      = 530
+	OrderIdle        = 540
 	OrderRelay       = 900 // relay client listener
 	OrderDirect      = 910 // direct HTTPS listener
 )
