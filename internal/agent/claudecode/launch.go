@@ -13,9 +13,6 @@ import (
 	"github.com/shipafk/shipafk/internal/brand"
 )
 
-// program is the command a session runs.
-const program = "claude"
-
 // The time limits of the hooks, in seconds. A permission request waits a day for a
 // member; no other hook may hold the agent up.
 const (
