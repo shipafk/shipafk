@@ -72,6 +72,7 @@ session.interrupt member
 session.end member
 session.resume member
 session.rename member
+session.worktree.remove member
 approval.decide member
 git.status viewer
 git.diff viewer
@@ -244,8 +245,8 @@ func f27Report(t *testing.T, problems []string) {
 
 func TestF27_A1_gateLevelRoleMatrix(t *testing.T) {
 	table := f27Table(t)
-	if len(table) != 119 {
-		t.Fatalf("the 4.6 table has %d methods, want 119", len(table))
+	if len(table) != 120 {
+		t.Fatalf("the 4.6 table has %d methods, want 120", len(table))
 	}
 	want := slices.Sorted(func(yield func(string) bool) {
 		for k := range table {

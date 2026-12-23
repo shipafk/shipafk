@@ -26,7 +26,8 @@
             "cwd_changed",
             "parked",
             "resumed",
-            "session_ended"
+            "session_ended",
+            "setup_warning"
           ]
         },
         "payload": {}
@@ -261,6 +262,18 @@
           },
           "required": ["session_id", "seq", "ts", "kind", "payload"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "setup_warning"},
+            "payload": {"$ref": "#/kinds/setup_warning"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
         }
       ],
       "description": "A session event: its position and one of the kinds with the payload of that kind."
@@ -399,6 +412,12 @@
       "type": "object",
       "properties": {"reason": {"type": "string"}, "exit_code": {"type": ["integer", "null"]}},
       "required": ["reason", "exit_code"],
+      "additionalProperties": false
+    },
+    "setup_warning": {
+      "type": "object",
+      "properties": {"exit_code": {"type": "integer"}, "log_tail": {"type": "string", "maxLength": 4096}},
+      "required": ["exit_code", "log_tail"],
       "additionalProperties": false
     }
   }

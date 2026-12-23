@@ -27,7 +27,8 @@
         "created_at": {"$ref": "common.json#/$defs/time_ms"},
         "updated_at": {"$ref": "common.json#/$defs/time_ms"},
         "ended_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]},
-        "end_reason": {"type": ["string", "null"]}
+        "end_reason": {"type": ["string", "null"]},
+        "last_activity": {"type": ["string", "null"], "maxLength": 200}
       },
       "required": [
         "id",
@@ -325,6 +326,19 @@
         "required": ["state"],
         "additionalProperties": false
       }
+    },
+    "session.worktree.remove": {
+      "description": "Remove the session's worktree. Without confirm, work that has not landed refuses it.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"session_id": {"$ref": "common.json#/$defs/session_id"}, "confirm": {"type": "boolean"}},
+        "required": ["session_id", "confirm"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
     }
   }
 }
