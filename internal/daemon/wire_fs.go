@@ -10,6 +10,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/fs"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/transport/conn"
 )
 
@@ -64,7 +65,7 @@ func initFS(d *Deps) error {
 		return err
 	}
 	dl.Register(router)
-	for kind, send := range map[string]func(context.Context, string, io.Writer) error{"download": dl.Send, "blob": dl.SendBlob} {
+	for kind, send := range map[string]func(context.Context, string, io.Writer) error{"download": dl.Send, "blob": session.BlobRoutes(dl.SendBlob)} {
 		if err := reg.HandleChannel(kind, func(ctx context.Context, ch *conn.ServerChannel) {
 			if send(ctx, ch.Ref(), ch) != nil {
 				_ = ch.Reset()
