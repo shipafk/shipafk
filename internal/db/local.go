@@ -60,7 +60,7 @@ const (
 	readyWait    = 60 * time.Second
 	readyEvery   = 500 * time.Millisecond
 	pingTimeout  = 5 * time.Second
-	queryTimeout = 30 * time.Second // version, info, inspect, create, stop, remove
+	shortTimeout = 30 * time.Second // version, info, inspect, create, stop, remove
 	runTimeout   = 15 * time.Minute // run, which may pull the image first
 	pipeWait     = 2 * time.Second
 	maxOutput    = 256 << 10
@@ -87,8 +87,8 @@ var (
 		Message: "No free port was found for this database."}
 	errContainer = &rpc.Error{Code: serverError, DataCode: "failed_precondition",
 		Message: "The container runtime could not complete this."}
-	errNoConnection = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This database does not exist."}
-	errNotLocal     = &rpc.Error{Code: serverError, DataCode: "invalid_argument",
+	errNoDatabase = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This database does not exist."}
+	errNotLocal   = &rpc.Error{Code: serverError, DataCode: "invalid_argument",
 		Message: "This connection is not a local database."}
 )
 
@@ -308,7 +308,7 @@ func (s *Service) entryOf(ctx context.Context, connectionID string) (localEntry,
 		Scan(&projectID, &kind)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return localEntry{}, errNoConnection
+		return localEntry{}, errNoDatabase
 	case err != nil:
 		return localEntry{}, fmt.Errorf("db: read a connection: %w", err)
 	case kind != "local":
@@ -323,7 +323,7 @@ func (s *Service) entryOf(ctx context.Context, connectionID string) (localEntry,
 			return e, nil
 		}
 	}
-	return localEntry{}, errNoConnection // the entry left the project file
+	return localEntry{}, errNoDatabase // the entry left the project file
 }
 
 // StartLocal starts the database of a connection. It answers "starting" until a real
@@ -444,7 +444,7 @@ func (s *Service) startEntry(ctx context.Context, e localEntry) (LocalInfo, erro
 	}
 	if found != nil {
 		// A stopped container keeps its old port and image. The data is in the volume.
-		if _, err := s.command(ctx, queryTimeout, program, "rm", e.name); err != nil {
+		if _, err := s.command(ctx, shortTimeout, program, "rm", e.name); err != nil {
 			return LocalInfo{}, err
 		}
 	}
@@ -485,7 +485,7 @@ func (s *Service) startEntry(ctx context.Context, e localEntry) (LocalInfo, erro
 		if create {
 			args := append([]string{"volume", "create"}, labelArgs(e.projectID, e.db.ID)...)
 			args = append(args, "--label", labelImage+"="+image, e.name)
-			if _, err := s.command(ctx, queryTimeout, program, args...); err != nil {
+			if _, err := s.command(ctx, shortTimeout, program, args...); err != nil {
 				s.log.Warn("db: a local database did not start", "step", "volume")
 				return
 			}
@@ -630,7 +630,7 @@ func (s *Service) stopContainer(ctx context.Context, d *localDB) error {
 		return errForeign
 	}
 	if found != nil && found.running {
-		if _, err := s.command(ctx, queryTimeout+10*time.Second, program, "stop", "-t", "30", d.name); err != nil {
+		if _, err := s.command(ctx, shortTimeout+10*time.Second, program, "stop", "-t", "30", d.name); err != nil {
 			return err
 		}
 	}
@@ -884,7 +884,7 @@ func portIsFree(port int) bool {
 // a docker that is installed but does not answer is not replaced by Podman.
 func (s *Service) runtimeProgram(ctx context.Context) (string, error) {
 	version := func(program string) string {
-		r, err := s.exec(ctx, queryTimeout, program, "--version")
+		r, err := s.exec(ctx, shortTimeout, program, "--version")
 		if err != nil || r.exit != 0 {
 			return ""
 		}
@@ -906,7 +906,7 @@ func (s *Service) runtimeProgram(ctx context.Context) (string, error) {
 	if isPodman {
 		format = "{{.Version.Version}}"
 	}
-	r, err := s.exec(ctx, queryTimeout, program, "info", "--format", format)
+	r, err := s.exec(ctx, shortTimeout, program, "info", "--format", format)
 	if err != nil || r.exit != 0 {
 		return "", errRuntime
 	}
@@ -923,7 +923,7 @@ type inspected struct {
 
 // inspect returns the JSON of one object, or nil when there is none of that name.
 func (s *Service) inspect(ctx context.Context, program, kind, name string, into any) (bool, error) {
-	r, err := s.exec(ctx, queryTimeout, program, kind, "inspect", name)
+	r, err := s.exec(ctx, shortTimeout, program, kind, "inspect", name)
 	switch {
 	case err != nil:
 		return false, errContainer
