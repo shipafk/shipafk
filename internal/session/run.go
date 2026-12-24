@@ -1032,15 +1032,22 @@ func (s *Service) Resume(ctx context.Context, id string) (State, error) {
 	if !s.cfg.Features.On(feature.Sessions) {
 		return "", errUnavailable
 	}
-	s.begin()
 	ctx = context.WithoutCancel(ctx)
+	// A configuration row is refused before anything is connected: it never ran, and its
+	// end reason never changes.
+	if v, err := s.Get(ctx, id); err != nil {
+		return "", err
+	} else if v.EndReason == EndReasonConfiguration {
+		return v.State, errNotResumable
+	}
+	s.begin()
 	resumable := func(st State) bool { return over(st) || st == StateParked }
 	v, unlock, err := s.lockStopped(ctx, id, resumable)
 	if err != nil {
 		return "", err
 	}
 	defer unlock()
-	if !resumable(v.State) || v.EndReason == EndReasonConfiguration {
+	if !resumable(v.State) {
 		return v.State, errNotResumable
 	}
 	if info, err := os.Stat(v.Workdir); v.Workdir == "" || err != nil || !info.IsDir() {
