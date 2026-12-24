@@ -43,7 +43,7 @@ func initLanding(d *Deps) error {
 	svc, err := landing.New(landing.Config{
 		DB: db, Clock: clk, IDs: id.NewGenerator(clk.Now), Logger: d.Log, Features: features,
 		Notifier: landingPushes{next: notifier, db: db, sessions: sessions, log: d.Log},
-		Audit: recorder, Sessions: sessions, Git: repos, Env: auth, Masker: masker, DataDir: d.Layout.Data,
+		Audit:    recorder, Sessions: sessions, Git: repos, Env: auth, Masker: masker, DataDir: d.Layout.Data,
 	})
 	if err != nil {
 		return err
