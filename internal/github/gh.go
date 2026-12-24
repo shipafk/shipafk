@@ -47,18 +47,16 @@ var (
 	errTooMuch      = ghError("resource_exhausted", "GitHub's answer is too large to read.")
 )
 
-type stdinKey struct{}
-
-// withStdin makes the next run or api call with the returned context send body on standard
-// input, for arguments such as "--body-file -".
-func withStdin(ctx context.Context, body []byte) context.Context {
-	return context.WithValue(ctx, stdinKey{}, body)
-}
-
 // run runs the GitHub command line in dir as the member memberID and returns what it
 // printed. dir is the main checkout of a project or the folder of one of its sessions; the
 // repository is taken from that project's remote URL.
 func (s *Service) run(ctx context.Context, memberID, dir string, args ...string) ([]byte, error) {
+	return s.runInput(ctx, memberID, dir, nil, args...)
+}
+
+// runInput is run with stdin on standard input, for arguments such as "--body-file -". A nil
+// stdin sends nothing. A call with stdin is never shared.
+func (s *Service) runInput(ctx context.Context, memberID, dir string, stdin []byte, args ...string) ([]byte, error) {
 	env, err := s.memberEnv(ctx, memberID)
 	if err != nil {
 		return nil, err
@@ -80,7 +78,6 @@ func (s *Service) run(ctx context.Context, memberID, dir string, args ...string)
 	default:
 		argv = append(argv, "--repo", repo)
 	}
-	stdin, _ := ctx.Value(stdinKey{}).([]byte)
 	call := func(ctx context.Context) ([]byte, error) { return s.gh(ctx, env, dir, stdin, argv) }
 	if stdin != nil || !isRead(args) {
 		// Nothing read before or during a change may be handed out after it.
