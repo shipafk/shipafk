@@ -114,6 +114,7 @@ func (f *updSessions) OnEvent(fn func(context.Context, session.Session, int64, a
 // updCaller is the member who answers the review.
 type updCaller struct{}
 
+func (updCaller) Pairing() bool                { return false }
 func (updCaller) Role() rpc.Role               { return rpc.RoleMember }
 func (updCaller) Revoked() bool                { return false }
 func (updCaller) MemberID() string             { return memberA }
