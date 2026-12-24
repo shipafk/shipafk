@@ -424,6 +424,25 @@ func TestF18_diffMatchesWhatGitPrints(t *testing.T) {
 	}
 }
 
+func TestF18_diffOfALongNewFileCopiesOnlyItsStart(t *testing.T) {
+	rig := newStatusRig(t)
+	rig.write("long.txt", strings.Repeat("a line of text\n", maxReadOutput/15+1000))
+	d := rig.diff("long.txt", false)
+	if n := len(d.Hunks); n != 2 || d.Hunks[1].Header != cutHeader || len(d.Hunks[0].Lines) == 0 {
+		t.Fatalf("got %d hunks, want the start of the file and the note that it was cut", n)
+	}
+
+	copied, remove, err := copyForDiff(rig.dir, "long.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer remove()
+	info, err := os.Stat(filepath.Join(copied, "long.txt"))
+	if err != nil || info.Size() != maxReadOutput {
+		t.Errorf("copied %v (%v), want the first %d bytes", info, err, maxReadOutput)
+	}
+}
+
 func TestF18_diffRefusesPathsOutsideTheCheckout(t *testing.T) {
 	rig := newStatusRig(t)
 	for _, path := range []string{

@@ -339,7 +339,8 @@ func copyForDiff(dir, name string) (copied string, remove func(), err error) {
 	return tmp, remove, nil
 }
 
-// copyEntry writes the entry name of root, a regular file or a link, to target.
+// copyEntry writes the entry name of root, a regular file or a link, to target. Of a long
+// file it writes only the start: no more than that of git's output is read.
 func copyEntry(root *confine.Root, name string, mode fs.FileMode, target string) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
@@ -360,7 +361,7 @@ func copyEntry(root *confine.Root, name string, mode fs.FileMode, target string)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, in)
+	_, err = io.Copy(out, io.LimitReader(in, maxReadOutput))
 	return errors.Join(err, out.Close())
 }
 
