@@ -16,6 +16,8 @@ import (
 	"github.com/shipafk/shipafk/internal/hook"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/project"
+	"github.com/shipafk/shipafk/internal/push"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/terminal"
 	"github.com/shipafk/shipafk/internal/worktree"
@@ -85,6 +87,19 @@ type Worktrees interface {
 	Overlaps(sessionID string) []worktree.Overlap
 }
 
+// Approvals is what the service needs of the approval service: *approval.Service
+// implements it.
+type Approvals interface {
+	Ask(ctx context.Context, sess Session, req agent.ApprovalRequest) (agent.Decision, error)
+	Withdraw(ctx context.Context, sessionID, reason string)
+}
+
+// Pusher is what the service needs of the push sender: *push.Notifier implements it.
+type Pusher interface {
+	Notify(ctx context.Context, deviceIDs []string, category string, c push.Content) error
+	Withdraw(ctx context.Context, deviceID, collapse string) error
+}
+
 // Config configures the service. DB and Notifier are required.
 type Config struct {
 	DB       *sql.DB
@@ -101,6 +116,12 @@ type Config struct {
 	Worktrees Worktrees
 	// Settings reads the project file of a checkout; nil: project.LoadSettings.
 	Settings func(dir string, log *slog.Logger) project.Settings
+
+	Masker    *redact.Masker // nil: a masker of its own
+	Approvals Approvals
+	Push      Pusher
+	// Grant announces a channel kind and ref on the caller's connection.
+	Grant func(ctx context.Context, kind, ref string) error
 
 	DataDir string
 	Limits  Limits
@@ -155,8 +176,12 @@ func New(cfg Config) (*Service, error) {
 	if cfg.Limits.MinFreeMemory == 0 {
 		cfg.Limits.MinFreeMemory = defaultMinFreeMemory
 	}
+	if cfg.Masker == nil {
+		cfg.Masker = redact.New()
+	}
 	s := &Service{cfg: cfg, log: cfg.Logger}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
+	s.startNotices()
 	return s, nil
 }
 
