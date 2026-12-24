@@ -76,7 +76,7 @@ const (
 var gridCellSteps = [...]int{4 << 10, 1 << 10, 256, 64}
 
 var (
-	errPageLimit    =&rpc.Error{Code: serverError, DataCode: "invalid_argument", Message: "A page has 1 to 500 rows."}
+	errPageLimit    = &rpc.Error{Code: serverError, DataCode: "invalid_argument", Message: "A page has 1 to 500 rows."}
 	errPageOffset   = &rpc.Error{Code: serverError, DataCode: "invalid_argument", Message: "A page can start at row 1,000,000 at the latest."}
 	errOrderBy      = &rpc.Error{Code: serverError, DataCode: "invalid_argument", Message: "Sort by one column of this table, with asc or desc."}
 	errNoTable      = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This table does not exist."}

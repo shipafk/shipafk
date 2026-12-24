@@ -520,7 +520,7 @@ func TestF26_A2_aContainerLeftRunningIsStoppedAfterARestart(t *testing.T) {
 	r := m26s4New(t, m26s4On, m26s4Entry("main", "postgres", "", m26s4FreePort(t)))
 	r.start(t, r.ids(t)[0])
 	r.s.local.close()
-	r.s.local =localState{run: r.docker.run, ping: r.s.local.ping}
+	r.s.local = localState{run: r.docker.run, ping: r.s.local.ping}
 
 	if err := r.s.ResumeLocal(t.Context()); err != nil {
 		t.Fatal(err)
