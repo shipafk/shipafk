@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "mysql",
+  "name": "MySQL client",
+  "category": "database",
+  "detect": {
+    "command": ["mysql", "--version"],
+    "version_regex": "Ver (\\d+\\.\\d+\\.\\d+)(?:-\\S+)? for ",
+    "min_version": "8"
+  }
+}

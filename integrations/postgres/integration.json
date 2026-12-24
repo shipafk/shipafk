@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "postgres",
+  "name": "PostgreSQL client (Homebrew: add libpq to PATH)",
+  "category": "database",
+  "detect": {
+    "command": ["psql", "--version"],
+    "version_regex": "psql \\(PostgreSQL\\) (\\d+(?:\\.\\d+)*)",
+    "min_version": "14"
+  },
+  "install": {
+    "darwin": {"command": ["brew", "install", "libpq"]}
+  }
+}
