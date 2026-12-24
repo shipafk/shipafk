@@ -73,8 +73,11 @@ const (
 
 // ConfigFile is one piece of agent configuration: instructions, a skill or a setting.
 type ConfigFile struct {
-	Kind string
-	Path string
+	Kind     string
+	Root     string // absolute folder that Path is relative to
+	Path     string // relative to Root, always with forward slashes
+	Pattern  bool   // Path holds one "*" in place of the name; not a file, never listed
+	ReadOnly bool   // may be read, never written or deleted
 }
 
 // HookEvent is one raw event the agent's hook delivered.
@@ -133,5 +136,5 @@ type AgentAdapter interface {
 	// PromptBytes is what to write to the PTY to submit a prompt.
 	PromptBytes(text string) []byte
 	InterruptBytes() []byte
-	ConfigFiles(scope Scope, projectDir string) []ConfigFile
+	ConfigFiles(scope Scope, projectDir string, memberEnv Env) []ConfigFile
 }
