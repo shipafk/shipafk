@@ -59,7 +59,8 @@
         "properties": {
           "project_id": {"$ref": "common.json#/$defs/ulid"},
           "action_id": {"type": "string"},
-          "root": {"$ref": "common.json#/$defs/root"}
+          "root": {"$ref": "common.json#/$defs/root"},
+          "confirm": {"$ref": "action.json#/$defs/confirm"}
         },
         "required": ["project_id", "action_id", "root"],
         "additionalProperties": false
@@ -103,7 +104,8 @@
         "properties": {
           "project_id": {"$ref": "common.json#/$defs/ulid"},
           "action_id": {"type": "string"},
-          "root": {"$ref": "common.json#/$defs/root"}
+          "root": {"$ref": "common.json#/$defs/root"},
+          "confirm": {"$ref": "action.json#/$defs/confirm"}
         },
         "required": ["project_id", "action_id", "root"],
         "additionalProperties": false

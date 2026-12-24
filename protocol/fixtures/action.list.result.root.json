@@ -1,0 +1,1 @@
+{"branch":"main","commit_sha":"4b825dc642cb6eb9a060e54bf8d69288fbee4904","actions":[{"id":"cloudflare:deploy","label":"Deploy","kind":"task","environment":null,"protected":false,"command":"wrangler deploy","min_role":null,"require_clean_main":false,"port":null,"params":[{"key":"env","flag":"--env","label":"Environment"}]}]}
