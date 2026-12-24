@@ -252,7 +252,7 @@ func TestF10_S13_generatedTableHasTheAddendumRows(t *testing.T) {
 			t.Errorf("generated table has no row %s", c.want)
 		}
 	}
-	if n := strings.Count(got, `{Name: "`); n != 120 {
-		t.Errorf("generated table has %d method rows, want 120", n)
+	if n := strings.Count(got, `{Name: "`); n != 121 {
+		t.Errorf("generated table has %d method rows, want 121", n)
 	}
 }

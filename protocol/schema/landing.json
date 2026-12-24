@@ -139,6 +139,24 @@
         "required": ["state"],
         "additionalProperties": false
       }
+    },
+    "landing.continue": {
+      "description": "Stash the main checkout's uncommitted changes and continue a stopped landing; the handler resolves the session from the landing.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {"landing_id": {"$ref": "common.json#/$defs/ulid"}, "stash": {"const": true}},
+        "required": ["landing_id", "stash"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing": {"$ref": "#/$defs/landing"}},
+        "required": ["landing"],
+        "additionalProperties": false
+      }
     }
   }
 }
