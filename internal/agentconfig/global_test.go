@@ -32,7 +32,7 @@ type m25s3Plain struct {
 	files []agent.ConfigFile
 }
 
-func (a m25s3Plain) ConfigFiles(agent.Scope, string) []agent.ConfigFile { return a.files }
+func (a m25s3Plain) ConfigFiles(agent.Scope, string, agent.Env) []agent.ConfigFile { return a.files }
 
 // m25s3Agent is an adapter with a layout of neutral names.
 type m25s3Agent struct {
