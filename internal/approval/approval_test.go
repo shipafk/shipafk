@@ -869,6 +869,210 @@ func TestF15_auditHoldsToolAndDecisionOnly(t *testing.T) {
 	}
 }
 
+// carded stores the event of a new request and returns the request as the intake passes it,
+// with no id and no number, and the card that has them. The card starts with an ending that
+// Ask must replace.
+func (h *harness) carded() (agent.ApprovalRequest, *session.ApprovalCard) {
+	h.t.Helper()
+	req, _ := h.request(sessionID, "Bash")
+	card := &session.ApprovalCard{ID: req.ID, Seq: req.Seq, State: "allowed", ByDevice: "stale phone"}
+	req.ID, req.Seq = "", 0
+	return req, card
+}
+
+// pendingCard asks with a card and returns once the request is announced.
+func (h *harness) pendingCard(ctx context.Context) (*session.ApprovalCard, <-chan outcome) {
+	h.t.Helper()
+	req, card := h.carded()
+	out := h.start(session.WithApprovalCard(ctx, card), sessionID, req)
+	h.follows(card, h.announced())
+	return card, out
+}
+
+// follows checks that the row and the notification are those of the card.
+func (h *harness) follows(card *session.ApprovalCard, v note) {
+	h.t.Helper()
+	// Only the id and the number are read: Ask may still write the rest of the card.
+	if n := h.count(`SELECT count(*) FROM approvals WHERE id = ? AND session_id = ? AND seq = ?`, card.ID, sessionID, card.Seq); n != 1 {
+		h.t.Errorf("%d rows with the card's id and number, want 1", n)
+	}
+	var got struct {
+		ApprovalID string `json:"approval_id"`
+	}
+	if err := json.Unmarshal(v.params, &got); err != nil {
+		h.t.Fatal(err)
+	}
+	if got.ApprovalID != card.ID {
+		h.t.Errorf("approval.requested is of %q, want %q", got.ApprovalID, card.ID)
+	}
+}
+
+// says checks the ending on a card. Call it only after Ask has returned.
+func (h *harness) says(card *session.ApprovalCard, state, byDevice string) {
+	h.t.Helper()
+	if card.State != state || card.ByDevice != byDevice {
+		h.t.Errorf("the card says %q by %q, want %q by %q", card.State, card.ByDevice, state, byDevice)
+	}
+}
+
+func TestF15_theCardFollowsADecision(t *testing.T) {
+	for decision, want := range map[string]struct{ state, behavior string }{
+		"allow":             {"allowed", "allow"},
+		"deny":              {"denied", "deny"},
+		"defer_to_terminal": {"deferred", "terminal"},
+	} {
+		t.Run(decision, func(t *testing.T) {
+			h := newHarness(t)
+			card, out := h.pendingCard(context.Background())
+			h.decided(params(card.ID, decision), want.state)
+			if o := h.released(out); o.err != nil || o.d.Behavior != want.behavior {
+				t.Errorf("Ask = %+v, %v", o.d, o.err)
+			}
+			if st := h.state(card.ID); st != want.state {
+				t.Errorf("state = %s", st)
+			}
+			h.says(card, want.state, "own phone")
+			h.resolved(card.ID, want.state, "own phone")
+		})
+	}
+}
+
+func TestF15_theCardFollowsAnEndingWithoutADecision(t *testing.T) {
+	for name, tc := range map[string]struct {
+		end   func(h *harness, leave context.CancelFunc)
+		state string
+	}{
+		"client gone": {func(_ *harness, leave context.CancelFunc) { leave() }, "deferred"},
+		"withdraw":    {func(h *harness, _ context.CancelFunc) { h.svc.Withdraw(context.Background(), sessionID, "ended") }, "deferred"},
+		"24 hours":    {func(h *harness, _ context.CancelFunc) { h.clk.Advance(24 * time.Hour) }, "expired"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			card, out := h.pendingCard(ctx)
+			tc.end(h, cancel)
+			if o := h.released(out); o.err != nil || o.d.Behavior != "terminal" {
+				t.Errorf("Ask = %+v, %v", o.d, o.err)
+			}
+			if st := h.state(card.ID); st != tc.state {
+				t.Errorf("state = %s", st)
+			}
+			h.says(card, tc.state, "")
+			h.resolved(card.ID, tc.state, nil)
+		})
+	}
+}
+
+func TestF15_closeWaitsForTheCard(t *testing.T) {
+	h := newHarness(t)
+	card, out := h.pendingCard(context.Background())
+	if err := h.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// The card is complete before Close returns, so it is read before Ask's result.
+	h.says(card, "deferred", "")
+	if o := h.released(out); o.err != nil || o.d.Behavior != "terminal" {
+		t.Errorf("Ask = %+v, %v", o.d, o.err)
+	}
+	if strings.Contains(h.logs.String(), "not confirmed") {
+		t.Error("the card was not read from the row")
+	}
+	if st := h.state(card.ID); st != "deferred" {
+		t.Errorf("state = %s", st)
+	}
+
+	req, late := h.carded()
+	if o := h.released(h.start(session.WithApprovalCard(context.Background(), late), sessionID, req)); o.err == nil || o.d.Behavior != "terminal" {
+		t.Errorf("Ask after Close = %+v, %v", o.d, o.err)
+	}
+	h.says(late, "deferred", "")
+}
+
+func TestF15_askRefusesACardWithoutItsEvent(t *testing.T) {
+	for name, spoil := range map[string]func(*session.ApprovalCard){
+		"no id":            func(c *session.ApprovalCard) { c.ID = "" },
+		"invalid id":       func(c *session.ApprovalCard) { c.ID = "not-a-ulid" },
+		"no seq":           func(c *session.ApprovalCard) { c.Seq = 0 },
+		"no event":         func(c *session.ApprovalCard) { c.Seq = 99 },
+		"another approval": func(c *session.ApprovalCard) { c.ID = approvalID(77) },
+	} {
+		// The request may name its event correctly: that does not make up for the card.
+		for _, named := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, request named=%v", name, named), func(t *testing.T) {
+				h := newHarness(t)
+				req, card := h.carded()
+				if named {
+					req.ID, req.Seq = card.ID, card.Seq
+				}
+				spoil(card)
+				o := h.released(h.start(session.WithApprovalCard(context.Background(), card), sessionID, req))
+				if o.err == nil || !reflect.DeepEqual(o.d, agent.Decision{Behavior: "terminal"}) {
+					t.Errorf("Ask = %+v, %v", o.d, o.err)
+				}
+				h.says(card, "deferred", "")
+				if n := h.count(`SELECT count(*) FROM approvals`); n != 0 {
+					t.Errorf("%d rows", n)
+				}
+				if n := len(h.notes.of("approval.requested")); n != 0 {
+					t.Errorf("%d notifications", n)
+				}
+			})
+		}
+	}
+}
+
+func TestF15_theCardWinsOverTheRequest(t *testing.T) {
+	h := newHarness(t)
+	// Both name a stored event of their own.
+	other, _ := h.request(sessionID, "Bash")
+	req, card := h.carded()
+	req.ID, req.Seq = other.ID, other.Seq
+	out := h.start(session.WithApprovalCard(context.Background(), card), sessionID, req)
+	h.follows(card, h.announced())
+	if n := h.count(`SELECT count(*) FROM approvals`); n != 1 {
+		t.Errorf("%d rows, want 1", n)
+	}
+	h.refused("own", params(other.ID, "allow"), "permission_denied")
+	h.stillWaiting(out)
+	h.decided(params(card.ID, "allow"), "allowed")
+	if o := h.released(out); o.err != nil || o.d.Behavior != "allow" {
+		t.Errorf("Ask = %+v, %v", o.d, o.err)
+	}
+	h.says(card, "allowed", "own phone")
+}
+
+func TestF15_theCardNeverSaysAllowedWithoutTheRow(t *testing.T) {
+	h := newHarness(t)
+	card, out := h.pendingCard(context.Background())
+	// The row is pending again as soon as the decision is stored.
+	h.exec(`CREATE TRIGGER undo AFTER UPDATE ON approvals WHEN NEW.state = 'allowed'
+		BEGIN UPDATE approvals SET state = 'pending' WHERE id = NEW.id; END`)
+	h.decided(params(card.ID, "allow"), "allowed")
+	h.released(out)
+	h.says(card, "deferred", "")
+	logs := h.logs.String()
+	if !strings.Contains(logs, "not confirmed") || !strings.Contains(logs, card.ID) {
+		t.Error("no warning names the approval")
+	}
+	if strings.Contains(logs, "sentinel") {
+		t.Error("the log holds input text")
+	}
+}
+
+func TestF15_switchOffDefersTheCard(t *testing.T) {
+	h := newHarness(t, func(c *approval.Config) { c.Features = nil })
+	req, card := h.carded()
+	o := h.released(h.start(session.WithApprovalCard(context.Background(), card), sessionID, req))
+	if o.err == nil || o.d.Behavior != "terminal" {
+		t.Errorf("Ask = %+v, %v", o.d, o.err)
+	}
+	h.says(card, "deferred", "")
+	if n := h.count(`SELECT count(*) FROM approvals`); n != 0 {
+		t.Errorf("%d rows", n)
+	}
+}
+
 func TestF15_aRepeatedIDIsRefused(t *testing.T) {
 	h := newHarness(t)
 	req, out := h.pending(context.Background(), sessionID, "Bash")
