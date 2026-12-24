@@ -449,15 +449,11 @@ func (s *Service) handlePrompt(ctx context.Context, req *rpc.Request) (any, erro
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return nil, errParams
 	}
-	// No attachment can be uploaded yet, so no id names one.
-	if len(p.Attachments) > 0 {
-		return nil, errNoAttachment
-	}
 	device, err := s.deviceName(ctx, c.DeviceID())
 	if err != nil {
 		return nil, err
 	}
-	seq, err := s.Prompt(ctx, v.ID, p.Text, device)
+	seq, err := s.promptWith(ctx, v.ID, p.Text, device, p.Attachments)
 	if err != nil {
 		return nil, err
 	}

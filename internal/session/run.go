@@ -79,7 +79,9 @@ type run struct {
 
 // sentText is a prompt that was typed and may still be reported by the agent's hook.
 type sentText struct {
-	text, byDevice     string
+	text, byDevice     string   // text is the member's own
+	typed              string   // what went to the terminal: text and the attachment paths
+	attachments        []string // ids
 	at                 time.Time
 	queued             bool
 	waiting, confirmed bool // guarded by runMu
@@ -606,7 +608,7 @@ func (s *Service) firstPrompt(r *run, req StartRequest) (*sentText, error) {
 	if req.Prompt == "" {
 		return nil, s.SetState(ctx, r.id, StateAwaitingInput, "")
 	}
-	typed, err := s.typePrompt(ctx, r, req.Prompt, req.ByDevice, false)
+	typed, err := s.typePrompt(ctx, r, req.Prompt, req.Prompt, nil, req.ByDevice, false)
 	if err != nil {
 		return nil, s.stepError(r.id, err, "The first prompt could not be sent.")
 	}
@@ -787,18 +789,22 @@ func (s *Service) write(ctx context.Context, r *run, b []byte) error {
 	return a.Write(b)
 }
 
-// typePrompt types a prompt and remembers it until the hook reports it.
-func (s *Service) typePrompt(ctx context.Context, r *run, text, byDevice string, queued bool) (*sentText, error) {
+// typePrompt types typed, which holds the prompt text and the paths of attachments, and
+// remembers the prompt until the hook reports it.
+func (s *Service) typePrompt(ctx context.Context, r *run, text, typed string, attachments []string, byDevice string, queued bool) (*sentText, error) {
 	r.typing.Lock()
 	defer r.typing.Unlock()
 	now := s.cfg.Clock.Now()
-	p := &sentText{text: text, byDevice: byDevice, at: now, queued: queued, waiting: true, seq: make(chan int64, 1)}
+	p := &sentText{
+		text: text, typed: typed, attachments: slices.Clone(attachments),
+		byDevice: byDevice, at: now, queued: queued, waiting: true, seq: make(chan int64, 1),
+	}
 	// Remembered before the write, because the report can come at once.
 	s.runMu.Lock()
 	r.sent = slices.DeleteFunc(r.sent, func(o *sentText) bool { return !o.waiting && now.Sub(o.at) > sentMemory })
 	r.sent = append(r.sent, p)
 	s.runMu.Unlock()
-	if err := s.write(ctx, r, r.adapter.PromptBytes(text)); err != nil {
+	if err := s.write(ctx, r, r.adapter.PromptBytes(typed)); err != nil {
 		s.runMu.Lock()
 		r.sent = slices.DeleteFunc(r.sent, func(o *sentText) bool { return o == p })
 		s.runMu.Unlock()
@@ -830,7 +836,8 @@ func (s *Service) confirm(ctx context.Context, r *run, p *sentText) (int64, erro
 	if p.byDevice != "" {
 		device = p.byDevice
 	}
-	payload, err := json.Marshal(map[string]any{"text": p.text, "attachments": []string{}, "by_device": device, "queued": p.queued})
+	attachments := append([]string{}, p.attachments...) // [] and never null
+	payload, err := json.Marshal(map[string]any{"text": p.text, "attachments": attachments, "by_device": device, "queued": p.queued})
 	if err != nil {
 		return 0, errEventPayload
 	}
@@ -856,7 +863,7 @@ func (s *Service) confirmPrompt(ctx context.Context, v Session, seq int64, ev ag
 		return
 	}
 	for _, p := range r.sent {
-		if p.waiting && samePrompt(p.text, payload.Text) {
+		if p.waiting && reports(p, payload.Text) {
 			p.waiting, p.confirmed = false, true
 			p.seq <- seq
 			return
@@ -864,22 +871,38 @@ func (s *Service) confirmPrompt(ctx context.Context, v Session, seq int64, ev ag
 	}
 }
 
+// reports says whether the text of a user_prompt event is of the prompt p. The event holds
+// what was typed, or already the member's own text. An own text without letters or digits,
+// such as the empty one beside an attachment, must be equal, or it would match any such text.
+func reports(p *sentText, got string) bool {
+	return got == p.text || samePrompt(p.typed, got) || plain(p.text) != "" && samePrompt(p.text, got)
+}
+
 // sentPrompt finds the prompt that was typed into a session and that the agent now reports
 // as reported: the event is to carry this text and device, not the reported ones.
 func (s *Service) sentPrompt(id, reported string) (text, byDevice string, ok bool) {
+	if p := s.unconfirmed(id, reported); p != nil {
+		return p.text, p.byDevice, true
+	}
+	return "", "", false
+}
+
+// unconfirmed is the remembered prompt of a session that was typed as reported and that no
+// event has confirmed, or nil. Only the fields that never change may be read from it.
+func (s *Service) unconfirmed(id, reported string) *sentText {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	r := s.runs[id]
 	if r == nil {
-		return "", "", false
+		return nil
 	}
 	now := s.cfg.Clock.Now()
 	for _, p := range r.sent {
-		if !p.confirmed && now.Sub(p.at) <= sentMemory && samePrompt(p.text, reported) {
-			return p.text, p.byDevice, true
+		if !p.confirmed && now.Sub(p.at) <= sentMemory && samePrompt(p.typed, reported) {
+			return p
 		}
 	}
-	return "", "", false
+	return nil
 }
 
 // samePrompt says whether the agent's report of a prompt is of the typed text. The agent
@@ -906,6 +929,12 @@ func plain(text string) string {
 // Prompt types a prompt into the session's agent and returns the number of its user_prompt
 // event. byDevice names the device that sent it.
 func (s *Service) Prompt(ctx context.Context, id, text, byDevice string) (int64, error) {
+	return s.promptWith(ctx, id, text, byDevice, nil)
+}
+
+// promptWith is Prompt with attachments: each path is typed on its own line after the text.
+// The event keeps the text as given and lists the ids, never a path.
+func (s *Service) promptWith(ctx context.Context, id, text, byDevice string, attachments []string) (int64, error) {
 	if !s.cfg.Features.On(feature.Sessions) {
 		return 0, errUnavailable
 	}
@@ -913,7 +942,18 @@ func (s *Service) Prompt(ctx context.Context, id, text, byDevice string) (int64,
 	if err != nil {
 		return 0, err
 	}
-	typed, err := s.typePrompt(ctx, r, text, byDevice, v.State == StateWorking)
+	full := text
+	if len(attachments) > 0 {
+		paths, err := s.resolveAttachments(ctx, id, attachments)
+		if err != nil {
+			return 0, err
+		}
+		full = strings.Join(paths, "\n")
+		if text != "" {
+			full = text + "\n" + full
+		}
+	}
+	typed, err := s.typePrompt(ctx, r, text, full, attachments, byDevice, v.State == StateWorking)
 	if err != nil {
 		return 0, err
 	}

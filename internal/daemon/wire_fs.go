@@ -10,6 +10,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/fs"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/transport/conn"
 )
 
@@ -20,9 +21,10 @@ func init() { Register(Module{Name: "fs", Order: OrderFS, Init: initFS}) }
 // the trash at start and daily. A root is projects.path for "main" and sessions.workdir for
 // a session of the same project; the data directory of the layout is never a root (D-59).
 // fs.write.begin and fs.upload.begin grant an upload channel on the caller's connection; the
-// one "upload" channel handler hands its bytes to the Uploader, which routes an
-// fs.write.begin id to the Writer (provided here). Upload stagings are purged at start and
-// daily like the trash. fs.download.begin and the blob descriptors of fs.read (the
+// one "upload" channel handler hands the bytes of a session.attach.begin id to the session
+// service, its second owner, and all others to the Uploader, which routes an fs.write.begin
+// id to the Writer (provided here). Upload stagings are purged at start and daily like the
+// trash. fs.download.begin and the blob descriptors of fs.read (the
 // Downloader replaces the Service's fs.read) grant a "download" or "blob" channel; their
 // handlers stream the file and half-close at its end, or reset on any refusal or change.
 func initFS(d *Deps) error {
@@ -51,7 +53,12 @@ func initFS(d *Deps) error {
 	}
 	up.Register(router)
 	if err := reg.HandleChannel("upload", func(ctx context.Context, ch *conn.ServerChannel) {
-		if up.Receive(ctx, ch.Ref(), ch) != nil {
+		receive := up.Receive
+		// Looked up here, because the session module starts after this one.
+		if s, ok := Lookup[*session.Service](d); ok && s.OwnsUpload(ch.Ref()) {
+			receive = s.ReceiveAttachment
+		}
+		if receive(ctx, ch.Ref(), ch) != nil {
 			_ = ch.Reset()
 			return
 		}

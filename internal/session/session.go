@@ -145,6 +145,7 @@ type Service struct {
 	machineState
 	runState
 	parkState
+	attachState
 }
 
 // New returns the service. It starts nothing.
