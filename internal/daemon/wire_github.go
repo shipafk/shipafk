@@ -11,6 +11,7 @@ import (
 	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/integration"
 	"github.com/shipafk/shipafk/internal/landing"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/session"
 )
@@ -31,14 +32,15 @@ func initGitHub(d *Deps) error {
 	repos, ok1 := Lookup[*gitops.Service](d)
 	sessions, ok2 := Lookup[*session.Service](d)
 	queue, ok3 := Lookup[*landing.Service](d)
-	if !ok1 || !ok2 || !ok3 {
+	masker, ok4 := Lookup[*redact.Masker](d)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
 		return errors.New("daemon: the github module needs the gitops, session and landing modules")
 	}
 	clk := clock.Real{}
 	svc, err := github.New(github.Config{
 		DB: db, Git: repos, Landing: queue, Sessions: sessions, Projects: githubProject(db),
 		Env: githubEnv(d, integration.NewStore(db, clk)), Clock: clk, Logger: d.Log,
-		Notifier: notifier, Features: features,
+		Notifier: notifier, Features: features, Masker: masker,
 	})
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/landing"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/session"
 )
@@ -50,7 +51,8 @@ type Config struct {
 	Clock    clock.Clock  // nil: the real clock
 	Logger   *slog.Logger // nil: logs nowhere
 	Notifier rpc.Notifier
-	Features *feature.Set // nil: every switch is off
+	Features *feature.Set   // nil: every switch is off
+	Masker   *redact.Masker // nil: a masker of its own
 }
 
 // Service is the GitHub service.
@@ -71,6 +73,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.Features == nil {
 		cfg.Features = feature.New(nil, cfg.Logger)
+	}
+	if cfg.Masker == nil {
+		cfg.Masker = redact.New()
 	}
 	return &Service{cfg: cfg}, nil
 }
