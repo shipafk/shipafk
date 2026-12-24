@@ -81,7 +81,7 @@ func (r *Router) resolve(ctx context.Context, key, id string) (Target, error) {
 
 // access is step 5 for one request: the target is resolved, its project must
 // pass ProjectAccess and, for a method with a root, a session root must be a
-// session of that project (RootInProject).
+// session of that project (RootInProject). action.list alone may leave its root out.
 func (r *Router) access(ctx context.Context, info MethodInfo, req *Request) error {
 	t, err := r.resolveScope(ctx, info, req.Params)
 	if err != nil {
@@ -94,6 +94,10 @@ func (r *Router) access(ctx context.Context, info MethodInfo, req *Request) erro
 		return errDenied
 	}
 	if info.HasRoot {
+		// The schema makes root optional on action.list only: without it the main checkout is meant.
+		if _, ok := stringMember(req.Params, "root"); !ok && info.Name == "action.list" {
+			return nil
+		}
 		return r.rootInProject(ctx, t.ProjectID, req.Params)
 	}
 	return nil

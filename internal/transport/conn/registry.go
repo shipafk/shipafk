@@ -127,6 +127,16 @@ func (r *Registry) snapshot() []*served {
 	return out
 }
 
+// PrincipalOf returns who the connection whose handler context is ctx runs as now; false
+// outside a handler context of a served connection.
+func PrincipalOf(ctx context.Context) (rpc.Principal, bool) {
+	s, ok := servedFrom(ctx)
+	if !ok {
+		return nil, false
+	}
+	return s.current(), true
+}
+
 // LinkOf reports how the connection whose handler context is ctx reached the daemon;
 // false outside a handler context of a served connection.
 func LinkOf(ctx context.Context) (Link, bool) {

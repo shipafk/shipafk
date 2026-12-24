@@ -21,9 +21,6 @@ import (
 	"github.com/shipafk/shipafk/internal/terminal"
 )
 
-// errNotBuilt is the answer of everything that has no body.
-var errNotBuilt = &rpc.Error{Code: -32000, DataCode: "unavailable", Message: "This is not available on this server yet."}
-
 // errProofRequired is the router's answer for a failed proof step (PROTOCOL 6.3 item 5).
 var errProofRequired = &rpc.Error{Code: -32000, DataCode: "proof_required", Message: "This needs a fresh confirmation from your device."}
 

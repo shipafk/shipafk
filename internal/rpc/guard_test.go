@@ -127,6 +127,46 @@ func TestF11_A4_rootInProjectGuardDeniesSessionRootOfOtherProject(t *testing.T) 
 	s15bWantCalls(t, list2, 1)
 }
 
+// The schema makes root optional on action.list, the only method with a root that may leave
+// it out. Project access is checked all the same, and a named root as everywhere.
+func TestF23_A4_actionListAloneMayLeaveOutItsRoot(t *testing.T) {
+	r := s15bRouter()
+	list := s15bCount(r, "action.list")
+	bare := func(project string) string { return `{"project_id":"` + project + `"}` }
+	rooted := func(root string) string { return `{"project_id":"` + s15bProjectA + `","root":` + root + `}` }
+
+	var calls int64
+	for _, role := range []Role{RoleViewer, RoleMember} {
+		p := s15bAs(role, s15bProjectA)
+		s15WantResult(t, s15Serve(t, r, p, s15Req("1", "action.list", bare(s15bProjectA))), "1")
+		s15WantError(t, s15Serve(t, r, p, s15Req("2", "action.list", bare(s15bProjectB))), -32000, "permission_denied", "", "2")
+		s15WantResult(t, s15Serve(t, r, p, s15Req("3", "action.list", rooted(`"main"`))), "3")
+		s15WantResult(t, s15Serve(t, r, p, s15Req("4", "action.list", rooted(`"`+s15bSessionA+`"`))), "4")
+		calls += 3
+		s15bWantCalls(t, list, calls)
+	}
+
+	// A session of another project and an unknown one are refused, also to a caller with
+	// access to both projects.
+	both := s15bAs(RoleMember, s15bProjectA, s15bProjectB)
+	for _, root := range []string{s15bSessionB, "123e4567-e89b-42d3-a456-426614174000"} {
+		s15WantError(t, s15Serve(t, r, both, s15Req("5", "action.list", rooted(`"`+root+`"`))), -32000, "permission_denied", "", "5")
+	}
+	// Neither null nor the empty string is a root: the schema check refuses both first.
+	for _, root := range []string{`null`, `""`} {
+		s15WantError(t, s15Serve(t, r, both, s15Req("6", "action.list", rooted(root))), -32602, "invalid_argument", "", "6")
+	}
+	s15bWantCalls(t, list, calls)
+
+	// Every other method with a root still needs it. The schema refuses such params before
+	// step 5, so step 5 is asked directly.
+	info := MethodInfo{Name: "fs.list", Scope: ScopeProject, ScopeKey: "project_id", HasRoot: true}
+	req := &Request{Params: json.RawMessage(bare(s15bProjectA)), Principal: both}
+	if err := r.access(t.Context(), info, req); err == nil {
+		t.Error("fs.list without a root: step 5 allowed, want a denial")
+	}
+}
+
 func TestF27_B_projectAccessOwnerAdminAllMemberViewerGranted(t *testing.T) {
 	cases := []struct {
 		name string

@@ -280,9 +280,6 @@ func (m *Mux) open(ch uint32, payload []byte, typ byte) Event {
 	if schemas.Validate("open.payload", payload) != nil || json.Unmarshal(payload, &o) != nil {
 		return m.reset(ch, "OPEN payload invalid", typ)
 	}
-	if o.Kind == "log" {
-		return m.reset(ch, "log OPEN refused", typ)
-	}
 	if m.grants == nil || !m.grants.Allow(o.Kind, o.Ref) {
 		return m.reset(ch, "OPEN not granted", typ)
 	}

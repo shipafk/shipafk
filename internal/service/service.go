@@ -19,9 +19,6 @@ import (
 	"github.com/shipafk/shipafk/internal/terminal"
 )
 
-// errNotBuilt is the answer of everything that has no body.
-var errNotBuilt = &rpc.Error{Code: -32000, DataCode: "unavailable", Message: "This is not available on this server yet."}
-
 // Config is what the service works with.
 type Config struct {
 	DB        *sql.DB // projects and services
