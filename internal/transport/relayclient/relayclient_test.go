@@ -435,6 +435,71 @@ func TestF03_A1_newAllowsWsOnlyForLoopback(t *testing.T) {
 	}
 }
 
+// F-29: the client keeps the newest relay.usage of its relay, without an allowance when the
+// message has none, and ignores one it cannot read.
+func TestF29_clientKeepsTheNewestUsageMessage(t *testing.T) {
+	f := newFakeRelay(t, false)
+	fc := clock.NewFake(time.Unix(1_800_000_000, 0))
+	var rec pipeRec
+	c, err := relayclient.New(relayclient.Config{URL: f.url, Identity: newIdentity(t), Serve: rec.serve, Clock: fc, Jitter: seeded(), Logger: discard()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	if _, ok := c.Usage(); ok {
+		t.Fatal("a usage before any message")
+	}
+	ctl := f.nextControl(t, fc)
+	send := func(msg string) {
+		wctx, stop := context.WithTimeout(context.Background(), wait)
+		defer stop()
+		if err := ctl.Write(wctx, websocket.MessageText, []byte(msg)); err != nil {
+			t.Fatalf("send: %v", err)
+		}
+	}
+	used := func(want int64) func() bool {
+		return func() bool { u, ok := c.Usage(); return ok && u.Used == want }
+	}
+
+	send(`{"event":"usage","used":10,"allowance":500}`)
+	waitFor(t, "the first message", used(10))
+	if u, _ := c.Usage(); u.Allowance == nil || *u.Allowance != 500 {
+		t.Errorf("allowance = %v, want 500", u.Allowance)
+	}
+	for _, bad := range []string{
+		`{"event":"usage"}`, `{"event":"usage","used":-1}`, `{"event":"usage","used":"9"}`,
+		`{"event":"usage","used":9,"allowance":-1}`, `{"event":"other","used":9}`, `not json`,
+	} {
+		send(bad)
+	}
+	send(`{"event":"usage","used":20,"later":true}`) // unknown members are additive
+	waitFor(t, "the second message", used(20))
+	if u, _ := c.Usage(); u.Allowance != nil {
+		t.Errorf("allowance = %d, want none", *u.Allowance)
+	}
+}
+
+// The real relay tells the usage once when the control socket is up.
+func TestF29_clientHasTheUsageOfARealRelayOnceUp(t *testing.T) {
+	r, _ := startRig(t)
+	var rec pipeRec
+	c, err := relayclient.New(relayclient.Config{URL: r.url, Identity: newIdentity(t), Serve: rec.serve, Jitter: seeded(), Logger: discard()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- c.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	waitFor(t, "the first usage", func() bool { _, ok := c.Usage(); return ok })
+	if u, _ := c.Usage(); u.Used != 0 || u.Allowance != nil {
+		t.Errorf("usage = %+v, want 0 without an allowance", u)
+	}
+}
+
 // wss:// uses the standard certificate checks: a relay with an untrusted certificate never
 // receives the control request.
 func TestF03_A1_wssUntrustedCertificateNeverReachesRelay(t *testing.T) {

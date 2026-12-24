@@ -150,6 +150,42 @@ type Client struct {
 	log    *slog.Logger
 	http   *http.Client  // pacedHTTP: control and accept sockets
 	slots  chan struct{} // accept rounds in flight
+
+	mu    sync.Mutex
+	usage *Usage // the newest relay.usage; nil before the first one
+}
+
+// Usage is the relay traffic of the current month as the relay last told it (PROTOCOL.md
+// section 10.2). A nil Allowance means there is no limit.
+type Usage struct {
+	Used      int64
+	Allowance *int64
+}
+
+// Usage returns the newest relay.usage of this relay; false before the first one.
+func (c *Client) Usage() (Usage, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.usage == nil {
+		return Usage{}, false
+	}
+	u := *c.usage
+	if u.Allowance != nil {
+		a := *u.Allowance
+		u.Allowance = &a
+	}
+	return u, true
+}
+
+// keepUsage stores a relay.usage message; one without a count, or with a negative number,
+// is ignored.
+func (c *Client) keepUsage(used, allowance *int64) {
+	if used == nil || *used < 0 || allowance != nil && *allowance < 0 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.usage = &Usage{Used: *used, Allowance: allowance}
 }
 
 // New validates cfg. It opens no connection.
@@ -239,10 +275,17 @@ func (c *Client) control(ctx context.Context, pipes *sync.WaitGroup) (time.Durat
 			return c.clk.Now().Sub(since), errNotText
 		}
 		var ev struct {
-			Event string `json:"event"`
-			Conn  string `json:"conn"`
+			Event     string `json:"event"`
+			Conn      string `json:"conn"`
+			Used      *int64 `json:"used"`
+			Allowance *int64 `json:"allowance"`
 		}
-		if json.Unmarshal(msg, &ev) != nil || ev.Event != "client" || !connID.MatchString(ev.Conn) {
+		err = json.Unmarshal(msg, &ev)
+		if err == nil && ev.Event == "usage" {
+			c.keepUsage(ev.Used, ev.Allowance)
+			continue
+		}
+		if err != nil || ev.Event != "client" || !connID.MatchString(ev.Conn) {
 			continue // unknown members and events are additive (PROTOCOL.md section 7)
 		}
 		select {

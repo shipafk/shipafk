@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/shipafk/shipafk/internal/clock"
 )
 
 const (
 	attemptLimit  = 20          // connection attempts per attempt window and key (SPEC F-03, PROTOCOL.md 10.2)
 	attemptWindow = time.Minute // the sliding window of attemptLimit
 	throttleBurst = 100 * time.Millisecond
+	usageEvery    = 5 * time.Minute // a changed number is told at most this often (PROTOCOL.md 10.2)
 	maxKeyServer  = 64 // a server_id in a limiter key is cut here; real ones are shorter
 
 	statusRateLimited = websocket.StatusCode(4429) // PROTOCOL.md 10.2; 4403 is reserved and never sent (RELAY-FAIRUSE)
@@ -39,8 +41,11 @@ type Limits struct {
 	// Empty means the socket's peer address is used and every header is ignored.
 	ClientIPHeader string
 	// Usage keeps the monthly byte counts. Nil means in memory (a restart resets them);
-	// the control plane replaces it at M7.
+	// a Reporter also reports them to the control plane.
 	Usage Usage
+	// Allowance is the monthly allowance of one server, with the meaning of
+	// AllowanceBytes. Nil, or a false answer, means AllowanceBytes.
+	Allowance func(serverID string) (int64, bool)
 }
 
 // Usage keeps per-server relayed byte counts by calendar month (UTC).
@@ -52,8 +57,18 @@ type Usage interface {
 	Total(serverID string, at time.Time) int64
 }
 
-// enforced reports whether bytes over the allowance are throttled.
-func (l Limits) enforced() bool { return l.AllowanceBytes > 0 && l.ThrottleKbps > 0 }
+// enforced reports whether bytes over an allowance are throttled.
+func (l Limits) enforced(allowance int64) bool { return allowance > 0 && l.ThrottleKbps > 0 }
+
+// allowance is the monthly allowance of serverID.
+func (s *Server) allowance(serverID string) int64 {
+	if s.lim.Allowance != nil {
+		if a, ok := s.lim.Allowance(serverID); ok {
+			return a
+		}
+	}
+	return s.lim.AllowanceBytes
+}
 
 // MonthBytes returns the bytes relayed for serverID in the current month, both directions.
 func (s *Server) MonthBytes(serverID string) int64 {
@@ -62,7 +77,62 @@ func (s *Server) MonthBytes(serverID string) int64 {
 
 // overAllowance reports whether serverID has used more than its monthly allowance.
 func (s *Server) overAllowance(serverID string) bool {
-	return s.lim.enforced() && s.usage.Total(serverID, s.clk.Now()) > s.lim.AllowanceBytes
+	a := s.allowance(serverID)
+	return s.lim.enforced(a) && s.usage.Total(serverID, s.clk.Now()) > a
+}
+
+// usageEvent is relay.usage (PROTOCOL.md section 10.2). No allowance means no limit.
+type usageEvent struct {
+	Event     string `json:"event"`
+	Used      int64  `json:"used"`
+	Allowance int64  `json:"allowance,omitempty"`
+}
+
+// usageNow is what c's daemon would be told now.
+func (s *Server) usageNow(c *control, now time.Time) usageEvent {
+	ev := usageEvent{Event: "usage", Used: s.usage.Total(c.serverID, now)}
+	if a := s.allowance(c.serverID); s.lim.enforced(a) {
+		ev.Allowance = a
+	}
+	return ev
+}
+
+// tellUsage sends relay.usage on c: once at once, then at most every usageEvery when a
+// number changed, and at once when the allowance is crossed. It looks at every tick and
+// every wake of c, until stop.
+func (s *Server) tellUsage(c *control, tick clock.Ticker, stop <-chan struct{}) {
+	defer tick.Stop()
+	var sent usageEvent
+	var sentAt time.Time
+	toldOver := false
+	for first := true; ; first = false {
+		if !first {
+			select {
+			case <-stop:
+				return
+			case <-tick.C():
+			case <-c.wake:
+			}
+		}
+		now := s.clk.Now()
+		ev := s.usageNow(c, now)
+		over := ev.Allowance > 0 && ev.Used > ev.Allowance
+		toldOver = toldOver && over // under it again (a new month, a larger plan): tell the next crossing
+		if first || over && !toldOver || ev != sent && now.Sub(sentAt) >= usageEvery {
+			if writeJSON(c.ws, ev) != nil {
+				return // the socket is going; reading it sees that
+			}
+			sent, sentAt, toldOver = ev, now, over
+		}
+	}
+}
+
+// wakeUp makes tellUsage of c look now. It never waits.
+func (c *control) wakeUp() {
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 // memUsage is the default Usage: one count per server for the newest month seen. A restart

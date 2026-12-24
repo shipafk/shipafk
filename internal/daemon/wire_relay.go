@@ -8,6 +8,7 @@ import (
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/transport/conn"
 	"github.com/shipafk/shipafk/internal/transport/relayclient"
 )
@@ -57,5 +58,20 @@ func initRelay(d *Deps) error {
 		}
 		return nil
 	})
-	return nil
+	return Provide[status.RelaySource](d, relayUsage(clients))
+}
+
+// relayUsage is the relay member of server.status (F-29): of all relays, the one with the
+// highest used number. Before any relay has told its usage there is no answer.
+type relayUsage []*relayclient.Client
+
+func (r relayUsage) RelayUse() (status.RelayUse, bool) {
+	var best status.RelayUse
+	found := false
+	for _, c := range r {
+		if u, ok := c.Usage(); ok && (!found || u.Used > best.UsedBytes) {
+			best, found = status.RelayUse{UsedBytes: u.Used, AllowanceBytes: u.Allowance}, true
+		}
+	}
+	return best, found
 }
