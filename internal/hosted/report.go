@@ -38,10 +38,10 @@ const (
 )
 
 const (
-	controlPrefix = "control/1\x00"
-	reportPath    = "/v1/server/report"
-	reportTimeout = 30 * time.Second // one HTTP attempt
-	maxAnswer     = 4 << 10
+	controlPrefix   = "control/1\x00"
+	reportPath      = "/v1/server/report"
+	reportTimeout   = 30 * time.Second // one HTTP attempt
+	maxReportAnswer = 4 << 10          // bytes of an answer that are read
 )
 
 // reportWaits are the waits after one, two, three and more failures in a row.
@@ -263,11 +263,11 @@ func (r *Reporter) send(ctx context.Context, address string, revoked []string, n
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAnswer))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxReportAnswer))
 		return reportStatus(resp.StatusCode)
 	}
 	var a ReportAnswer
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAnswer)).Decode(&a); err != nil || a.Plan == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReportAnswer)).Decode(&a); err != nil || a.Plan == "" {
 		return errReportAnswer
 	}
 	if a.Subscription != SubscriptionPastDue {
