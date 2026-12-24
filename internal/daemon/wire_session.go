@@ -78,6 +78,8 @@ func initSession(d *Deps) error {
 	d.OnStop(svc.Close)
 	svc.Register(router, baseCheck(runner))
 	svc.RegisterEventMethods(router)
+	// After the event methods: a request for a session's events holds back its pushes.
+	svc.RecordViewing(router)
 	if features.On(feature.Sessions) {
 		hooks.SetHandler(svc)
 		if err := startWorktreeWork(d, svc, trees, features, clk); err != nil {
