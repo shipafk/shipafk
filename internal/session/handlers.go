@@ -82,7 +82,38 @@ type sessionView struct {
 	UpdatedAt       int64   `json:"updated_at"`
 	EndedAt         *int64  `json:"ended_at"`
 	EndReason       *string `json:"end_reason"`
+	LastActivity    *string `json:"last_activity"`
 }
+
+// viewColumns is what a session object holds beyond the session's row, read in the same query
+// as the row: the project's slug, the member's name, the oldest pending approval and the last
+// line of activity. That line is the newest message or tool name of the events, which were
+// masked before they were stored, cut to 200 characters.
+const viewColumns = `
+	(SELECT p.slug FROM projects p WHERE p.id = sessions.project_id),
+	(SELECT m.display_name FROM members m WHERE m.id = sessions.member_id),
+	(SELECT a.id FROM approvals a WHERE a.session_id = sessions.id AND a.state = 'pending' ORDER BY a.created_at, a.id LIMIT 1),
+	(SELECT substr(COALESCE(json_extract(e.payload, '$.tool'), json_extract(e.payload, '$.message'), json_extract(e.payload, '$.text')), 1, 200)
+		FROM session_events e WHERE e.session_id = sessions.id
+			AND e.kind IN ('user_prompt', 'assistant_message', 'tool_started', 'approval_requested', 'needs_input')
+			AND COALESCE(json_extract(e.payload, '$.tool'), json_extract(e.payload, '$.message'), json_extract(e.payload, '$.text')) <> ''
+		ORDER BY e.seq DESC LIMIT 1)`
+
+// viewExtras receives viewColumns.
+type viewExtras struct {
+	project, member       string
+	approval, lastMessage *string
+}
+
+func (x *viewExtras) dest() []any { return []any{&x.project, &x.member, &x.approval, &x.lastMessage} }
+
+// extendedRow lets scanSession read a row that has more columns after those of the session.
+type extendedRow struct {
+	row  interface{ Scan(...any) error }
+	more []any
+}
+
+func (r extendedRow) Scan(dest ...any) error { return r.row.Scan(append(dest, r.more...)...) }
 
 // landingView is the schema's landing object.
 type landingView struct {
@@ -110,8 +141,51 @@ func optional(s string) *string {
 	return &s
 }
 
+// view is the session object of v, as v is: only what is beyond its row is read.
 func (s *Service) view(ctx context.Context, v Session) (sessionView, error) {
+	var x viewExtras
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT `+viewColumns+` FROM sessions WHERE id = ?`, v.ID).Scan(x.dest()...)
+	if err != nil {
+		return sessionView{}, fmt.Errorf("session: read the details of a session: %w", err)
+	}
+	return viewOf(v, x), nil
+}
+
+// views returns the session objects of a project ("" is every project) in one of states (none
+// is every state), the last changed first, with one query.
+func (s *Service) views(ctx context.Context, projectID string, states []State) ([]sessionView, []Session, error) {
+	query := `SELECT ` + sessionColumns + `, ` + viewColumns + ` FROM sessions WHERE (? = '' OR project_id = ?)`
+	args := []any{projectID, projectID}
+	if len(states) > 0 {
+		query += ` AND state IN (?` + strings.Repeat(`, ?`, len(states)-1) + `)`
+		for _, st := range states {
+			args = append(args, string(st))
+		}
+	}
+	rows, err := s.cfg.DB.QueryContext(ctx, query+` ORDER BY updated_at DESC, id`, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("session: list sessions: %w", err)
+	}
+	defer rows.Close()
+	var views []sessionView
+	var sessions []Session
+	for rows.Next() {
+		var x viewExtras
+		v, err := scanSession(extendedRow{rows, x.dest()})
+		if err != nil {
+			return nil, nil, err
+		}
+		views, sessions = append(views, viewOf(v, x)), append(sessions, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("session: list sessions: %w", err)
+	}
+	return views, sessions, nil
+}
+
+func viewOf(v Session, x viewExtras) sessionView {
 	out := sessionView{
+		Project: x.project, Member: x.member, PendingApproval: x.approval, LastActivity: x.lastMessage,
 		ID: v.ID, ProjectID: v.ProjectID, MemberID: v.MemberID, Agent: v.Agent, Name: v.Name, State: v.State,
 		Isolated: v.Isolated, Branch: optional(v.Branch), BaseBranch: optional(v.BaseBranch),
 		BaseCommit: optional(v.BaseCommit), PermissionMode: optional(v.PermissionMode), Model: optional(v.Model),
@@ -122,14 +196,7 @@ func (s *Service) view(ctx context.Context, v Session) (sessionView, error) {
 		at := v.EndedAt.UnixMilli()
 		out.EndedAt = &at
 	}
-	err := s.cfg.DB.QueryRowContext(ctx, `SELECT p.slug, m.display_name,
-			(SELECT a.id FROM approvals a WHERE a.session_id = ? AND a.state = 'pending' ORDER BY a.created_at, a.id LIMIT 1)
-		FROM projects p, members m WHERE p.id = ? AND m.id = ?`, v.ID, v.ProjectID, v.MemberID).
-		Scan(&out.Project, &out.Member, &out.PendingApproval)
-	if err != nil {
-		return sessionView{}, fmt.Errorf("session: read the project and member of a session: %w", err)
-	}
-	return out, nil
+	return out
 }
 
 // landing returns the newest landing of a session, or nil when it has none.
@@ -312,7 +379,7 @@ func (s *Service) handleList(ctx context.Context, req *rpc.Request) (any, error)
 	if p.ProjectID != nil {
 		projectID = *p.ProjectID
 	}
-	rows, err := s.listRows(ctx, projectID, p.States)
+	views, rows, err := s.views(ctx, projectID, p.States)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +393,7 @@ func (s *Service) handleList(ctx context.Context, req *rpc.Request) (any, error)
 
 	result := listResult{Sessions: []sessionView{}}
 	var last listPosition
-	for _, v := range rows {
+	for i, v := range rows {
 		// The cursor grants nothing: access is checked on every page.
 		if rpc.ProjectAccess(req.Principal, v.ProjectID) != nil {
 			continue
@@ -334,10 +401,7 @@ func (s *Service) handleList(ctx context.Context, req *rpc.Request) (any, error)
 		if from != nil && !from.before(v) {
 			continue
 		}
-		out, err := s.view(ctx, v)
-		if err != nil {
-			return nil, err
-		}
+		out := views[i]
 		b, err := json.Marshal(out)
 		if err != nil {
 			return nil, fmt.Errorf("session: encode a session: %w", err)

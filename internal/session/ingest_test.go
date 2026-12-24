@@ -329,6 +329,64 @@ func TestF14_2_promptWithAMaskedValueIsOneEvent(t *testing.T) {
 	}
 }
 
+func TestF14_4_aReportedPromptHoldsTheAttachmentIdsAndNoPath(t *testing.T) {
+	for _, c := range []struct {
+		name, text string
+		attached   bool
+	}{
+		{"text and attachment", "look", true},
+		{"attachment without text", "", true},
+		{"text only", "just words", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newAttachHarness(t)
+			h.reports = false
+			v := h.ownSession(storeProject, "reported attachment")
+			h.stubs.Wait()
+			ids := []string{}
+			if c.attached {
+				ids = append(ids, h.attach(v.ID, "a.png", "bytes"))
+			}
+			type result struct {
+				seq int64
+				err error
+			}
+			got := make(chan result, 1)
+			go func() {
+				seq, err := h.s.promptWith(context.Background(), v.ID, c.text, "Own phone", ids)
+				got <- result{seq, err}
+			}()
+			h.until("the typed prompt", func() bool { return strings.HasSuffix(h.typed(v.ID), "\r") })
+			// The agent reports all that was typed: the text and the path.
+			full := strings.TrimSuffix(h.typed(v.ID), "\r")
+			if strings.Contains(full, "a.png") != c.attached {
+				t.Fatal("the typed text does not hold the path as expected")
+			}
+			h.hook(v.ID, promptEvent(full))
+			done := <-got
+			if done.err != nil {
+				t.Fatal(done.err)
+			}
+
+			list := h.events(v.ID, "user_prompt")
+			if len(list) != 1 || list[0].Seq != done.seq {
+				t.Fatalf("%d user_prompt events, or not the prompt's number", len(list))
+			}
+			event := decodeInto[attachedEvent](t, list[0].Payload)
+			if event.Text != c.text || event.Attachments == nil || !slices.Equal(event.Attachments, ids) {
+				t.Error("the card does not hold the own text and the ids")
+			}
+			p := string(list[0].Payload)
+			if strings.Contains(p, "a.png") {
+				t.Error("the card holds a path")
+			}
+			if !strings.Contains(p, `"by_device":"Own phone"`) {
+				t.Error("the card lost the device")
+			}
+		})
+	}
+}
+
 func TestF14_badInputIsLoggedByNameOnly(t *testing.T) {
 	h := newRunHarness(t)
 	v := h.idle("bad")

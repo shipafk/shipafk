@@ -395,11 +395,14 @@ func (s *Service) asTyped(sessionID string, payload json.RawMessage) (json.RawMe
 		return payload, nil
 	}
 	text, _ := fields["text"].(string)
+	// Read first: a prompt that is confirmed between the two lookups is then not matched at
+	// all, rather than matched without its ids.
+	ids := s.sentAttachments(sessionID, text)
 	p := s.sentFor(sessionID, text)
 	if p == nil {
 		return payload, nil
 	}
-	fields["text"], fields["queued"] = p.text, p.queued
+	fields["text"], fields["queued"], fields["attachments"] = p.text, p.queued, ids
 	if p.byDevice != "" {
 		fields["by_device"] = p.byDevice
 	}
@@ -412,19 +415,7 @@ func (s *Service) asTyped(sessionID string, payload json.RawMessage) (json.RawMe
 
 // sentFor is the typed prompt that the agent now reports as reported, or nil.
 func (s *Service) sentFor(sessionID, reported string) *sentText {
-	s.runMu.Lock()
-	defer s.runMu.Unlock()
-	r := s.runs[sessionID]
-	if r == nil {
-		return nil
-	}
-	now := s.cfg.Clock.Now()
-	for _, p := range r.sent {
-		if !p.confirmed && now.Sub(p.at) <= sentMemory && samePrompt(p.text, reported) {
-			return p
-		}
-	}
-	return nil
+	return s.unconfirmed(sessionID, reported)
 }
 
 // reported hands the number of a typed prompt's event to whoever waits for it.

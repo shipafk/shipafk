@@ -51,10 +51,6 @@ var (
 	errAttachBytes = errors.New("session: the upload is unknown or not the announced size")
 )
 
-// M17-S7 calls sentAttachments from the intake when the agent's hook reports a prompt, and
-// then removes this line; until then only tests do.
-var _ = (*Service).sentAttachments
-
 // attachState is what the attachments keep in memory.
 type attachState struct {
 	attachSweep sync.Once
