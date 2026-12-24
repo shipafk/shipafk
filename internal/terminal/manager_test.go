@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -76,6 +77,82 @@ func TestF23_AttachedCountsTheAttachments(t *testing.T) {
 	second.Close()
 	if n := e.m.Attached(info.ID); n != 0 {
 		t.Errorf("after both Close: %d, want 0", n)
+	}
+}
+
+// m26s2Spawner is the fake spawner with processes that name others, as a job object does.
+type m26s2Spawner struct {
+	*terminal.FakeSpawner
+	more map[int][]int // by the pid of the first process
+	errs map[int]error
+}
+
+func (s *m26s2Spawner) Start(ctx context.Context, spec terminal.SpawnSpec) (terminal.Process, error) {
+	p, err := s.FakeSpawner.Start(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	return m26s2Process{p, s}, nil
+}
+
+type m26s2Process struct {
+	terminal.Process
+	s *m26s2Spawner
+}
+
+func (p m26s2Process) Pids() ([]int, error) { return p.s.more[p.Pid()], p.s.errs[p.Pid()] }
+
+// TestF25_ProcessesOfAProject: only the running terminals of the project count.
+func TestF25_ProcessesOfAProject(t *testing.T) {
+	processes := func(t *testing.T, e *env, project string) []int {
+		t.Helper()
+		got, err := e.m.Processes(project)
+		if err != nil {
+			t.Fatalf("Processes: %v", err)
+		}
+		return got
+	}
+	e := newEnv(t)
+	other := e.ids.ULID()
+	e.exec(`INSERT INTO projects(id, slug, name, path, default_branch, created_at) VALUES (?,?,?,?,?,?)`,
+		other, "other", "other", "/work/other", "main", t0.UnixMilli())
+	_, mine := e.open("alice")
+	_, theirs := e.open("owner", func(r *terminal.OpenRequest) { r.ProjectID = other })
+	ended, gone := e.open("alice")
+	e.open("alice", asKind(terminal.KindLogin)) // no project
+	gone.Exit(0)
+	e.waitExited("alice", ended.ID)
+
+	if got, want := processes(t, e, e.project), []int{mine.Pid()}; !slices.Equal(got, want) {
+		t.Errorf("Processes = %v, want %v", got, want)
+	}
+	if got, want := processes(t, e, other), []int{theirs.Pid()}; !slices.Equal(got, want) {
+		t.Errorf("Processes of the other project = %v, want %v", got, want)
+	}
+	if got := processes(t, e, ""); len(got) != 0 {
+		t.Errorf("Processes of no project = %v, want none", got)
+	}
+}
+
+// TestF25_ProcessesAsksTheProcess: a process that knows others names them; one that closed
+// meanwhile is skipped, and any other failure is returned.
+func TestF25_ProcessesAsksTheProcess(t *testing.T) {
+	sp := &m26s2Spawner{FakeSpawner: terminal.NewFakeSpawner(), more: map[int][]int{}, errs: map[int]error{}}
+	e := newEnv(t, func(c *terminal.Config) { c.Spawner = sp })
+	e.sp = sp.FakeSpawner
+	_, first := e.open("alice")
+	_, second := e.open("alice")
+	sp.more[first.Pid()] = []int{first.Pid(), 7}
+	sp.errs[second.Pid()] = os.ErrClosed
+
+	got, err := e.m.Processes(e.project)
+	if want := []int{7, first.Pid()}; err != nil || !slices.Equal(got, want) {
+		t.Fatalf("Processes = %v, %v; want %v", got, err, want)
+	}
+	broken := errors.New("no list")
+	sp.errs[second.Pid()] = broken
+	if got, err := e.m.Processes(e.project); !errors.Is(err, broken) || got != nil {
+		t.Fatalf("Processes = %v, %v; want the error", got, err)
 	}
 }
 
