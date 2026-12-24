@@ -54,11 +54,24 @@ type Detail struct {
 	Diff     string   `json:"diff,omitempty"`     // the agent's resolution, while it awaits review
 	DiffCut  bool     `json:"diff_cut,omitempty"` // true when Diff was cut to fit
 	Commit   string   `json:"commit,omitempty"`   // the branch's commit before the rebase
+	Update   bool     `json:"update,omitempty"`   // a branch update holds the slot
+	Remote   string   `json:"remote,omitempty"`   // the remote branch's commit at the fetch
 }
 
 // Mode lands an entry in one way; "queue" and "pr" register one.
 type Mode interface {
 	Land(ctx context.Context, l Landing) (next string, d Detail, err error)
+}
+
+// Updater is a Mode that can also bring the branch of an open entry up to date.
+type Updater interface {
+	Mode
+	// Onto fetches what the branch of l is to be rebased onto. It returns that commit, and
+	// the commit the remote has for the branch.
+	Onto(ctx context.Context, l Landing) (onto, remote string, err error)
+	// Publish replaces the remote's branch with the rebased one, only while the remote still
+	// has l.Detail.Remote.
+	Publish(ctx context.Context, l Landing) error
 }
 
 // step is what the worker does after one step of an entry.

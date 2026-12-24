@@ -30,6 +30,7 @@ const modeQueue = "queue"
 const (
 	reasonStepFailed    = "Landing failed. The server log has the details."
 	reasonRestarted     = "The server restarted while a conflict was being resolved, so the rebase was undone."
+	reasonUpdateStopped = "The server restarted during the branch update, so it was undone. Start it again."
 	reasonNoLandingMode = "This way of landing is not available on this server."
 )
 
@@ -220,7 +221,8 @@ func (s *Service) queuedProjects(ctx context.Context) ([]string, error) {
 // restore undoes the rebase of each entry an earlier run left. One that was being rebased,
 // checked or pushed goes back to the front of the queue. One that had a conflict needs its
 // member, because the resolution is lost. One whose rebase cannot be undone yet keeps its
-// state and is tried again, without holding up the others.
+// state and is tried again, without holding up the others. A branch update is not taken up
+// again: its entry goes back to pr_open.
 func (s *Service) restore(ctx context.Context, left []Landing) {
 	// Every target is remembered first, so that nothing runs for an entry before its undo.
 	planned := make([]*leaving, len(left))
@@ -228,6 +230,9 @@ func (s *Service) restore(ctx context.Context, left []Landing) {
 		to, detail := StateQueued, Detail{}
 		if l.State == StateConflict || l.State == StateResolving || l.State == StateAwaitingReview {
 			to, detail = StateNeedsAttention, Detail{Files: l.Detail.Files, Reason: reasonRestarted}
+		}
+		if l.Detail.Update {
+			detail = Detail{Reason: reasonUpdateStopped} // plan sends it to pr_open
 		}
 		planned[i] = s.plan(l, to, detail)
 	}
@@ -250,8 +255,12 @@ func (s *Service) leave(ctx context.Context, l Landing, to string, detail Detail
 }
 
 // plan remembers that l is to go to the state to once its rebase is undone. A target that is
-// remembered already stays, unless the new one is cancelled.
+// remembered already stays, unless the new one is cancelled. A branch update always goes back
+// to pr_open, whatever was asked for, because its pull request stays open.
 func (s *Service) plan(l Landing, to string, detail Detail) *leaving {
+	if l.Detail.Update {
+		to, detail = StatePROpen, Detail{Reason: detail.Reason}
+	}
 	u := s.leavingOf(l.ID)
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
@@ -473,7 +482,11 @@ func (s *Service) turn(ctx context.Context, projectID string) bool {
 		if !s.unpark(projectID, l.ID) {
 			return false
 		}
-		if l.State == StateChecking { // the resolution was approved
+		switch {
+		case l.State != StateChecking:
+		case l.Detail.Update: // approved: only published, never checked or merged
+			s.publishApproved(ctx, l)
+		default: // the resolution was approved
 			s.runTurn(ctx, l, func(ctx context.Context) (string, Detail, error) {
 				return "", Detail{}, s.pipeline(ctx, l, StateChecking)
 			})
@@ -527,7 +540,10 @@ func (s *Service) runTurn(ctx context.Context, l Landing, land func(context.Cont
 	// A cancel waits for all of this, what follows the step included.
 	defer func() {
 		s.queueMu.Lock()
-		delete(s.inflight, l.ID)
+		// A new update of the entry may have begun since this step moved it to pr_open.
+		if s.inflight[l.ID].done == run.done {
+			delete(s.inflight, l.ID)
+		}
 		s.queueMu.Unlock()
 		close(run.done)
 	}()
