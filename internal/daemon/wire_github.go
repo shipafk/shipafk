@@ -14,6 +14,7 @@ import (
 	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/session"
+	"github.com/shipafk/shipafk/internal/transport/conn"
 )
 
 func init() { Register(Module{Name: "github", Order: OrderGitHub, Init: initGitHub}) }
@@ -26,7 +27,8 @@ func initGitHub(d *Deps) error {
 	db, ok2 := Lookup[*sql.DB](d)
 	notifier, ok3 := Lookup[rpc.Notifier](d)
 	features, ok4 := Lookup[*feature.Set](d)
-	if !ok1 || !ok2 || !ok3 || !ok4 {
+	reg, ok5 := Lookup[*conn.Registry](d)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
 		return errors.New("daemon: the github module needs the services of the core module")
 	}
 	repos, ok1 := Lookup[*gitops.Service](d)
@@ -40,7 +42,7 @@ func initGitHub(d *Deps) error {
 	svc, err := github.New(github.Config{
 		DB: db, Git: repos, Landing: queue, Sessions: sessions, Projects: githubProject(db),
 		Env: githubEnv(d, integration.NewStore(db, clk)), Clock: clk, Logger: d.Log,
-		Notifier: notifier, Features: features, Masker: masker,
+		Notifier: notifier, Features: features, Masker: masker, Devices: reg.OnlineDevices,
 	})
 	if err != nil {
 		return err
