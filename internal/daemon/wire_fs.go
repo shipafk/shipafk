@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/fs"
@@ -52,7 +53,12 @@ func initFS(d *Deps) error {
 		return err
 	}
 	up.Register(router)
+	// Every upload's bytes arrive through this handler.
+	var receiving atomic.Int64
+	registerBusy(d, UploadCheck(&receiving))
 	if err := reg.HandleChannel("upload", func(ctx context.Context, ch *conn.ServerChannel) {
+		receiving.Add(1)
+		defer receiving.Add(-1)
 		receive := up.Receive
 		// Looked up here, because the session module starts after this one.
 		if s, ok := Lookup[*session.Service](d); ok && s.OwnsUpload(ch.Ref()) {

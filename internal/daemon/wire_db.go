@@ -55,6 +55,7 @@ func initDB(d *Deps) error {
 	// Stops run in reverse: the jobs end first, then the service.
 	d.OnStop(svc.Close)
 	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
+	registerBusy(d, jobs.Busy)
 	svc.Register(router)
 	if features.On(feature.DB) {
 		injectDatabases(d, svc)

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
 )
@@ -40,6 +41,25 @@ type Config struct {
 	BehindProxy      bool   `json:"behind_proxy,omitempty"`
 	BehindProxyPort  int    `json:"behind_proxy_port,omitempty"`
 	ACMEDirectoryURL string `json:"acme_directory_url,omitempty"` // empty: the production Let's Encrypt endpoint
+
+	// IdleStopMinutes is after how many idle minutes a hosted server stops; 0 is never and
+	// nil the default. A pointer, so that Save keeps a 0. Readers use IdleStop.
+	IdleStopMinutes *int `json:"idle_stop_minutes,omitempty"`
+}
+
+// DefaultIdleStopMinutes is the idle time of a hosted server when none is set.
+const DefaultIdleStopMinutes = 15
+
+// maxIdleStopMinutes is one day.
+const maxIdleStopMinutes = 24 * 60
+
+// IdleStop returns the idle time after which a hosted server stops; 0 means never.
+func (c Config) IdleStop() time.Duration {
+	minutes := DefaultIdleStopMinutes
+	if c.IdleStopMinutes != nil {
+		minutes = *c.IdleStopMinutes
+	}
+	return time.Duration(minutes) * time.Minute
 }
 
 // featureName is the form of one entry of features. A name of this form that the program
@@ -83,11 +103,13 @@ func (c Config) FeatureNames() []string {
 // DefaultBehindProxyPort is the loopback port behind a reverse proxy when none is set (D-57).
 const DefaultBehindProxyPort = 8443
 
-// Validate reports a direct-mode setting that cannot work: a proxy port outside 1..65535,
-// a certificate file without its key (or the reverse), or certificate files behind a proxy
-// (the proxy terminates TLS).
+// Validate reports a setting that cannot work: an idle time outside 0..1440 minutes, a
+// proxy port outside 1..65535, a certificate file without its key (or the reverse), or
+// certificate files behind a proxy (the proxy terminates TLS).
 func (c Config) Validate() error {
 	switch {
+	case c.IdleStopMinutes != nil && (*c.IdleStopMinutes < 0 || *c.IdleStopMinutes > maxIdleStopMinutes):
+		return fmt.Errorf("idle_stop_minutes %d is outside 0..%d", *c.IdleStopMinutes, maxIdleStopMinutes)
 	case c.BehindProxyPort < 1 || c.BehindProxyPort > 65535:
 		return fmt.Errorf("behind_proxy_port %d is outside 1..65535", c.BehindProxyPort)
 	case (c.TLSCertFile == "") != (c.TLSKeyFile == ""):

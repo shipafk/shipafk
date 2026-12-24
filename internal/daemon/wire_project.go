@@ -75,6 +75,7 @@ func initProject(d *Deps) error {
 	ctx, stop := context.WithCancel(context.Background())
 	jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
 	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
+	registerBusy(d, jobs.Busy)
 	err = svc.EnableClone(router, project.CloneConfig{
 		Jobs: jobs, State: integration.NewStore(db, clk), DataDir: d.Layout.Data,
 		Manifests: func() []integration.Manifest {

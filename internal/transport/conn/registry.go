@@ -23,6 +23,30 @@ type Registry struct {
 	conns     map[*served]struct{}
 	handlers  map[string]ChannelHandler // by channel kind, set by HandleChannel
 	onConnect []func(deviceID string)   // set by OnConnect
+	blocked   bool                      // set by Block: no connection is registered
+	refused   int                       // connections turned away since the last Block
+}
+
+// Block turns every new connection away until Unblock and sets the refused count to 0.
+// Registered connections stay.
+func (r *Registry) Block() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blocked, r.refused = true, 0
+}
+
+// Unblock accepts new connections again.
+func (r *Registry) Unblock() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.blocked = false
+}
+
+// Refused reports how many connections were turned away since the last Block.
+func (r *Registry) Refused() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.refused
 }
 
 // OnConnect adds fn, which runs each time a connection of a paired device is registered or
@@ -126,10 +150,16 @@ func (r *Registry) OnlineDevices() int {
 	return len(seen)
 }
 
-func (r *Registry) add(s *served) {
+// add registers s; false while connections are blocked.
+func (r *Registry) add(s *served) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.blocked {
+		r.refused++
+		return false
+	}
 	r.conns[s] = struct{}{}
+	return true
 }
 
 func (r *Registry) remove(s *served) {

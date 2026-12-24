@@ -26,6 +26,7 @@ var (
 	errServeConfig  = errors.New("conn: Serve needs a responder, a router and callers")
 	errCallerLookup = errors.New("conn: caller lookup failed")
 	errNotPairing   = errors.New("conn: not a pairing connection")
+	errBlocked      = errors.New("conn: the server takes no new connections")
 )
 
 // Callers resolves the caller of an accepted device connection. The router reads the
@@ -167,7 +168,10 @@ func serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig, reg *R
 	s.done = ctx.Done()
 	defer s.cancel(nil)
 	if reg != nil {
-		reg.add(s)
+		if !reg.add(s) {
+			_ = sc.Close()
+			return errBlocked
+		}
 		defer reg.remove(s)
 		// Accepted before the device was revoked, registered after its connections closed.
 		if reg.closeIfRevoked(s, p) {

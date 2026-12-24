@@ -97,6 +97,16 @@ func (r *Registry) Cancel(jobID string) bool {
 	return ok
 }
 
+// Busy says whether a job runs.
+func (r *Registry) Busy() (reason string, busy bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.jobs) > 0 {
+		return "a job is running", true
+	}
+	return "", false
+}
+
 // Wait blocks until every job goroutine has ended. Call it once the daemon's context has
 // ended; no job starts after Wait has begun.
 func (r *Registry) Wait() {

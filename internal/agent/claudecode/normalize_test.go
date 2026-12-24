@@ -110,6 +110,45 @@ func TestF14_NormalizeInterruptAndStopWithoutMessage(t *testing.T) {
 	}
 }
 
+// The number of background tasks of a Stop goes with turn_finished, and nothing else of a
+// task leaves the adapter.
+func TestF32_NormalizeCountsBackgroundTasks(t *testing.T) {
+	const secret = "background-command-text-9931"
+	task := `{"id":"t","type":"shell","command":"` + secret + `","description":"` + secret + `"}`
+	set := kindSchemas(t)
+	for _, c := range []struct {
+		name, event, raw string
+		want             int // -1: not reported
+	}{
+		{"absent", "Stop", `{}`, -1},
+		{"null", "Stop", `{"background_tasks":null}`, -1},
+		{"empty", "Stop", `{"background_tasks":[]}`, 0},
+		{"two tasks", "Stop", `{"last_assistant_message":"ready","background_tasks":[` + task + `,` + task + `]}`, 2},
+		{"interrupt", "Interrupt", `{"background_tasks":[` + task + `]}`, -1},
+		{"stop failure", "StopFailure", `{"error":"rate_limit","background_tasks":[` + task + `]}`, -1},
+	} {
+		_, events, _ := normalize(t, set, c.event, []byte(c.raw))
+		if len(events) == 0 {
+			t.Fatalf("%s: no events", c.name)
+		}
+		for i, e := range events {
+			if strings.Contains(string(e.Payload), secret) {
+				t.Errorf("%s: task text left the adapter", c.name)
+			}
+			if i < len(events)-1 && e.Background != nil {
+				t.Errorf("%s: a count on %s", c.name, e.Kind)
+			}
+		}
+		got := -1
+		if n := events[len(events)-1].Background; n != nil {
+			got = *n
+		}
+		if got != c.want {
+			t.Errorf("%s: count %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 func TestF15_NormalizePermissionRequest(t *testing.T) {
 	raw := []byte(`{"tool_name":"Bash","tool_input":{"command":"npm test"},"permission_suggestions":[
 		{"type":"addRules","behavior":"allow","destination":"session","rules":[{"toolName":"Bash","ruleContent":"npm test"}]},
