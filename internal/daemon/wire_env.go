@@ -50,20 +50,30 @@ func initEnv(d *Deps) error {
 	if err != nil {
 		return err
 	}
-	svc.Register(router)
+	// The masker starts later, so it is looked up after each change.
+	svc.Register(router, func() { maskEnv(d) })
 	return Provide(d, svc)
 }
 
-// initEnvRedact makes the env values of a project a source of the masker, only with the env
-// switch on. The env service is looked up at each call.
+// initEnvRedact makes the env values of a project a source of the masker.
 func initEnvRedact(d *Deps) error {
-	features, ok1 := Lookup[*feature.Set](d)
-	masker, ok2 := Lookup[*redact.Masker](d)
+	_, ok1 := Lookup[*feature.Set](d)
+	_, ok2 := Lookup[*redact.Masker](d)
 	if !ok1 || !ok2 {
 		return errors.New("daemon: the env masker needs the core and session modules")
 	}
-	if !features.On(feature.Env) {
-		return nil
+	maskEnv(d)
+	return nil
+}
+
+// maskEnv sets the env source of the masker, only with the env switch on. Setting it again
+// makes the masker drop what the source said before and ask it anew. The env service is
+// looked up at each call.
+func maskEnv(d *Deps) {
+	features, ok1 := Lookup[*feature.Set](d)
+	masker, ok2 := Lookup[*redact.Masker](d)
+	if !ok1 || !ok2 || !features.On(feature.Env) {
+		return
 	}
 	masker.SetSource("env", func(ctx context.Context, projectID, _ string) []string {
 		svc, ok := Lookup[*env.Service](d)
@@ -72,5 +82,4 @@ func initEnvRedact(d *Deps) error {
 		}
 		return svc.Secrets(ctx, projectID)
 	})
-	return nil
 }

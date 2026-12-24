@@ -14,13 +14,9 @@ import (
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/id"
-	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/vault"
 	"github.com/shipafk/shipafk/internal/worktree"
 )
-
-// errNotBuilt is the answer of everything that has no body.
-var errNotBuilt = &rpc.Error{Code: -32000, DataCode: "unavailable", Message: "This is not available on this server yet."}
 
 // Config is what the service works with.
 type Config struct {
