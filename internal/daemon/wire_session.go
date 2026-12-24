@@ -20,6 +20,7 @@ import (
 	"github.com/shipafk/shipafk/internal/push"
 	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/service"
 	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/terminal"
 	"github.com/shipafk/shipafk/internal/transport/conn"
@@ -60,7 +61,16 @@ func initSession(d *Deps) error {
 		return err
 	}
 	clk := clock.Real{}
-	trees, err := worktree.New(worktree.Config{DB: db, Git: runner, Clock: clk, Logger: d.Log, DataDir: d.Layout.Data})
+	trees, err := worktree.New(worktree.Config{
+		DB: db, Git: runner, Clock: clk, Logger: d.Log, DataDir: d.Layout.Data,
+		// A removed worktree stops its services. The service module starts after this one.
+		BeforeRemove: func(ctx context.Context, projectID, dir string) error {
+			if services, ok := Lookup[*service.Service](d); ok {
+				return services.StopWorkdir(ctx, projectID, dir)
+			}
+			return nil
+		},
+	})
 	if err != nil {
 		return err
 	}

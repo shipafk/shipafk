@@ -212,7 +212,7 @@ OPEN payload: an object with required `kind` and `ref` and no other members; the
 | `download` | `^d_[0-9A-HJKMNP-TV-Z]{26}$` | `fs.download.begin` |
 | `tunnel` | `^t_[0-9A-HJKMNP-TV-Z]{26}$` | `preview.dial` |
 | `blob` | `^b_[0-9A-HJKMNP-TV-Z]{26}$` | `fs.read`, `session.event.blob` |
-| `log` | `^[0-9A-HJKMNP-TV-Z]{26}$` | no method in version 1; the server answers every `log` OPEN with RESET |
+| `log` | `^[0-9A-HJKMNP-TV-Z]{26}$` | `action.run`, `action.runs` |
 
 Examples: PING `0600000000`; WINDOW on channel 3 granting 65,536 bytes `030000000300010000`; CLOSE on channel 0xFFFFFFFF `04ffffffff`.
 
@@ -599,7 +599,7 @@ D-23 delegated A-18, A-21 and A-22 to this document. "Owner approved 2026-12-05"
 - **A-22 (e) check order:** envelope, method, role, schema, access from validated params, proof, handler (section 6.2).
 - **Durations:** the unit comes from the field name; the SPEC names `expires_in` and `ttl` are seconds (section 1).
 - **Frames:** channel ids strictly increase per side; CLOSE is a half-close; PING and PONG travel on channel 0 only; frame errors follow section 4.4, where a frame on an ended channel is ignored and one on a never-opened channel is reset. The keepalive timers count received frames. Scheduling sends channel 0 first, then data channels round-robin.
-- **`log` channel:** listed in SPEC 6.1, but no 6.2 method announces one; its ref has the ULID form and the server answers every `log` OPEN with RESET in version 1.
+- **`log` channel:** listed in SPEC 6.1 and announced by `action.run` and `action.runs`; its ref is the run id in ULID form, and an OPEN without a grant is answered with RESET (section 4.2).
 - **O3, `hello` `server_time` (owner approved 2026-12-05, adds to SPEC 6.2):** the `hello` result carries `server_time` (Unix ms); skew over 5 minutes only warns (section 6.4).
 - **O1, `x-min-role` value `pairing` (owner approved 2026-12-05, amends D-22):** a connection state (section 3.7), not a SPEC 4.6 role (section 7).
 - **O2, A-15 amendments (owner approved 2026-12-05; PLAN C3a amended to match):** `kinds` and `messages` in the wrapper; invalid fixtures named `invalid/<name>.<part>.<case>.json`; events need only a `params` fixture (section 7).

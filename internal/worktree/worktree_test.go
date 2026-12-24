@@ -312,6 +312,59 @@ func TestForceRemovesABrokenTree(t *testing.T) {
 	}
 }
 
+func TestF23_BeforeRemoveRunsOnlyWhenTheTreeGoes(t *testing.T) {
+	s, p := treeService(t), treeProject(t)
+	var calls []string
+	var fail error
+	s.cfg.BeforeRemove = func(_ context.Context, projectID, dir string) error {
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("the folder is gone already: %v", err)
+		}
+		calls = append(calls, projectID+" "+dir)
+		return fail
+	}
+	called := func(trees ...Tree) {
+		t.Helper()
+		var want []string
+		for _, tree := range trees {
+			want = append(want, p.ID+" "+tree.Dir)
+		}
+		if !slices.Equal(calls, want) {
+			t.Errorf("calls %v, want %v", calls, want)
+		}
+		calls = nil
+	}
+
+	landed := treeCreate(t, s, p, "landed", "")
+	if err := s.Remove(t.Context(), p, landed, false); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	called(landed)
+
+	tree := treeCreate(t, s, p, "work", "")
+	treeWrite(t, filepath.Join(tree.Dir, "new.txt"), "x\n")
+	treeRefused(t, s.Remove(t.Context(), p, tree, false), "failed_precondition") // uncommitted
+	called()
+	treeGit(t, tree.Dir, "add", "-A")
+	treeGit(t, tree.Dir, "commit", "-q", "-m", "not landed")
+	treeRefused(t, s.Remove(t.Context(), p, tree, false), "failed_precondition") // unlanded
+	called()
+
+	fail = errors.New("not stopped")
+	if err := s.Remove(t.Context(), p, tree, true); !errors.Is(err, fail) {
+		t.Fatalf("Remove: %v, want the error of BeforeRemove", err)
+	}
+	treeKept(t, p.Dir, tree)
+	called(tree)
+
+	fail = nil
+	if err := s.Remove(t.Context(), p, tree, true); err != nil {
+		t.Fatalf("forced Remove: %v", err)
+	}
+	treeGone(t, tree.Dir)
+	called(tree)
+}
+
 func TestRemoveRefusesAFolderOutsideTheProject(t *testing.T) {
 	s, p := treeService(t), treeProject(t)
 	tree := treeCreate(t, s, p, "work", "")

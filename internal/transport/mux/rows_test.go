@@ -421,14 +421,22 @@ func TestF02_A5_openRefusedWithReset(t *testing.T) {
 	}
 }
 
-// PROTOCOL 4.2: no method announces a log ref in version 1; the server answers every log
-// OPEN with RESET, even when the grant would admit it.
-func TestF02_A5_logOpenAlwaysReset(t *testing.T) {
-	for _, g := range []mux.Grants{allowAll{}, only{"log " + ulid: true}} {
+// PROTOCOL 4.2: a log OPEN is admitted only with a grant for its run id.
+func TestF02_A5_logOpenNeedsAGrant(t *testing.T) {
+	const otherRun = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
+	for _, g := range []mux.Grants{nil, only{"log " + otherRun: true}} {
 		h := newHarness(t, mux.Server, g)
-		h.recv(raw(tOpen, 1, openJSON("log", ulid)))
-		h.wantOnlyReset(1, "log OPEN")
+		if ev := h.recv(raw(tOpen, 1, openJSON("log", ulid))); ev.Type != mux.EventNone {
+			t.Errorf("a log OPEN without a grant surfaced event type %d", ev.Type)
+		}
+		h.wantOnlyReset(1, "log OPEN without a grant")
 	}
+	h := newHarness(t, mux.Server, only{"log " + ulid: true})
+	ev := h.recv(raw(tOpen, 1, openJSON("log", ulid)))
+	if ev.Type != mux.EventOpened || ev.Channel != 1 || ev.Kind != "log" || ev.Ref != ulid {
+		t.Fatalf("a granted log OPEN: event %+v", ev)
+	}
+	h.wantNothing("accepted log OPEN")
 }
 
 // A granted OPEN of each kind with a ref of its pattern is surfaced to the consumer, and

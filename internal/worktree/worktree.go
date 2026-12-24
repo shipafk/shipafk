@@ -85,6 +85,9 @@ type Config struct {
 	Clock   clock.Clock // nil: the real clock
 	Logger  *slog.Logger
 	DataDir string // the worktrees are below it
+	// BeforeRemove, when set, is called by Remove with the tree's folder once the removal is
+	// allowed and directly before the folder is removed. An error stops the removal.
+	BeforeRemove func(ctx context.Context, projectID, dir string) error
 }
 
 // Service creates, prepares and removes worktrees.
@@ -376,6 +379,11 @@ func (s *Service) Remove(ctx context.Context, p Project, t Tree, force bool) err
 	missing := !entryExists(dir)
 	if !force {
 		if err := s.checkLanded(ctx, p, t, dir, missing); err != nil {
+			return err
+		}
+	}
+	if s.cfg.BeforeRemove != nil {
+		if err := s.cfg.BeforeRemove(ctx, p.ID, t.Dir); err != nil {
 			return err
 		}
 	}
