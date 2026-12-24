@@ -171,7 +171,7 @@ func (h *workerRig) start() {
 
 func (h *workerRig) until(what string, done func() bool) {
 	h.t.Helper()
-	for deadline := time.Now().Add(workerWait);!done(); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(workerWait); !done(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			h.t.Fatalf("timed out waiting for %s", what)
 		}

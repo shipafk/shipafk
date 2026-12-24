@@ -40,9 +40,9 @@ var (
 
 // resolveState is what a resolution holds.
 type resolveState struct {
-	listen  sync.Once
-	turnMu  sync.Mutex
-	turns   map[string]chan turnEnd // by session id
+	listen sync.Once
+	turnMu sync.Mutex
+	turns  map[string]chan turnEnd // by session id
 }
 
 // turnEnd is an event that ends the wait for the agent.

@@ -32,7 +32,7 @@ const (
 	resolveLanding = "01J0000000000000000000000D"
 	resolveSession = "550e8400-e29b-41d4-a716-446655440000"
 
-	resolveFile   = "greeting.txt"
+	resolveFile = "greeting.txt"
 	// What the two sides wrote; neither may show up in a prompt.
 	resolveMain   = "MAINLINE-7f3a"
 	resolveBranch = "BRANCHLINE-91cc"
@@ -52,7 +52,7 @@ type resolveSessions struct {
 	seq       int64
 	// agent does its work for the n-th prompt and returns the kind of event that ends its
 	// turn, or "" when none comes.
-	agent     func(n int) string
+	agent func(n int) string
 }
 
 func (f *resolveSessions) Get(context.Context, string) (session.Session, error) { return f.v, nil }
