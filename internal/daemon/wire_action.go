@@ -75,6 +75,7 @@ func initAction(d *Deps) error {
 		return err
 	}
 	d.OnStop(services.Close)
+	registerBusy(d, services.KeepsUp)
 	actions.Register(router)
 	services.Register(router)
 	if err := reg.HandleChannel("log", runLogChannel(db, actions)); err != nil {

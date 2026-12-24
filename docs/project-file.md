@@ -89,6 +89,9 @@ If any field of an environment is wrong, the whole environment is dropped, and s
 | `environment` | text | none | a name under `environments` | `"environment": "local"` |
 | `port` | whole number | none | 1 to 65535 | `"port": 3000` |
 | `require_clean_main` | true or false | `false` | none | `"require_clean_main": true` |
+| `keep_alive` | true or false | `false` | services only | `"keep_alive": true` |
+
+What `keep_alive` does is on [Actions and services](actions.md). On a `task` it has no effect and writes a warning to the server's log, and the rest of the action still loads.
 
 ### databases
 

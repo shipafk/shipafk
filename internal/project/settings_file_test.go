@@ -201,6 +201,10 @@ func TestF10_B_projectFileBadEntryIsDroppedAlone(t *testing.T) {
 			}},
 		"clean main type": {badAction(`{"id":"b","kind":"task","command":"c","require_clean_main":"zzmark"}`),
 			"actions[1].require_clean_main", actions},
+		"keep alive type": {badAction(`{"id":"b","kind":"service","command":"c","keep_alive":"zzmark"}`),
+			"actions[1].keep_alive", actions},
+		"keep alive number": {badAction(`{"id":"b","kind":"service","command":"c","keep_alive":424242}`),
+			"actions[1].keep_alive", actions},
 		"databases type":     {`{"databases":"zzmark"}`, "databases", none},
 		"database type":      {badDB(`424242`), "databases[1]", databases},
 		"database bad id":    {badDB(`{"id":"-zzmark","engine":"mysql"}`), "databases[1].id", databases},
@@ -226,6 +230,35 @@ func TestF10_B_projectFileBadEntryIsDroppedAlone(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestF32_2_projectFileKeepAliveIsForAService(t *testing.T) {
+	got, warnings, out := sfLoad(t, `{"actions":[
+		{"id":"marked","kind":"service","command":"c","keep_alive":true},
+		{"id":"off","kind":"service","command":"c","keep_alive":false},
+		{"id":"null","kind":"service","command":"c","keep_alive":null},
+		{"id":"job","label":"Job","kind":"task","command":"c","port":1,"keep_alive":true}]}`)
+	want := sfDefaults()
+	want.Actions = []project.Action{
+		{ID: "marked", Kind: "service", Command: "c", KeepAlive: true},
+		{ID: "off", Kind: "service", Command: "c"},
+		{ID: "null", Kind: "service", Command: "c"},
+		// The rest of the task still loads.
+		{ID: "job", Label: "Job", Kind: "task", Command: "c", Port: 1},
+	}
+	sfCheck(t, got, want)
+	if wantWarnings := []sfWarning{{"actions[3].keep_alive", "only for a service"}}; !slices.Equal(warnings, wantWarnings) {
+		t.Errorf("warnings = %+v, want %+v: %s", warnings, wantWarnings, out)
+	}
+}
+
+// A task that is dropped for another reason has that one warning only.
+func TestF32_2_projectFileDroppedTaskWithKeepAliveWarnsOnce(t *testing.T) {
+	got, warnings, _ := sfLoad(t, `{"actions":[{"id":"a","kind":"task","keep_alive":true}]}`)
+	sfCheck(t, got, sfDefaults())
+	if len(warnings) != 1 || warnings[0].Key != "actions[0].command" {
+		t.Errorf("warnings = %+v, want one for the command", warnings)
 	}
 }
 

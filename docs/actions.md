@@ -41,6 +41,19 @@ Choose **Start**. The **Processes** screen has Start, Stop and Restart, and show
 - When the env file sets no `PORT`, the service gets the declared `port` as `PORT`. If that port is already taken, the service still starts.
 - If you remove a running service from the project file, only an admin can stop it.
 
+### Keep a hosted workspace up
+
+A [hosted workspace](hosted.md#sleep-and-wake) stops when nothing needs it. For a service that has to go on while no device is connected, such as a bot or a receiver of web hooks, set `"keep_alive": true`:
+
+```json
+{ "id": "bot", "label": "Bot", "kind": "service", "command": "npm run bot", "keep_alive": true }
+```
+
+- It counts while the service runs in the main checkout, also while it waits to be restarted. A copy that runs in a session's worktree does not count.
+- A service that you stopped, or that shows as Crashed, does not count. There is no time limit otherwise.
+- The value is read when the service starts. After you change it, restart the service.
+- It has no effect on your own server.
+
 ## 5. Give an action an environment
 
 Set `environment` to a name under `environments`. The action gets the variables of that environment's `env_file`, always from the main checkout. It also gets the variables of the project's local [databases](databases.md). Where both set a name, the env file wins.

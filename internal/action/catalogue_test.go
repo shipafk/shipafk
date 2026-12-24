@@ -279,6 +279,33 @@ func TestF23_aWorktreeCannotChangeTheCatalogue(t *testing.T) {
 	}
 }
 
+func TestF32_2_resolvedCarriesKeepAlive(t *testing.T) {
+	rig := newCatRig(t)
+	rig.write(rig.repo, brand.ProjectFile, `{"actions":[
+		{"id":"bot","kind":"service","command":"c","keep_alive":true},
+		{"id":"web","kind":"service","command":"c"},
+		{"id":"job","kind":"task","command":"c","keep_alive":true},
+		{"id":"bad","kind":"service","command":"c","keep_alive":"yes"}]}`)
+	ctx := context.Background()
+	for actionID, want := range map[string]bool{"bot": true, "web": false, "job": false} {
+		if got := rig.resolve(ctx, actionID).KeepAlive; got != want {
+			t.Errorf("%s: KeepAlive = %v, want %v", actionID, got, want)
+		}
+	}
+	// A value of the wrong type drops its action.
+	_, err := rig.s.Resolve(ctx, catProject, "bad")
+	catError(t, err, "not_found", "action")
+}
+
+func TestF32_2_aWorktreeCannotSetKeepAlive(t *testing.T) {
+	rig := newCatRig(t)
+	tree := rig.session()
+	rig.commit(tree, brand.ProjectFile, `{"actions":[{"id":"dev","kind":"service","command":"c","keep_alive":true}]}`)
+	if rig.resolve(context.Background(), "dev").KeepAlive {
+		t.Error("the file of a worktree marked a service")
+	}
+}
+
 func TestF23_clashingIdsKeepTheProjectFile(t *testing.T) {
 	got := merge(
 		[]Resolved{{ID: "tool:deploy", Command: "own"}},

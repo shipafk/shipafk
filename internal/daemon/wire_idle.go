@@ -114,8 +114,8 @@ func landingCheck(db *sql.DB) hosted.Check {
 
 // IdleModule stops a hosted server that nothing has needed for the idle time of
 // config.json, measured on clk. On a server that is not hosted, or with an idle time of 0,
-// it does nothing. A running service does not keep the server up: none can be marked
-// keep-alive.
+// it does nothing. A running service keeps the server up only when it is marked keep-alive
+// and runs in the main checkout; the action module registers that check.
 func IdleModule(clk clock.Clock) Module {
 	return Module{Name: "idle", Order: OrderIdle, Init: func(d *Deps) error {
 		cfg, err := config.Load(d.Layout.Config)

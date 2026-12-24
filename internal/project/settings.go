@@ -42,6 +42,7 @@ type Action struct {
 	ID, Label, Kind, Command, Environment string
 	Port                                  int
 	RequireCleanMain                      bool
+	KeepAlive                             bool // only ever set on a service
 }
 
 // Database is one entry of databases.
@@ -72,8 +73,9 @@ var (
 	knownKeys = keySet("schema", "shell", "setup", "check", "check_timeout_s", "landing",
 		"push_on_land", "env_globs", "worktree_include", "environments", "actions", "databases")
 	environmentKeys = keySet("env_file", "protected", "min_role")
-	actionKeys      = keySet("id", "label", "kind", "command", "environment", "port", "require_clean_main")
-	databaseKeys    = keySet("id", "engine", "image", "port", "env")
+	actionKeys      = keySet("id", "label", "kind", "command", "environment", "port", "require_clean_main",
+		"keep_alive")
+	databaseKeys = keySet("id", "engine", "image", "port", "env")
 )
 
 func keySet(keys ...string) map[string]bool {
@@ -397,7 +399,8 @@ func (p *parser) action(at string, raw json.RawMessage, taken map[string]bool, e
 		!field(p, at, obj, "command", &a.Command) ||
 		!field(p, at, obj, "environment", &a.Environment) ||
 		!p.port(at, obj, &a.Port) ||
-		!field(p, at, obj, "require_clean_main", &a.RequireCleanMain) {
+		!field(p, at, obj, "require_clean_main", &a.RequireCleanMain) ||
+		!field(p, at, obj, "keep_alive", &a.KeepAlive) {
 		return a, false
 	}
 	if a.Kind != "service" && a.Kind != "task" {
@@ -411,6 +414,11 @@ func (p *parser) action(at string, raw json.RawMessage, taken map[string]bool, e
 	if _, listed := envs[a.Environment]; a.Environment != "" && !listed {
 		p.warn(at+".environment", "environment not listed")
 		return a, false
+	}
+	// Last, so that a dropped action has one warning only.
+	if a.KeepAlive && a.Kind != "service" {
+		p.warn(at+".keep_alive", "only for a service")
+		a.KeepAlive = false
 	}
 	return a, true
 }
