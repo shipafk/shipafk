@@ -29,6 +29,11 @@ Modules the two drivers require, at the versions their own go.mod files name. `g
 - filippo.io/edwards25519 v1.2.0
 - github.com/klauspost/compress v1.19.2
 
+## Default database images (F-26), locked at M26 slice S4 on 2026-12-24 (newest stable; MySQL: newest LTS)
+
+- postgres:19.0
+- mysql:9.7.4.1
+
 ## Dev tools (`tool` directives in go.mod), locked at S01 on 2026-12-12
 
 - go tool staticcheck: honnef.co/go/tools/cmd/staticcheck, module honnef.co/go/tools v0.8.2 (tag 2026.2.2).
