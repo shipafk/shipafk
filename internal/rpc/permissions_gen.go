@@ -85,7 +85,7 @@ type MethodInfo struct {
 // table is every schema-listed method.
 var table = map[string]MethodInfo{
 	"action.cancel":              {Name: "action.cancel", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "run_id"},
-	"action.list":                {Name: "action.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
+	"action.list":                {Name: "action.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id", HasRoot: true},
 	"action.run":                 {Name: "action.run", MinRole: RoleMember, Proof: ProofWhenProtected, Scope: ScopeProject, ScopeKey: "project_id", HasRoot: true},
 	"action.runs":                {Name: "action.runs", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"agent.auth.login.start":     {Name: "agent.auth.login.start", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
