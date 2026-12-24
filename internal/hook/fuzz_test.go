@@ -75,6 +75,7 @@ func FuzzHookRequest(f *testing.F) {
 		line("", "s1", stop),
 		line(fuzzToken, "s2", stop),
 		line("x", fuzzToken, stop),
+		line("", fuzzToken+"y", stop),
 		line(fuzzToken, "s1", `{}`),
 		line(fuzzToken, "s1", `"Stop"`),
 		line(fuzzToken, "s1", `null`),

@@ -33,7 +33,7 @@ const (
 	maxPerSession = 32
 
 	tokenBytes      = 32
-	maxLoggedIDSize = 64
+	maxLoggedIDSize = 26 // a session id is a ULID; a token is longer, so none fits
 
 	// permissionEvent waits for a person, so the server sets it no time limit.
 	permissionEvent = "PermissionRequest"
@@ -238,18 +238,10 @@ func (s *Server) refuse(sessionID, reason string) []byte {
 }
 
 // loggable returns the session id of a request unless it could carry a token: a caller
-// may have put one in the wrong member.
-func (s *Server) loggable(sessionID, token string) string {
+// may have put one in the wrong member, also with other text around it.
+func loggable(sessionID, token string) string {
 	if len(sessionID) > maxLoggedIDSize || (token != "" && strings.Contains(sessionID, token)) {
 		return ""
-	}
-	sum := sha256.Sum256([]byte(sessionID))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, want := range s.tokens {
-		if subtle.ConstantTimeCompare(sum[:], want[:]) == 1 {
-			return ""
-		}
 	}
 	return sessionID
 }
@@ -293,7 +285,7 @@ func (s *Server) answer(ctx context.Context, cancel context.CancelFunc, c net.Co
 	if json.Unmarshal(line, &req) != nil {
 		return s.refuse("", "broken request")
 	}
-	id := s.loggable(req.SessionID, req.Token)
+	id := loggable(req.SessionID, req.Token)
 	var event struct {
 		Name string `json:"hook_event_name"`
 	}

@@ -206,6 +206,7 @@ func TestOnlyTheRightTokenReachesTheHandler(t *testing.T) {
 		"forgotten token":      requestLine(gone, "s3", other),
 		"unknown session":      requestLine(one, "nobody", other),
 		"token as session id":  requestLine("x", one, other),
+		"token in session id":  requestLine("", one+"y", other),
 		"not JSON":             "nonsense " + one + "\n",
 		"empty line":           "\n",
 		"no event":             fmt.Sprintf(`{"token":%q,"session_id":"s1"}`+"\n", one),
