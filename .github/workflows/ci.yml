@@ -130,7 +130,9 @@ jobs:
         run: go test -race -count=1 -tags=integration ./test/...
 
       - name: Speed limits without the race detector
-        run: go test -count=1 -run TestF14_NormalizeLargeOutputIsFast -json ./internal/agent/claudecode | go run ./tools/noskip
+        run: |
+          go test -count=1 -run TestF14_NormalizeLargeOutputIsFast -json ./internal/agent/claudecode | go run ./tools/noskip
+          go test -count=1 -run TestF14_MaskLargeOutputIsFast -json ./internal/redact | go run ./tools/noskip
 
       - name: Protocol vectors
         run: go run ./protocol/cmd/vectors --verify
