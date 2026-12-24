@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -120,7 +121,28 @@ func (s *Service) install(ctx context.Context, req *rpc.Request) (any, error) {
 	if len(argv) == 0 {
 		return nil, errNoInstall
 	}
+	if s.cfg.Features != nil && s.cfg.Features.On(feature.Connect) {
+		if err := requiredPrograms(m.Requires); err != nil {
+			return nil, err
+		}
+	}
 	return s.openLogin(ctx, c, m, "Install "+m.Name, argv)
+}
+
+// requiredPrograms refuses when a program that a "runtime:<program>" entry names is not on
+// the daemon's PATH. Entries of any other form are ignored.
+func requiredPrograms(requires []string) error {
+	for _, r := range requires {
+		program, ok := strings.CutPrefix(r, "runtime:")
+		if !ok || !idRe.MatchString(program) {
+			continue
+		}
+		if _, err := exec.LookPath(program); err != nil {
+			return &rpc.Error{Code: serverError, DataCode: "failed_precondition",
+				Message: "This needs " + program + ". Install it first, for example under Language runtimes."}
+		}
+	}
+	return nil
 }
 
 // connectStart is integration.connect.start. A pty method opens a login terminal running

@@ -390,6 +390,49 @@ func TestF23_withParamsRefuses(t *testing.T) {
 	}
 }
 
+func TestF23_withParamsPrefix(t *testing.T) {
+	bare := Resolved{Command: "tool use", Params: []integration.Param{{Key: "version", Prefix: "node@"}}}
+	flagged := Resolved{Command: "tool use", Params: []integration.Param{{Key: "version", Flag: "--add", Prefix: "node@"}}}
+	for _, c := range []struct {
+		name  string
+		r     Resolved
+		value string
+		want  []string
+	}{
+		{"one argument", bare, "22", []string{"node@22"}},
+		{"a flag stays its own argument", flagged, "22", []string{"--add", "node@22"}},
+		{"spaces and a semicolon stay inside", bare, "22 ; other", []string{"node@22 ; other"}},
+	} {
+		got, err := WithParams(c.r, map[string]string{"version": c.value})
+		if err != nil || !slices.Equal(got.Args, c.want) || got.Command != "tool use" {
+			t.Errorf("%s: args %q, command %q, %v; want args %q", c.name, got.Args, got.Command, err, c.want)
+		}
+	}
+}
+
+func TestF23_withParamsPrefixRefuses(t *testing.T) {
+	r := Resolved{Params: []integration.Param{{Key: "version", Prefix: "node@"}}}
+	const marker = "cat-made-up-value"
+	cases := map[string]map[string]string{
+		"no values":        nil,
+		"empty value":      {"version": ""},
+		"NUL":              {"version": marker + "\x00"},
+		"line feed":        {"version": marker + "\nx"},
+		"carriage return":  {"version": marker + "\rx"},
+		"too long":         {"version": marker + strings.Repeat("a", maxParamValue)},
+		"starts with dash": {"version": "-" + marker},
+	}
+	for name, values := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := WithParams(r, values)
+			catError(t, err, "invalid_argument", "version")
+			if err != nil && strings.Contains(err.Error(), marker) {
+				t.Error("the error repeats the value")
+			}
+		})
+	}
+}
+
 func TestF23_A5_cleanMain(t *testing.T) {
 	check := func(rig *catRig, root string) error {
 		return rig.s.CheckCleanMain(WithMember(context.Background(), catMember), catProject, root)

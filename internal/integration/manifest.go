@@ -49,6 +49,14 @@ type Manifest struct {
 	Auth     Auth
 	Env      map[string]string
 	Actions  []Action
+	// Alternatives are other tools that can stand in for the one of Detect, in order.
+	Alternatives []Alternative
+}
+
+// Alternative is another tool for the same integration: how to find it and its status command.
+type Alternative struct {
+	Detect Detect
+	Status Status
 }
 
 // Detect says how to find the tool; an empty Command means the manifest has no detect step.
@@ -96,8 +104,9 @@ type Action struct {
 	Params  []Param
 }
 
-// Param is one input of an action.
-type Param struct{ Key, Flag, Label string }
+// Param is one input of an action. Prefix is optional text put directly before the value, in
+// the same argument.
+type Param struct{ Key, Flag, Label, Prefix string }
 
 // Error lists every finding of one manifest as "field: message". It never holds a field
 // value, only the field path.
@@ -392,7 +401,7 @@ func (c *checker) regex(m map[string]any, path, k string) string {
 
 func (c *checker) manifest(v any) Manifest {
 	var mf Manifest
-	m := c.obj(v, "", "schema", "id", "name", "category", "adapter", "requires", "detect", "install", "auth", "env", "actions")
+	m := c.obj(v, "", "schema", "id", "name", "category", "adapter", "requires", "detect", "install", "auth", "env", "actions", "alternatives")
 	if m == nil {
 		return mf
 	}
@@ -413,7 +422,7 @@ func (c *checker) manifest(v any) Manifest {
 	}
 	mf.Requires = c.strs(m, "", "requires", false)
 	if v, ok := m["detect"]; ok {
-		mf.Detect = c.detect(v)
+		mf.Detect = c.detect(v, "detect")
 	}
 	if v, ok := m["install"]; ok {
 		mf.Install = c.install(v)
@@ -429,18 +438,52 @@ func (c *checker) manifest(v any) Manifest {
 			mf.Actions = append(mf.Actions, c.action(e, idx(p, i)))
 		}
 	}
+	if l, p, ok := c.list(m, "", "alternatives", false); ok {
+		for i, e := range l {
+			mf.Alternatives = append(mf.Alternatives, c.alternative(e, idx(p, i)))
+		}
+	}
 	return mf
 }
 
-func (c *checker) detect(v any) (d Detect) {
-	m := c.obj(v, "detect", "command", "version_regex", "min_version")
+func (c *checker) alternative(v any, path string) (a Alternative) {
+	m := c.obj(v, path, "detect", "status")
+	if m == nil {
+		return a
+	}
+	if d, ok := m["detect"]; ok {
+		a.Detect = c.detect(d, join(path, "detect"))
+	} else {
+		c.fail(join(path, "detect"), "required")
+	}
+	if s, ok := m["status"]; ok {
+		a.Status = c.status(s, join(path, "status"))
+	} else {
+		c.fail(join(path, "status"), "required")
+	}
+	return a
+}
+
+func (c *checker) detect(v any, path string) (d Detect) {
+	m := c.obj(v, path, "command", "version_regex", "min_version")
 	if m == nil {
 		return d
 	}
-	d.Command = c.cmd(m, "detect", true)
-	d.VersionRegex = c.regex(m, "detect", "version_regex")
-	d.MinVersion = c.str(m, "detect", "min_version", false)
+	d.Command = c.cmd(m, path, true)
+	d.VersionRegex = c.regex(m, path, "version_regex")
+	d.MinVersion = c.str(m, path, "min_version", false)
 	return d
+}
+
+func (c *checker) status(v any, path string) (st Status) {
+	m := c.obj(v, path, "command", "ok_exit", "identity_regex")
+	if m == nil {
+		return st
+	}
+	st.Command = c.cmd(m, path, true)
+	st.IdentityRegex = c.regex(m, path, "identity_regex")
+	st.OKExit = c.okExit(m, path)
+	return st
 }
 
 func (c *checker) install(v any) map[string][]string {
@@ -475,11 +518,7 @@ func (c *checker) auth(v any) (a Auth) {
 		}
 	}
 	if v, ok := m["status"]; ok {
-		if s := c.obj(v, "auth.status", "command", "ok_exit", "identity_regex"); s != nil {
-			a.Status.Command = c.cmd(s, "auth.status", true)
-			a.Status.IdentityRegex = c.regex(s, "auth.status", "identity_regex")
-			a.Status.OKExit = c.okExit(s)
-		}
+		a.Status = c.status(v, "auth.status")
 	}
 	if v, ok := m["logout"]; ok {
 		if s := c.obj(v, "auth.logout", "command"); s != nil {
@@ -489,8 +528,8 @@ func (c *checker) auth(v any) (a Auth) {
 	return a
 }
 
-// okExit reads auth.status.ok_exit, an integer 0 to 255 that defaults to 0.
-func (c *checker) okExit(m map[string]any) int {
+// okExit reads the ok_exit of a status at path, an integer 0 to 255 that defaults to 0.
+func (c *checker) okExit(m map[string]any, path string) int {
 	v, found := m["ok_exit"]
 	if !found {
 		return 0
@@ -500,7 +539,7 @@ func (c *checker) okExit(m map[string]any) int {
 			return int(i)
 		}
 	}
-	c.fail("auth.status.ok_exit", "must be an integer from 0 to 255")
+	c.fail(join(path, "ok_exit"), "must be an integer from 0 to 255")
 	return 0
 }
 
@@ -592,12 +631,13 @@ func (c *checker) action(v any, path string) (a Action) {
 }
 
 func (c *checker) param(v any, path string) (p Param) {
-	m := c.obj(v, path, "key", "flag", "label")
+	m := c.obj(v, path, "key", "flag", "label", "prefix")
 	if m == nil {
 		return p
 	}
 	p.Key = c.str(m, path, "key", true)
 	p.Flag = c.str(m, path, "flag", false)
 	p.Label = c.str(m, path, "label", false)
+	p.Prefix = c.str(m, path, "prefix", false)
 	return p
 }
