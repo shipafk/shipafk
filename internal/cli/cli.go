@@ -4,12 +4,16 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/ctl"
 	"github.com/shipafk/shipafk/internal/version"
 )
 
@@ -87,3 +91,32 @@ func Register(c Command) { std.Register(c) }
 
 // Main runs the default App, named after the CLI binary brand constant.
 func Main(args []string, stdout, stderr io.Writer) int { return std.Run(args, stdout, stderr) }
+
+// daemonTimeout bounds one exchange of askDaemon.
+const daemonTimeout = 30 * time.Second
+
+// askDaemon sends one control command to the running daemon and decodes its answer into
+// result. It prints why it failed to stderr and returns the exit code, 0 on success.
+func askDaemon(method string, params, result any, stderr io.Writer) int {
+	l, err := statusLayout()
+	if err != nil {
+		fmt.Fprintf(stderr, "%s: %v\n", brand.CLIBinary, err)
+		return 1
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), daemonTimeout)
+	defer cancel()
+	err = ctl.Call(ctx, l.Ctl, method, params, result)
+	var ce *ctl.Error
+	switch {
+	case errors.Is(err, ctl.ErrNotRunning):
+		fmt.Fprintf(stderr, "%s: %s is not running. Start it with: %s\n", brand.CLIBinary, brand.Name, statusStartCommand())
+		return 1
+	case errors.As(err, &ce):
+		fmt.Fprintf(stderr, "%s: the daemon answered: %s\n", brand.CLIBinary, ce.Message)
+		return 1
+	case err != nil:
+		fmt.Fprintf(stderr, "%s: cannot reach the daemon: %v\n", brand.CLIBinary, err)
+		return 1
+	}
+	return 0
+}

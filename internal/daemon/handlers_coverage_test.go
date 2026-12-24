@@ -60,10 +60,8 @@ var methodRows = []methodRow{
 	{"S1-M25", "", []string{"agent.config.delete", "agent.config.list", "agent.config.read", "agent.config.write"}},
 	{"S1-M26", "", []string{"preview.dial", "preview.ports"}},
 	{"S1-M26", "", []string{"db.connections.create", "db.connections.delete", "db.connections.list", "db.connections.test", "db.connections.update", "db.export", "db.import", "db.local.start", "db.local.status", "db.local.stop", "db.query", "db.query.cancel", "db.schema", "db.table.rows", "db.unlock"}},
-
-	// Deferred to M6 (teams: members, roles, audit).
-	{"F-27", "M6", []string{"member.remove", "member.update"}},
-	{"F-28", "M6", []string{"audit.list"}},
+	{"S1-M29", "", []string{"audit.list", "member.remove", "member.update"}},
+	// No method is deferred. A new one needs a handler, or a row here with its milestone.
 }
 
 // coverageProblems compares the generated table names, the methods that have a handler

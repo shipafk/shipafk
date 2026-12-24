@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/push"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/transport/conn"
@@ -38,6 +40,14 @@ func initStatus(d *Deps) error {
 		return ""
 	}
 	router.Register("server.status", status.ServerStatus(time.Now(), available))
+	notices := status.NoticeConfig{DB: db, Notifier: reg, Clock: clock.Real{}, Logger: d.Log, Read: status.Read}
+	// The push module starts before this one; a daemon without it sends no notification.
+	if sender, ok := Lookup[*push.Notifier](d); ok {
+		notices.Push = sender
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	wait := status.StartNotices(ctx, notices)
+	d.OnStop(func() error { cancel(); wait(); return nil })
 	return HandleCtl(d, "status", func(ctx context.Context, _ json.RawMessage) (any, error) {
 		rep := status.Report{
 			Version: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH,
