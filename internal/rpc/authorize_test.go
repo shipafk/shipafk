@@ -131,6 +131,7 @@ db.local.status viewer
 db.schema viewer
 db.table.rows viewer
 db.query viewer
+db.query.cancel viewer
 db.unlock admin
 db.export member
 db.import member
@@ -248,8 +249,8 @@ func f27Report(t *testing.T, problems []string) {
 
 func TestF27_A1_gateLevelRoleMatrix(t *testing.T) {
 	table := f27Table(t)
-	if len(table) != 123 {
-		t.Fatalf("the 4.6 table has %d methods, want 123", len(table))
+	if len(table) != 124 {
+		t.Fatalf("the 4.6 table has %d methods, want 124", len(table))
 	}
 	want := slices.Sorted(func(yield func(string) bool) {
 		for k := range table {

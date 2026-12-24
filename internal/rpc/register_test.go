@@ -75,8 +75,8 @@ func TestF27_B_lookupNamesEqualSchemaNames(t *testing.T) {
 			want[m] = true
 		}
 	}
-	if len(want) != 123 {
-		t.Errorf("schemas define %d methods, want 123", len(want))
+	if len(want) != 124 {
+		t.Errorf("schemas define %d methods, want 124", len(want))
 	}
 	if got, w := Names(), slices.Sorted(maps.Keys(want)); !slices.Equal(got, w) {
 		t.Errorf("Names() has %d names, schemas %d; they differ", len(got), len(w))
