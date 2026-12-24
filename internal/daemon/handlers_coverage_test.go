@@ -57,9 +57,9 @@ var methodRows = []methodRow{
 	{"S1-M23", "", []string{"env.files", "env.get", "env.history", "env.restore", "env.reveal", "env.set", "env.unset"}},
 	{"S1-M23", "", []string{"action.cancel", "action.list", "action.run", "action.runs", "service.list", "service.restart", "service.start", "service.stop"}},
 	{"S1-M24", "", []string{"integration.check", "integration.connect.submit"}},
+	{"S1-M25", "", []string{"agent.config.delete", "agent.config.list", "agent.config.read", "agent.config.write"}},
 
-	// Deferred to M5 (core C: agent config, previews, databases).
-	{"F-21", "M5", []string{"agent.config.delete", "agent.config.list", "agent.config.read", "agent.config.write"}},
+	// Deferred to M5 (core C: previews, databases).
 	{"F-25", "M5", []string{"preview.dial", "preview.ports"}},
 	{"F-26", "M5", []string{"db.connections.create", "db.connections.delete", "db.connections.list", "db.connections.test", "db.connections.update", "db.export", "db.import", "db.local.start", "db.local.status", "db.local.stop", "db.query", "db.schema", "db.table.rows", "db.unlock"}},
 

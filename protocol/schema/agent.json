@@ -153,7 +153,8 @@
           "scope": {"enum": ["global", "project"]},
           "id": {"type": "string"},
           "content": {"type": "string"},
-          "project_id": {"$ref": "common.json#/$defs/ulid"}
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "if_match": {"$ref": "common.json#/$defs/etag"}
         },
         "required": ["agent", "scope", "id", "content"],
         "additionalProperties": false,
@@ -164,7 +165,8 @@
               "agent": {"$ref": "#/$defs/agent_id"},
               "scope": {"const": "global"},
               "id": {"type": "string"},
-              "content": {"type": "string"}
+              "content": {"type": "string"},
+              "if_match": {"$ref": "common.json#/$defs/etag"}
             },
             "required": ["agent", "scope", "id", "content"],
             "additionalProperties": false
@@ -176,7 +178,8 @@
               "scope": {"const": "project"},
               "project_id": {"$ref": "common.json#/$defs/ulid"},
               "id": {"type": "string"},
-              "content": {"type": "string"}
+              "content": {"type": "string"},
+              "if_match": {"$ref": "common.json#/$defs/etag"}
             },
             "required": ["agent", "scope", "project_id", "id", "content"],
             "additionalProperties": false
