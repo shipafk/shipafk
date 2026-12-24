@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
 	"time"
 	"unsafe"
@@ -218,6 +219,49 @@ func (p *proc) Resize(cols, rows int) error {
 		return os.ErrClosed
 	}
 	return windows.ResizePseudoConsole(p.hpc, size)
+}
+
+// Pids returns the processes of the job: the child and everything started below it that is
+// still running, also when the process in between has ended. It returns os.ErrClosed once
+// Close has begun.
+func (p *proc) Pids() ([]int, error) {
+	const (
+		basicProcessIDList = 3 // JobObjectBasicProcessIdList
+		tries              = 5
+		// JOBOBJECT_BASIC_PROCESS_ID_LIST is two DWORDs, then one ULONG_PTR per process:
+		// the two counts take this many elements of a []uintptr.
+		header = int(8 / unsafe.Sizeof(uintptr(0)))
+	)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, os.ErrClosed
+	}
+	room := 64
+	for range tries {
+		buf := make([]uintptr, header+room)
+		counts := (*struct{ assigned, listed uint32 })(unsafe.Pointer(&buf[0]))
+		// Pinned, so that the address stays good while it travels as a uintptr.
+		var pin runtime.Pinner
+		pin.Pin(&buf[0])
+		err := windows.QueryInformationJobObject(p.job, basicProcessIDList, uintptr(unsafe.Pointer(&buf[0])),
+			uint32(uintptr(len(buf))*unsafe.Sizeof(buf[0])), nil)
+		pin.Unpin()
+		if errors.Is(err, windows.ERROR_MORE_DATA) {
+			room = max(2*room, int(counts.assigned)+16)
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("conpty: QueryInformationJobObject: %w", err)
+		}
+		ids := buf[header:]
+		out := make([]int, 0, counts.listed)
+		for _, id := range ids[:min(int(counts.listed), len(ids))] {
+			out = append(out, int(id))
+		}
+		return out, nil
+	}
+	return nil, errors.New("conpty: QueryInformationJobObject: the list keeps growing")
 }
 
 // Signal maps an interrupt to Ctrl-C (the byte 0x03 on the input, which the pseudo

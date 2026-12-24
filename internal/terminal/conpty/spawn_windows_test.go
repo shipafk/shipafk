@@ -5,6 +5,8 @@ package conpty_test
 import (
 	"bufio"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
@@ -197,6 +199,71 @@ func TestF09_A3_closeKillsProcessTreeViaJobObject(t *testing.T) {
 		assertGone(t, hTop, "the terminal process of the dead daemon")
 		assertGone(t, hChild, "the grandchild of the dead daemon")
 	})
+}
+
+// init adds two helper modes to those of TestMain, and runs before it: "orphan" runs
+// "middle" and stays, and "middle" starts a "sleep" child, prints its pid and ends, so that
+// the child is left behind.
+func init() {
+	mode := os.Getenv(helperEnv)
+	if mode != "orphan" && mode != "middle" {
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		os.Exit(3)
+	}
+	next := map[string]string{"orphan": "middle", "middle": "sleep"}[mode]
+	c := exec.Command(exe)
+	c.Env = append(os.Environ(), helperEnv+"="+next)
+	if mode == "middle" {
+		if err := c.Start(); err != nil {
+			os.Exit(3)
+		}
+		fmt.Print(c.Process.Pid)
+		os.Exit(0)
+	}
+	pid, err := c.Output() // returns once "middle" has ended
+	if err != nil {
+		os.Exit(3)
+	}
+	fmt.Printf("LEFT=%s END\r\n", pid)
+	time.Sleep(10 * time.Minute)
+	os.Exit(0)
+}
+
+// TestF25_pidsOfTheJob: a child whose parent has ended is still in the list, and a closed
+// terminal has none.
+func TestF25_pidsOfTheJob(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, c := start(t, terminal.SpawnSpec{
+		Kind: terminal.KindAction, Argv: []string{exe}, Env: []string{helperEnv + "=orphan"}, Cols: 200, Rows: 25,
+	})
+	m := c.waitRe(regexp.MustCompile(`LEFT=(\d+) END`), bound)
+	if m == nil {
+		t.Fatal("the helper never printed the pid of the process left behind")
+	}
+	left := atoi(t, m[1])
+	lister, ok := p.(*onceClose).Process.(interface{ Pids() ([]int, error) })
+	if !ok {
+		t.Fatal("the process cannot list its job")
+	}
+	got, err := lister.Pids()
+	if err != nil {
+		t.Fatalf("Pids: %v", err)
+	}
+	if !slices.Contains(got, p.Pid()) || !slices.Contains(got, left) {
+		t.Fatalf("Pids = %v, want the child %d and the process left behind %d", got, p.Pid(), left)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got, err := lister.Pids(); !errors.Is(err, os.ErrClosed) || got != nil {
+		t.Fatalf("Pids after Close = %v, %v; want os.ErrClosed", got, err)
+	}
 }
 
 func TestF09_A3_wslDistroLauncherArgv(t *testing.T) {

@@ -300,6 +300,50 @@ func (m *Manager) Attached(terminalID string) int {
 	return len(t.subs)
 }
 
+// processLister is a Process that can name the other processes it holds, as the job object
+// of a Windows terminal does.
+type processLister interface{ Pids() ([]int, error) }
+
+// Processes returns the process ids of the running terminals of a project, sorted and
+// without doubles: the first process of each, and the others where the process knows them.
+// An empty projectID returns nothing. It is for the daemon's own use.
+func (m *Manager) Processes(projectID string) ([]int, error) {
+	if projectID == "" {
+		return nil, nil
+	}
+	m.mu.Lock()
+	var of []*term
+	for _, t := range m.terms {
+		if t.project == projectID {
+			of = append(of, t)
+		}
+	}
+	m.mu.Unlock()
+	var out []int
+	for _, t := range of {
+		t.mu.Lock()
+		ended := t.ended
+		t.mu.Unlock()
+		if ended {
+			continue
+		}
+		pids := []int{t.proc.Pid()}
+		if lister, ok := t.proc.(processLister); ok {
+			more, err := lister.Pids()
+			if errors.Is(err, os.ErrClosed) {
+				continue // the terminal closed meanwhile
+			}
+			if err != nil {
+				return nil, fmt.Errorf("terminal: processes of a terminal: %w", err)
+			}
+			pids = append(pids, more...)
+		}
+		out = append(out, pids...)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
 // forget drops an ended terminal from memory and frees its scrollback.
 func (m *Manager) forget(t *term) {
 	m.mu.Lock()
