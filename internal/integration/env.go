@@ -70,7 +70,8 @@ type EnvConfig struct {
 	DataDir   string
 	Manifests func() []Manifest
 	State     *Store
-	// Values returns the per-member values (secret fields from the vault, from M5); nil: none.
+	// Values returns the per-member values (secret fields from the vault); nil: none. A login
+	// terminal never gets them, so it is not asked for one.
 	Values func(ctx context.Context, memberID string) (map[string]string, error)
 	// Member returns more "K=V" entries of one member, added to every terminal kind whether
 	// or not anything is connected; an error stops the terminal. nil: none.
@@ -89,7 +90,7 @@ func NewEnvProvider(cfg EnvConfig) *EnvProvider { return &EnvProvider{cfg: cfg} 
 // manifest that is connected for the member (or for the whole server), with ${member_dir}
 // expanded to that member's directory, then the member's own values. A login terminal gets
 // the env of every manifest, connected or not, so a tool's sign-in lands in the member's
-// directory. Nothing of another member is ever added: everything derives from memberID.
+// directory, and never gets the values of the vault. Nothing of another member is ever added: everything derives from memberID.
 // A member id that is not a valid id, a bad manifest env or a failing value source is an
 // error, so no terminal starts with a wrong environment.
 func (p *EnvProvider) Env(ctx context.Context, memberID string, kind terminal.Kind) ([]string, error) {
@@ -120,7 +121,7 @@ func (p *EnvProvider) Env(ctx context.Context, memberID string, kind terminal.Ki
 			maps.Copy(env, x)
 		}
 	}
-	if p.cfg.Values != nil {
+	if p.cfg.Values != nil && kind != terminal.KindLogin {
 		vals, err := p.cfg.Values(ctx, memberID)
 		if err != nil {
 			return nil, fmt.Errorf("integration: member values: %w", err)
