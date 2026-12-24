@@ -17,19 +17,24 @@ Every security promise of this project, with what proves it. The [threat model](
   - [internal/push/sender_test.go](../internal/push/sender_test.go): `TestF08_B_gatewayTLSMinimum12AndVerified`
 - [x] A direct connection to the server uses TLS 1.2 or newer.
   - [internal/transport/direct/direct_test.go](../internal/transport/direct/direct_test.go): `TestF04_A1_tlsMinVersionSet`
-- [ ] The server's connection to the relay uses TLS 1.2 or newer. Owner: `M35-S13`.
+- [x] The server's connection to the relay uses TLS 1.2 or newer.
+  - [internal/transport/relayclient/tls_test.go](../internal/transport/relayclient/tls_test.go): `TestF37_relayClientRefusesAServerWithTLS11AtMost`, `TestF37_relayClientAcceptsAServerWithTLS12`
 - [ ] The deployed relay and gateway offer TLS 1.3. Owner: project owner.
 - [x] A self-hosted server that uses a relay needs no inbound port.
   - [internal/daemon/wire_relay_test.go](../internal/daemon/wire_relay_test.go): `TestF03_A1_pairedDeviceHelloThroughRelayDaemonNoListener`
   - [test/harness/harness_test.go](../test/harness/harness_test.go): `TestHarness_RelayPathDaemonListensOnNoPort`
 - [x] A hosted workspace has no public address.
   - Tested in the private service repository.
-- [ ] The server makes outbound connections only to these places, and to whatever your own tools contact. Owner: `M35-S13`.
+- [x] The server makes outbound connections only to these places, and to whatever your own tools contact.
   - The configured relays.
   - The push gateway.
   - The release host, for update checks, which you can turn off.
   - Let's Encrypt, only in direct mode with an automatic certificate.
   - The control plane, only from a hosted workspace.
+  - Every source file that can open a connection is listed with where it goes, and a new one fails: [test/security/outbound_test.go](../test/security/outbound_test.go): `TestOutbound_theSourcesAndTheTableAgree`
+  - Update checks turned off: [internal/update/handlers_test.go](../internal/update/handlers_test.go): `TestF05_B_updateCheckDisabledByConfig`
+  - No automatic certificate outside its mode: [internal/transport/direct/modes_test.go](../internal/transport/direct/modes_test.go): `TestF04_A1_domainWithCertFilesUsesFilesNotACME`, `TestF04_A1_behindProxyWithDomainHasNoTLSAndNoACME`
+  - No control plane unless hosted with a credential: [internal/hosted/bootstrap_test.go](../internal/hosted/bootstrap_test.go): `TestF32_notHostedMakesNoRequest`; [internal/hosted/packages_test.go](../internal/hosted/packages_test.go): `TestF32_aServerThatIsNotHostedReadsNoFileAndReportsNothing`; [test/security/outbound_test.go](../test/security/outbound_test.go): `TestOutbound_aHostedServerWithoutACredentialMakesNoRequest`
 
 ## Access
 
@@ -56,7 +61,8 @@ Every security promise of this project, with what proves it. The [threat model](
   - [internal/fs/confine/confine_windows_test.go](../internal/fs/confine/confine_windows_test.go): `TestF11_A4_deniesEscapingAndAbsoluteSymlinks`
   - [internal/fs/confine/confine_write_unix_test.go](../internal/fs/confine/confine_write_unix_test.go): `TestF11_A4_writeSideDeniesEscapingAndAbsoluteSymlinks`
   - [internal/fs/confine/confine_write_windows_test.go](../internal/fs/confine/confine_write_windows_test.go): `TestF11_A4_writeSideDeniesEscapingAndAbsoluteSymlinks`
-- [ ] Every method that takes a path is tried against the whole daemon with paths that try to get out. Owner: `M35-S3`.
+- [x] Every method that takes a path is tried against the whole daemon with paths that try to get out.
+  - [test/security/paths_test.go](../test/security/paths_test.go): `TestPaths_everyPathFieldOfTheSchemaHasACase`, `TestPaths_noHostileValueGetsOut`, `TestPaths_aLinkInEveryPartOfAPathDoesNotLeadOut`
 
 ## Secrets
 
@@ -69,8 +75,10 @@ Every security promise of this project, with what proves it. The [threat model](
   - [test/integration/audit_test.go](../test/integration/audit_test.go): `TestF28_2_noSecretIsKeptAnywhere`
 - [x] A push request holds no readable prompt, command, path or code.
   - [internal/push/sender_test.go](../internal/push/sender_test.go): `TestF08_A3_gatewayBodyHasOnlyAllowedFieldsNoSentinelStringsSealedDecryptsInTest`
-- [ ] No secret reaches crash output, also when a request handler fails badly. Owner: `M35-S3`.
-- [ ] One long scenario puts a marked secret in every place where one can enter, and finds it nowhere it should not be. Owner: `M35-S3`.
+- [x] No secret reaches crash output, also when a request handler fails badly.
+  - [test/security/leaks_test.go](../test/security/leaks_test.go): `TestLeaks_aPanicWithASecretInItsParamsLeaksNothing`
+- [x] One long scenario puts a marked secret in every place where one can enter, and finds it nowhere it should not be.
+  - [test/security/leaks_test.go](../test/security/leaks_test.go): `TestLeaks_oneLongScenarioLeavesNoSecretWhereItDoesNotBelong`
 
 ## Rate limits
 
@@ -98,7 +106,9 @@ Every security promise of this project, with what proves it. The [threat model](
   - [internal/daemon/deps_test.go](../internal/daemon/deps_test.go): `TestB_dependencyAllowlistOverGoListDepsCmd`
 - [x] Dependencies are checked for known vulnerabilities with `govulncheck`.
   - [Makefile](../Makefile) and [.github/workflows/ci.yml](../.github/workflows/ci.yml)
-- [ ] There is a list of the licences of the dependencies. Owner: project owner.
+- [x] There is a list of the licences of the dependencies.
+  - [THIRD-PARTY-LICENSES.txt](../THIRD-PARTY-LICENSES.txt)
+  - [tools/licences/main_test.go](../tools/licences/main_test.go): `TestCheckCommittedFile`
 
 ## Hosted service
 
@@ -111,9 +121,16 @@ Every security promise of this project, with what proves it. The [threat model](
 ## Review and launch
 
 - [ ] Someone has reviewed the [threat model](threat-model.md). Owner: project owner.
-- [ ] Pairing, proofs and role checks are fuzzed. Owner: `M35-S2`.
-- [ ] The relay is load tested. Owner: `M35-S5`.
-- [ ] The control plane is load tested. Owner: project owner.
+- [x] Pairing, proofs and role checks are fuzzed. CI runs the starting inputs of these fuzz tests; longer runs are by hand.
+  - [internal/pairing/fuzz_test.go](../internal/pairing/fuzz_test.go): `FuzzPairing`
+  - [internal/transport/noise/fuzz_test.go](../internal/transport/noise/fuzz_test.go): `FuzzHandshake`
+  - [internal/proof/fuzz_test.go](../internal/proof/fuzz_test.go): `FuzzProof`
+  - [internal/rpc/fuzz_test.go](../internal/rpc/fuzz_test.go): `FuzzEnvelope`
+- [x] The relay is load tested. CI runs a scaled version with 500 pipes; the run with 5,000 pipes on a 512 MB machine is by hand, see [performance](performance.md).
+  - [test/soak/main.go](../test/soak/main.go), the load tool
+  - [test/soak/smoke_test.go](../test/soak/smoke_test.go): `TestF03_scaledIdlePipesSmoke`
+- [x] The control plane is load tested.
+  - Tested in the private service repository.
 - [ ] [SECURITY.md](../SECURITY.md) has an address for reports. Before launch, replace the address token in that file. Owner: project owner.
 - [ ] The iOS and macOS apps have a store listing, a privacy label and notes for the reviewer, and are approved. Owner: `M35-S6`.
 - [ ] The Android app has a store listing, a data safety form and notes for the reviewer, and is approved. Owner: `M35-S7`.
