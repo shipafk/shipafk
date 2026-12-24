@@ -47,8 +47,9 @@ import (
 //     (rpc Register is the only way) and the "status" control command through
 //     daemon.HandleCtl. server.status is admin-only (schema x-min-role), its result validates
 //     against "server.status.result", link comes from conn.LinkOf per connection, version from
-//     internal/version, uptime_s counts whole seconds since the daemon started, and the five
-//     metrics (cpu, memory, disk) are null until F-29. update.available is the version a
+//     internal/version, uptime_s counts whole seconds of the system's uptime, and the five
+//     metrics (cpu, memory, disk) are numbers, or null when they cannot be read (F-29).
+//     update.available is the version a
 //     status.UpdateSource (provided by the update module, looked up per request) returns, and
 //     null when no source is provided or it returns "".
 //   - `status` (cli command, no flags) dials Layout.Ctl, taken from platform.Paths with the
@@ -380,6 +381,11 @@ func (r *run) serverStatus(a *app) statusResult {
 
 func isNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
 
+func isNumber(raw json.RawMessage) bool {
+	var n *float64
+	return json.Unmarshal(raw, &n) == nil && n != nil
+}
+
 // ---- F-04 A1 and F-05 A2: server.status over the wired daemon ----
 
 func TestF04_A1_serverStatusResultValidatesAgainstSchemaAdminOnlyLinkPerConnection(t *testing.T) {
@@ -392,22 +398,30 @@ func TestF04_A1_serverStatusResultValidatesAgainstSchemaAdminOnlyLinkPerConnecti
 	memberDev := r.device(r.member("member"), 2, member, false)
 	viewerDev := r.device(r.member("viewer"), 3, viewer, false)
 
-	// Admin and owner get a schema-valid result; the metrics are null until F-29 fills them and
-	// update.available is null because no update source runs here, which the schema allows.
+	// Admin and owner get a schema-valid result; the memory size and the disk size are numbers,
+	// the other metrics are numbers or null, and update.available is null because no update
+	// source runs here, which the schema allows.
 	for name, a := range map[string]*app{
 		"admin": r.dial(admin, adminDev, "direct"), "owner": r.dial(owner, ownerDev, "relay"),
 	} {
 		res := r.serverStatus(a)
-		for field, raw := range map[string]json.RawMessage{
-			"cpu_pct": res.CPU, "mem_used": res.MemUsed, "mem_total": res.MemTotal,
-			"disk_used": res.DiskUsed, "disk_total": res.DiskTotal, "update.available": res.Update.Available,
-		} {
-			if !isNull(raw) {
-				t.Errorf("%s: %s = %s, want null (owned by a later feature)", name, field, raw)
+		for field, raw := range map[string]json.RawMessage{"mem_total": res.MemTotal, "disk_total": res.DiskTotal} {
+			if !isNumber(raw) {
+				t.Errorf("%s: %s = %s, want a number", name, field, raw)
 			}
 		}
-		if res.UptimeS == nil || *res.UptimeS < 0 || *res.UptimeS > 60 {
-			t.Errorf("%s: uptime_s = %v, want a small non-negative integer right after start", name, res.UptimeS)
+		for field, raw := range map[string]json.RawMessage{
+			"cpu_pct": res.CPU, "mem_used": res.MemUsed, "disk_used": res.DiskUsed,
+		} {
+			if !isNull(raw) && !isNumber(raw) {
+				t.Errorf("%s: %s = %s, want a number or null", name, field, raw)
+			}
+		}
+		if !isNull(res.Update.Available) {
+			t.Errorf("%s: update.available = %s, want null", name, res.Update.Available)
+		}
+		if res.UptimeS == nil || *res.UptimeS < 0 {
+			t.Errorf("%s: uptime_s = %v, want a non-negative integer", name, res.UptimeS)
 		}
 	}
 

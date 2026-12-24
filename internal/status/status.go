@@ -1,7 +1,7 @@
 // Package status holds the minimal server.status RPC (admin, link per connection) and the
 // report behind the status control command and its CLI rendering (SPEC 6.6, F-05, F-04).
-// The metrics of server.status are owned by a later feature and stay null until it exists;
-// update.available is the newer version the update module found, null when none.
+// The metrics of server.status come from the system (F-29) and are null when they cannot be
+// read; update.available is the newer version the update module found, null when none.
 package status
 
 import (
@@ -41,14 +41,16 @@ type UpdateSource interface{ Available() string }
 // ServerStatus answers server.status for a daemon that started at start. Register it with
 // the router, which enforces the admin role of the schema before the handler runs. The link
 // is the one of the connection that asked. available is asked on every request for
-// update.available; a nil func or an empty answer gives null.
-func ServerStatus(start time.Time, available func() string) rpc.Handler {
+// update.available; a nil func or an empty answer gives null. read gives the metrics; a nil
+// func gives none. uptime_s is the system's, or the daemon's when the system's is missing,
+// because the schema does not allow null there.
+func ServerStatus(start time.Time, available func() string, read func(context.Context) Metrics) rpc.Handler {
 	return func(ctx context.Context, _ *rpc.Request) (any, error) {
 		link, ok := conn.LinkOf(ctx)
 		if !ok {
 			return nil, errNoLink
 		}
-		res := serverStatus{UptimeS: int64(time.Since(start) / time.Second), Version: version.Version}
+		res := serverStatus{Version: version.Version}
 		switch link {
 		case conn.LinkRelay:
 			res.Link = "relay"
@@ -56,6 +58,17 @@ func ServerStatus(start time.Time, available func() string) rpc.Handler {
 			res.Link = "direct"
 		default:
 			return nil, errNoLink
+		}
+		var m Metrics
+		if read != nil {
+			m = read(ctx)
+		}
+		res.CPUPct, res.MemUsed, res.MemTotal = m.CPUPct, m.MemUsed, m.MemTotal
+		res.DiskUsed, res.DiskTotal = m.DiskUsed, m.DiskTotal
+		if m.UptimeS != nil {
+			res.UptimeS = *m.UptimeS
+		} else {
+			res.UptimeS = int64(time.Since(start) / time.Second)
 		}
 		if available != nil {
 			if v := available(); v != "" {
