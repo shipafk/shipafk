@@ -62,7 +62,7 @@ type Version struct {
 // Set gives key the value value in the file and returns the id of the version that keeps the
 // earlier content. With applyToWorktrees the key is set in the sessions' copies too.
 func (s *Service) Set(ctx context.Context, by Caller, projectID, path, key, value string, applyToWorktrees bool) (string, error) {
-	if !validKey(key) {
+	if !validSetKey(key) {
 		return "", errWriteKey
 	}
 	if len(value) > setMaxValue || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
@@ -75,7 +75,7 @@ func (s *Service) Set(ctx context.Context, by Caller, projectID, path, key, valu
 // Unset removes key from the file and returns the id of the version that keeps the earlier
 // content.
 func (s *Service) Unset(ctx context.Context, by Caller, projectID, path, key string, applyToWorktrees bool) (string, error) {
-	if !validKey(key) {
+	if !validSetKey(key) {
 		return "", errWriteKey
 	}
 	return s.changeKey(ctx, by, projectID, path, "env.unset", key, applyToWorktrees,
@@ -140,7 +140,9 @@ func (s *Service) Restore(ctx context.Context, by Caller, projectID, path, versi
 	}, nil)
 }
 
-func validKey(key string) bool { return len(key) <= setMaxKey && setKeyPattern.MatchString(key) }
+// validSetKey is the rule for a key that is set or unset. It is narrower than validKey, which
+// covers every key the parser reads.
+func validSetKey(key string) bool { return len(key) <= setMaxKey && setKeyPattern.MatchString(key) }
 
 // mapped returns the env file of the project that path names; no other path is served.
 func (s *Service) mapped(ctx context.Context, projectID, name string) (File, error) {
