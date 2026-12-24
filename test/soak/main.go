@@ -3,16 +3,17 @@
 // Command soak is the F-03 AC2 relay soak tool (never in the gate). It starts the relay
 // binary given by -relay as a child process on a loopback port, raises RLIMIT_NOFILE (Unix;
 // see rlimit_windows.go for Windows), opens -pipes idle pipes through it from one in-process
-// daemon identity, holds them for -duration and reports the RELAY PROCESS's peak memory,
-// not its own:
+// daemon identity, holds them for -minutes (or -duration, not both; 10 minutes when neither
+// is given) and reports the RELAY PROCESS's peak memory, not its own:
 //
-//	soak -relay <binary built from cmd/relay> [-pipes 5000] [-duration 10m]
+//	soak -relay <binary built from cmd/relay> [-pipes 5000] [-minutes 10]
 //
 // It ends with one line holding pipes=<opened> drops=<dropped> relay_rss_bytes=<peak RSS
 // of the relay process> per_pipe_bytes=<relay RSS / pipes>, and exits 0 only when every
-// pipe opened and none dropped before the duration ended. Each pipe announces a distinct
-// client address in a trusted header (-client-ip-header of the relay), so the
-// 20-attempts-a-minute limit per server and address does not refuse the soak itself.
+// pipe opened, none dropped before the time ended and the peak is under 400 MB; a peak that
+// could not be read fails too. Each pipe announces a distinct client address in a trusted
+// header (-client-ip-header of the relay), so the 20-attempts-a-minute limit per server and
+// address does not refuse the soak itself.
 package main
 
 import (
@@ -41,14 +42,25 @@ import (
 
 const (
 	ipHeader = "X-Soak-Client"
-	opening  = 8 // pipes opened at once, under the relay's 16 waiting clients per server
+	opening  = 8           // pipes opened at once, under the relay's 16 waiting clients per server
+	rssLimit = 400_000_000 // the relay's peak memory must stay under this (F-03 AC2)
 )
 
 func main() {
 	relayBin := flag.String("relay", "", "relay `binary` built from cmd/relay (required)")
 	pipes := flag.Int("pipes", 5000, "idle `pipes` to open")
-	hold := flag.Duration("duration", 10*time.Minute, "how long to hold the pipes open")
+	hold := flag.Duration("duration", 10*time.Minute, "how long to hold the pipes open; not with -minutes")
+	minutes := flag.Int("minutes", 0, "whole `minutes` to hold the pipes open; not with -duration")
 	flag.Parse()
+	given := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["minutes"] {
+		if given["duration"] || *minutes <= 0 {
+			flag.Usage()
+			os.Exit(2)
+		}
+		*hold = time.Duration(*minutes) * time.Minute
+	}
 	if *relayBin == "" || *pipes < 1 || *hold <= 0 || flag.NArg() > 0 {
 		flag.Usage()
 		os.Exit(2)
@@ -165,9 +177,20 @@ func run(relayBin string, pipes int, hold time.Duration) error {
 	fmt.Printf("pipes=%d drops=%d relay_rss_bytes=%d per_pipe_bytes=%d\n", n, drops.Load(), rss, rss/uint64(max(n, 1)))
 	switch {
 	case openErr != nil:
-		return openErr
 	case n != int64(pipes) || drops.Load() != 0:
-		return fmt.Errorf("%d of %d pipes opened, %d dropped", n, pipes, drops.Load())
+		openErr = fmt.Errorf("%d of %d pipes opened, %d dropped", n, pipes, drops.Load())
+	}
+	return errors.Join(openErr, memoryVerdict(rss))
+}
+
+// memoryVerdict judges the relay's peak memory: unread is a failure, never a pass.
+func memoryVerdict(rss uint64) error {
+	switch {
+	case rss == 0:
+		return errors.New("the relay's memory could not be read")
+	case rss >= rssLimit:
+		return fmt.Errorf("relay peak memory %d bytes, MISSED: it must be under %d, over by %d bytes (%.1f%%)",
+			rss, rssLimit, rss-rssLimit, 100*float64(rss-rssLimit)/rssLimit)
 	}
 	return nil
 }
