@@ -626,8 +626,10 @@ func TestF24_B_everyBundledManifestKeepsTheRules(t *testing.T) {
 			}
 		}
 		for _, u := range url.FindAllSubmatch(data, -1) {
-			if !strings.EqualFold(string(u[1]), "https") {
-				t.Errorf("%s: a URL uses %q, want https", id, u[1])
+			// git's per-host key is credential.<url>.helper, so its prefix is not part of the scheme.
+			scheme := strings.TrimPrefix(strings.ToLower(string(u[1])), "credential.")
+			if scheme != "https" {
+				t.Errorf("%s: a URL uses %q, want https", id, scheme)
 			}
 		}
 		m, ok := loaded[id] // the loader takes a manifest only when its id equals its folder

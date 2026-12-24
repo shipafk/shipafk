@@ -188,7 +188,7 @@ func (s *Service) connectStart(ctx context.Context, req *rpc.Request) (any, erro
 		}
 		fields := make([]connectField, 0, len(meth.Fields))
 		for _, f := range meth.Fields {
-			fields = append(fields, connectField{Key: f.Key, Label: f.Label, Secret: f.Secret})
+			fields = append(fields, connectField(f))
 		}
 		return struct {
 			Fields []connectField `json:"fields"`

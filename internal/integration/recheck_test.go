@@ -621,9 +621,9 @@ func TestF24_edge_sharerSurvivesChecks(t *testing.T) {
 		spec testkit.StubSpec
 		want string
 	}{
-		{testkit.StubSpec{}, "connected"},
+		{testkit.StubSpec{Stdout: "Logged in to example account octocat\n"}, "connected"},
 		{testkit.StubSpec{Stderr: rcExpired + "\n", Exit: 1}, "error"},
-		{testkit.StubSpec{}, "connected"},
+		{testkit.StubSpec{Stdout: "Logged in to example account octocat\n"}, "connected"},
 	} {
 		f.status(step.spec)
 		if got := f.checkStatus(f.admin, ScopeServer); got != step.want {

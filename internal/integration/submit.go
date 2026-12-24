@@ -124,6 +124,11 @@ func (s *Service) connectSubmit(ctx context.Context, req *rpc.Request) (any, err
 	}); err != nil {
 		return nil, err
 	}
+	if p.Scope == ScopeServer {
+		if err := s.markShared(ctx, m.ID, c.MemberID()); err != nil {
+			return nil, err
+		}
+	}
 	to := rpc.Audience{Kind: rpc.AudienceMember, MemberID: scopeID}
 	if p.Scope == ScopeServer {
 		to = rpc.Audience{Kind: rpc.AudienceAdmins}
