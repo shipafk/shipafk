@@ -54,11 +54,11 @@ var methodRows = []methodRow{
 	{"S1-M17", "", []string{"approval.decide", "session.attach.begin", "session.event.blob", "session.events"}},
 	{"S1-M18", "", []string{"landing.cancel", "landing.continue", "landing.enqueue", "landing.list", "landing.resolution.approve", "landing.retry"}},
 	{"S1-M19", "", []string{"github.pr.create", "github.pr.get", "github.pr.list", "github.pr.merge", "github.pr.review", "github.pr.update_branch", "github.runs.get", "github.runs.list", "github.runs.rerun"}},
+	{"S1-M23", "", []string{"env.files", "env.get", "env.history", "env.restore", "env.reveal", "env.set", "env.unset"}},
+	{"S1-M23", "", []string{"action.cancel", "action.list", "action.run", "action.runs", "service.list", "service.restart", "service.start", "service.stop"}},
 
-	// Deferred to M5 (core C: agent config, env, actions, remaining integrations, previews, databases).
+	// Deferred to M5 (core C: agent config, remaining integrations, previews, databases).
 	{"F-21", "M5", []string{"agent.config.delete", "agent.config.list", "agent.config.read", "agent.config.write"}},
-	{"F-22", "M5", []string{"env.files", "env.get", "env.history", "env.restore", "env.reveal", "env.set", "env.unset"}},
-	{"F-23", "M5", []string{"action.cancel", "action.list", "action.run", "action.runs", "service.list", "service.restart", "service.start", "service.stop"}},
 	{"F-24", "M5", []string{"integration.connect.submit"}},
 	{"F-25", "M5", []string{"preview.dial", "preview.ports"}},
 	{"F-26", "M5", []string{"db.connections.create", "db.connections.delete", "db.connections.list", "db.connections.test", "db.connections.update", "db.export", "db.import", "db.local.start", "db.local.status", "db.local.stop", "db.query", "db.schema", "db.table.rows", "db.unlock"}},
