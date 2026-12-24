@@ -171,8 +171,9 @@ func httpsOrigin(raw string) (string, error) {
 	return "https://" + u.Host, nil
 }
 
-// revokeOwner revokes every active device of the owner and deletes the owner's unused
-// device invites, which could otherwise add a device after the reset.
+// revokeOwner revokes every active device of the owner. It also deletes the unused invites
+// for a device of the owner and all that the owner made: one made on a lost device could
+// otherwise let someone in after the reset. Invites of other members stay.
 func (c *Call) revokeOwner(ctx context.Context, owner string) error {
 	rows, err := c.cfg.DB.QueryContext(ctx, `SELECT id FROM devices WHERE member_id = ? AND revoked_at IS NULL`, owner)
 	if err != nil {
@@ -195,7 +196,8 @@ func (c *Call) revokeOwner(ctx context.Context, owner string) error {
 		return fmt.Errorf("hosted: list the invites: %w", err)
 	}
 	for _, in := range invites {
-		if in.Kind != invite.KindDevice || in.MemberID != owner || !in.UsedAt.IsZero() {
+		ownDevice := in.Kind == invite.KindDevice && in.MemberID == owner
+		if !in.UsedAt.IsZero() || !ownDevice && in.CreatedBy != owner {
 			continue
 		}
 		if err := c.cfg.Invites.Revoke(ctx, in.ID); err != nil && !errors.Is(err, invite.ErrNotFound) {

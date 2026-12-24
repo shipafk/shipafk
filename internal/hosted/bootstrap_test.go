@@ -489,6 +489,54 @@ func TestF32_newTokenRevokesOnlyTheOwnersDevices(t *testing.T) {
 	}
 }
 
+func TestF32_aPairingResetCancelsTheInvitesOfTheOwner(t *testing.T) {
+	e, c := m32s5NewEnv(t), m32s5NewControl(t, true)
+	if _, err := e.start(c, m32s5Token(t, e.secrets)); err != nil {
+		t.Fatal(err)
+	}
+	owner, admin := e.member("owner"), e.member("admin")
+	create := func(r invite.Request) string {
+		t.Helper()
+		made, err := e.invites.Create(context.Background(), r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return made.ID
+	}
+	gone := []string{
+		create(invite.Request{Kind: invite.KindMember, Role: "admin", CreatedBy: owner}),
+		create(invite.Request{Kind: invite.KindDevice, MemberID: admin, CreatedBy: owner}),
+		create(invite.Request{Kind: invite.KindDevice, MemberID: owner}),
+	}
+	kept := []string{
+		create(invite.Request{Kind: invite.KindMember, Role: "member", CreatedBy: admin}),
+		create(invite.Request{Kind: invite.KindDevice, MemberID: admin, CreatedBy: admin}),
+	}
+
+	e.clk.Fake.Advance(time.Minute)
+	if _, err := e.start(c, m32s5Token(t, e.secrets)); err != nil {
+		t.Fatal(err)
+	}
+	invites, err := e.invites.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := map[string]bool{}
+	for _, in := range invites {
+		left[in.ID] = true
+	}
+	for _, id := range gone {
+		if left[id] {
+			t.Errorf("invite %s of the owner is still open", id)
+		}
+	}
+	for _, id := range kept {
+		if !left[id] {
+			t.Errorf("invite %s of another member is gone", id)
+		}
+	}
+}
+
 // ---- in the daemon ----
 
 type m32s5Key struct{ key []byte }

@@ -65,7 +65,7 @@ A new server version reaches your workspace the next time it starts after being 
 
 ## Lost devices
 
-If you lose every paired device, choose **Reset pairing** on the workspace page. All the Owner's devices lose access, the workspace restarts and shows a new code. Other members keep their devices.
+If you lose every paired device, choose **Reset pairing** on the workspace page. All the Owner's devices lose access, and invites that the Owner made and nobody has used yet are cancelled. The workspace restarts and shows a new code. Other members keep their devices.
 
 ## Snapshots and restore
 
