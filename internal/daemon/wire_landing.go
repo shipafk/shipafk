@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"log/slog"
 
 	"github.com/shipafk/shipafk/internal/agentauth"
 	"github.com/shipafk/shipafk/internal/audit"
@@ -38,7 +41,8 @@ func initLanding(d *Deps) error {
 	}
 	clk := clock.Real{}
 	svc, err := landing.New(landing.Config{
-		DB: db, Clock: clk, IDs: id.NewGenerator(clk.Now), Logger: d.Log, Notifier: notifier, Features: features,
+		DB: db, Clock: clk, IDs: id.NewGenerator(clk.Now), Logger: d.Log, Features: features,
+		Notifier: landingPushes{next: notifier, db: db, sessions: sessions, log: d.Log},
 		Audit: recorder, Sessions: sessions, Git: repos, Env: auth, Masker: masker, DataDir: d.Layout.Data,
 	})
 	if err != nil {
@@ -53,4 +57,37 @@ func initLanding(d *Deps) error {
 		}
 	}
 	return Provide(d, svc)
+}
+
+// landingPushes sends what the landing service tells the clients on, and calls the session's
+// member back through the session notices when a landing changes its state.
+type landingPushes struct {
+	next     rpc.Notifier
+	db       *sql.DB
+	sessions *session.Service
+	log      *slog.Logger
+}
+
+func (p landingPushes) Notify(ctx context.Context, event string, params any, to rpc.Audience) {
+	p.next.Notify(ctx, event, params, to)
+	if event != "landing.updated" {
+		return
+	}
+	var u struct {
+		LandingID string `json:"landing_id"`
+		State     string `json:"state"`
+	}
+	raw, err := json.Marshal(params)
+	if err == nil {
+		err = json.Unmarshal(raw, &u)
+	}
+	var sessionID string
+	if err == nil {
+		err = p.db.QueryRowContext(ctx, `SELECT session_id FROM landings WHERE id = ?`, u.LandingID).Scan(&sessionID)
+	}
+	if err != nil {
+		p.log.Warn("a push was not sent", "landing_id", u.LandingID, "error", err)
+		return
+	}
+	p.sessions.NotifyLanding(ctx, sessionID, u.LandingID, u.State)
 }

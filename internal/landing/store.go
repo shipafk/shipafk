@@ -166,6 +166,9 @@ type placement struct {
 // conflict when the landing is not in from. An entry that goes back to queued from a state
 // that holds the slot becomes the first one, and from any other state the last one. With from
 // equal to to, only the detail changes.
+//
+// The saved commit is kept while the entry holds the slot: a detail without one keeps the
+// stored one, and every other state drops it. The diff is kept only in awaiting_review.
 func (s *Service) move(ctx context.Context, id, from, to string, detail Detail) error {
 	return s.transition(ctx, id, from, to, detail, placement{front: busy(from)})
 }
@@ -180,6 +183,13 @@ func (s *Service) transition(ctx context.Context, id, from, to string, detail De
 	if from == StateLanded {
 		return errMoved
 	}
+	keep := busy(to) && detail.Commit == ""
+	if !busy(to) {
+		detail.Commit = ""
+	}
+	if to != StateAwaitingReview {
+		detail.Diff, detail.DiffCut = "", false
+	}
 	encoded, err := json.Marshal(detail)
 	if err != nil {
 		return fmt.Errorf("landing: encode a detail: %w", err)
@@ -190,7 +200,10 @@ func (s *Service) transition(ctx context.Context, id, from, to string, detail De
 	}
 	defer tx.Rollback()
 
-	update := `UPDATE landings SET state = ?, detail = ?, updated_at = ? WHERE id = ? AND state = ?`
+	// The stored commit is read by the statement that replaces the detail.
+	update := `UPDATE landings SET state = ?,
+		detail = json_patch(?, CASE WHEN ? THEN json_object('commit', json_extract(detail, '$.commit')) ELSE '{}' END),
+		updated_at = ? WHERE id = ? AND state = ?`
 	if how.onlyIfFree {
 		update += ` AND NOT EXISTS (SELECT 1 FROM landings o WHERE o.project_id = landings.project_id
 			AND o.state IN ` + busyList + `)`
@@ -198,7 +211,7 @@ func (s *Service) transition(ctx context.Context, id, from, to string, detail De
 	// The first statement writes, so it takes the database write lock at once. The position
 	// it returns is still the old one.
 	l, err := scanLanding(tx.QueryRowContext(ctx, update+` RETURNING `+landingColumns,
-		to, string(encoded), s.cfg.Clock.Now().UnixMilli(), id, from))
+		to, string(encoded), keep, s.cfg.Clock.Now().UnixMilli(), id, from))
 	if errors.Is(err, errNoLanding) {
 		if err := tx.Rollback(); err != nil {
 			return fmt.Errorf("landing: roll back: %w", err)
@@ -249,9 +262,6 @@ func (s *Service) transition(ctx context.Context, id, from, to string, detail De
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("landing: commit: %w", err)
-	}
-	if to == StateCancelled {
-		s.interrupt(id)
 	}
 	s.changed(ctx, l)
 	if to == StateLanded {

@@ -8,8 +8,12 @@
 // the tool, and ids. It never holds a command, a file or anything the agent wrote, and no
 // error or log line here holds a push.
 //
+// The landing of a session calls its member back through NotifyLanding. A resolution that
+// waits for review has a notification under the landing's id, which is withdrawn like an
+// approval's; the other states of a landing go under the session's id.
+//
 // Everything is kept in memory: who looked at a session, when its member last prompted it and
-// which approvals were announced.
+// which approvals and reviews were announced.
 package session
 
 import (
@@ -54,6 +58,7 @@ type notices struct {
 	viewed    map[viewKey]time.Time
 	prompted  map[string]time.Time // by session id
 	announced map[string][]string  // approval ids by session id, until they are withdrawn
+	reviews   map[string]bool      // landing ids whose review was announced
 }
 
 // noticeBoards holds the notices of each service that sends pushes, until it is closed.
@@ -67,6 +72,7 @@ func (s *Service) startNotices() {
 	}
 	n := &notices{
 		s: s, viewed: map[viewKey]time.Time{}, prompted: map[string]time.Time{}, announced: map[string][]string{},
+		reviews: map[string]bool{},
 	}
 	noticeBoards.Store(s, n)
 	s.wg.Add(1)
@@ -77,6 +83,57 @@ func (s *Service) startNotices() {
 	}()
 	s.OnEvent(n.event)
 	s.OnState(n.state)
+}
+
+// NotifyLanding tells the member of a session that its landing is now in state: landed,
+// awaiting_review, checks_failed or needs_attention send a push, and leaving awaiting_review
+// withdraws that review's notification. It does nothing when no push is sent.
+func (s *Service) NotifyLanding(ctx context.Context, sessionID, landingID, state string) {
+	board, ok := noticeBoards.Load(s)
+	if !ok {
+		return
+	}
+	n := board.(*notices)
+
+	review := state == "awaiting_review"
+	n.mu.Lock()
+	announced := n.reviews[landingID]
+	if review {
+		n.reviews[landingID] = true
+	} else {
+		delete(n.reviews, landingID)
+	}
+	n.mu.Unlock()
+
+	category, what, collapse := categoryFinished, "", sessionID
+	switch state {
+	case "landed":
+		what = "The work landed"
+	case "awaiting_review":
+		category, what, collapse = categoryApproval, "A conflict resolution needs your approval", landingID
+	case "checks_failed":
+		what = "The checks failed while landing"
+	case "needs_attention":
+		what = "A landing needs your attention"
+	}
+	withdraw := announced && !review
+	if what == "" && !withdraw {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
+	defer cancel()
+	v, err := s.Get(ctx, sessionID)
+	if err != nil {
+		s.log.Warn("a push was not sent", "session_id", sessionID, "error", err)
+		return
+	}
+	if withdraw {
+		n.withdraw(ctx, v, landingID)
+	}
+	if what != "" {
+		n.send(ctx, v, category, what, collapse, map[string]string{"session_id": sessionID, "landing_id": landingID})
+	}
 }
 
 // RecordViewing registers session.events on r again, with a handler that also notes who
