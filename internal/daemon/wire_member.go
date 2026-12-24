@@ -64,8 +64,8 @@ func initMember(d *Deps) error {
 	svc := member.New(member.Config{
 		DB: db, Server: srv, Notifier: n, Clock: clk, Logger: d.Log, Invites: invites, Conns: reg, Audit: rec,
 		DataDir: d.Layout.Data,
-		Push: func() (member.PushRegistrar, bool) { return Lookup[member.PushRegistrar](d) },
-		Link: func(token string) (string, error) { return pairingURI(d, db, srv, token) },
+		Push:    func() (member.PushRegistrar, bool) { return Lookup[member.PushRegistrar](d) },
+		Link:    func(token string) (string, error) { return pairingURI(d, db, srv, token) },
 	})
 	svc.OnRemoved(func(ctx context.Context, memberID string) {
 		endMemberWork(context.WithoutCancel(ctx), d, db, memberID)
