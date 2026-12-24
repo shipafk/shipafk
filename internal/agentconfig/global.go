@@ -38,7 +38,7 @@ var (
 	errGlobalTooLarge    = &rpc.Error{Code: serverError, DataCode: "invalid_argument", Message: "Configuration files over 256 KiB cannot be opened or saved here."}
 	errGlobalDenied      = &rpc.Error{Code: serverError, DataCode: "permission_denied", Message: "You do not have access to this."}
 	errGlobalNotFound    = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This file does not exist."}
-	errKeptFile    = &rpc.Error{Code: serverError, DataCode: "failed_precondition", Message: "This file cannot be deleted. You can empty it."}
+	errKeptFile          = &rpc.Error{Code: serverError, DataCode: "failed_precondition", Message: "This file cannot be deleted. You can empty it."}
 )
 
 // Layout is what an agent adapter adds when it can say where a member's own files are.
