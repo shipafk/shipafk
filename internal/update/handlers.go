@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/ctl"
 	"github.com/shipafk/shipafk/internal/release"
@@ -44,8 +45,11 @@ type Control struct {
 	// Perform runs a started update; the daemon sets Updater.Handoff. Nil runs Updater.Apply
 	// in this process, which a real service restart kills (tests only).
 	Perform func(ctx context.Context, rel Release) error
+	// Audit records server.update before an update starts; an update whose entry cannot be
+	// written does not start. Nil records nothing: the audit switch is off.
+	Audit audit.Recorder
 
-	mu        sync.Mutex
+	mu       sync.Mutex
 	loaded    bool      // State has been read into last, available and notified
 	last      time.Time // when the daily check last asked the release host
 	available string    // newer version found by the daily check, "" when none
@@ -76,8 +80,12 @@ type Report struct {
 }
 
 // ServerUpdateStart answers server.update.start (register it through router.Register only).
-func (c *Control) ServerUpdateStart(ctx context.Context, _ *rpc.Request) (any, error) {
-	s, err := c.start(ctx)
+func (c *Control) ServerUpdateStart(ctx context.Context, req *rpc.Request) (any, error) {
+	var by audit.Entry
+	if caller, ok := req.Principal.(rpc.Caller); ok {
+		by.MemberID, by.DeviceID = caller.MemberID(), caller.DeviceID()
+	}
+	s, err := c.start(ctx, by)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +94,9 @@ func (c *Control) ServerUpdateStart(ctx context.Context, _ *rpc.Request) (any, e
 
 // start finds the newest release and, when it is newer than the running version, runs the
 // update in the background, on a context that outlives ctx. Only one update runs at a time.
-func (c *Control) start(ctx context.Context) (*started, error) {
+// by names who asked for it, for the audit entry; it is empty for the CLI, which knows no
+// member.
+func (c *Control) start(ctx context.Context, by audit.Entry) (*started, error) {
 	if c.Updater.PublicKey == "" {
 		return nil, refuse("failed_precondition", "This build cannot verify releases, so it does not install updates.")
 	}
@@ -103,6 +113,13 @@ func (c *Control) start(ctx context.Context) (*started, error) {
 	rel, to, err := c.newer(ctx)
 	if err == nil && to == "" {
 		err = refuse("failed_precondition", "No newer version is available.")
+	}
+	// The entry comes first: no update starts that the audit log does not know about.
+	if err == nil && c.Audit != nil {
+		by.Action, by.Target = "server.update", to
+		if rerr := c.Audit.Record(context.WithoutCancel(ctx), by); rerr != nil {
+			err = fmt.Errorf("update: audit server.update: %w", rerr)
+		}
 	}
 	if err != nil {
 		c.mu.Lock()
@@ -307,7 +324,7 @@ func (c *Control) Ctl(ctx context.Context, params json.RawMessage) (any, error) 
 		}
 		return rep, nil
 	}
-	s, err := c.start(ctx)
+	s, err := c.start(ctx, audit.Entry{})
 	var re *rpc.Error
 	if errors.As(err, &re) {
 		return nil, &ctl.Error{Code: re.DataCode, Message: re.Message}

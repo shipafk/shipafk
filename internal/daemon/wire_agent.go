@@ -10,6 +10,7 @@ import (
 	"github.com/shipafk/shipafk/internal/agent"
 	adapter "github.com/shipafk/shipafk/internal/agent/claudecode"
 	"github.com/shipafk/shipafk/internal/agentauth"
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/integration"
@@ -133,6 +134,9 @@ func initAgent(d *Deps) error {
 	}
 	if svc, ok := Lookup[*integration.Service](d); ok {
 		cfg.Integrations = svc
+	}
+	if recorder, ok := Lookup[audit.Recorder](d); ok {
+		cfg.Audit = recorder
 	}
 	svc := agentauth.New(cfg)
 	d.OnStop(svc.Close)

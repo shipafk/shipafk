@@ -12,7 +12,9 @@ import (
 	"slices"
 
 	"github.com/shipafk/shipafk/internal/audit"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/transport/conn"
 )
 
 var (
@@ -78,8 +80,22 @@ func lastPosition(ctx context.Context, tx *sql.Tx, projectID, except string) (in
 	return n, nil
 }
 
+// servedDevice is the device of the request ctx serves, "" outside a served connection.
+func servedDevice(ctx context.Context) string {
+	p, ok := conn.PrincipalOf(ctx)
+	if !ok {
+		return ""
+	}
+	c, ok := p.(rpc.Caller)
+	if !ok {
+		return ""
+	}
+	return c.DeviceID()
+}
+
 // insert adds l at the end of its project's queue and returns it as stored. A session with an
-// unfinished entry gets conflict.
+// unfinished entry gets conflict. With the audit switch on, the detail column also keeps the
+// device that asked, under "device": no part of Detail, so no client is sent it.
 func (s *Service) insert(ctx context.Context, l Landing) (Landing, error) {
 	if l.ID == "" {
 		l.ID = s.cfg.IDs.ULID()
@@ -109,11 +125,15 @@ func (s *Service) insert(ctx context.Context, l Landing) (Landing, error) {
 		return Landing{}, err
 	}
 	now := s.cfg.Clock.Now().UnixMilli()
+	var device any // NULL, which json_patch leaves out
+	if d := servedDevice(ctx); d != "" && s.cfg.Features.On(feature.Audit) {
+		device = d
+	}
 	stored, err := scanLanding(tx.QueryRowContext(ctx, `INSERT INTO landings
 			(id, project_id, session_id, mode, state, position, attempts, detail, created_at, updated_at)
-		VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, 'queued', ?, ?, json_patch(?, json_object('device', ?)), ?, ?)
 		RETURNING `+landingColumns,
-		l.ID, l.ProjectID, l.SessionID, l.Mode, position, l.Attempts, string(detail), now, now))
+		l.ID, l.ProjectID, l.SessionID, l.Mode, position, l.Attempts, string(detail), device, now, now))
 	if err != nil {
 		return Landing{}, err
 	}
@@ -200,9 +220,12 @@ func (s *Service) transition(ctx context.Context, id, from, to string, detail De
 	}
 	defer tx.Rollback()
 
-	// The stored commit is read by the statement that replaces the detail.
+	// The stored commit and device are read by the statement that replaces the detail. The
+	// device stays in every state.
 	update := `UPDATE landings SET state = ?,
-		detail = json_patch(?, CASE WHEN ? THEN json_object('commit', json_extract(detail, '$.commit')) ELSE '{}' END),
+		detail = json_patch(
+			json_patch(?, CASE WHEN ? THEN json_object('commit', json_extract(detail, '$.commit')) ELSE '{}' END),
+			json_object('device', json_extract(detail, '$.device'))),
 		updated_at = ? WHERE id = ? AND state = ?`
 	if how.onlyIfFree {
 		update += ` AND NOT EXISTS (SELECT 1 FROM landings o WHERE o.project_id = landings.project_id
@@ -290,11 +313,15 @@ func (s *Service) changed(ctx context.Context, l Landing) {
 // to landed calls it. The default branch has moved by now, so a failure here is only logged.
 func (s *Service) recordLanded(ctx context.Context, l Landing) {
 	if s.cfg.Audit != nil {
-		var memberID string
-		err := s.cfg.DB.QueryRowContext(ctx, `SELECT member_id FROM sessions WHERE id = ?`, l.SessionID).Scan(&memberID)
+		var memberID, deviceID string
+		err := s.cfg.DB.QueryRowContext(ctx, `SELECT s.member_id, COALESCE(json_extract(l.detail, '$.device'), '')
+			FROM landings l JOIN sessions s ON s.id = l.session_id WHERE l.id = ?`, l.ID).Scan(&memberID, &deviceID)
+		if !s.cfg.Features.On(feature.Audit) {
+			deviceID = ""
+		}
 		if err == nil {
 			err = s.cfg.Audit.Record(ctx, audit.Entry{
-				MemberID: memberID, Action: "landing.landed", Target: l.ID,
+				MemberID: memberID, DeviceID: deviceID, Action: "landing.landed", Target: l.ID,
 				Detail: map[string]string{"project_id": l.ProjectID, "session_id": l.SessionID},
 			})
 		}

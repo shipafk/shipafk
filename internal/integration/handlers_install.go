@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/terminal"
@@ -55,7 +56,12 @@ type loginState struct {
 	cancel context.CancelFunc
 }
 
-type login struct{ integration, member string }
+// login is one such terminal. device is the device that opened it, and signIn says that
+// connect.start opened it to sign in, not install to install.
+type login struct {
+	integration, member, device string
+	signIn                      bool
+}
 
 // initLogins registers the exit hook on the terminal manager.
 func (s *Service) initLogins() {
@@ -78,7 +84,8 @@ func (s *Service) Close() error {
 
 // loginExited is the terminal exit hook: when a terminal this service opened ends, the row
 // of its integration and member is checked again, so it turns connected (or installed, after
-// an install) or stays as it was. Terminals the service did not open change nothing.
+// an install) or stays as it was. A sign-in terminal that ends with the tool signed in is
+// recorded as integration.connect. Terminals the service did not open change nothing.
 func (s *Service) loginExited(info terminal.Info) {
 	s.login.mu.Lock()
 	l, ok := s.login.logins[info.ID]
@@ -93,10 +100,34 @@ func (s *Service) loginExited(info terminal.Info) {
 		defer s.login.bg.Done()
 		ctx, cancel := context.WithTimeout(s.login.ctx, refreshTimeout)
 		defer cancel()
-		if err := s.Refresh(ctx, l.integration, ScopeMember, l.member); err != nil {
+		var st State
+		err := errors.New("integration: no manifest with that id")
+		if m, ok := s.manifest(l.integration); ok {
+			st, err = s.refresh(ctx, m, ScopeMember, l.member, false)
+		}
+		if err != nil {
 			s.cfg.Logger.Warn("integration check after a login terminal failed", "integration", l.integration, "error", err)
+			return
+		}
+		if l.signIn && st.Status == StatusConnected && s.cfg.Features != nil && s.cfg.Features.On(feature.Audit) {
+			s.recordSignIn(context.WithoutCancel(ctx), l)
 		}
 	}()
+}
+
+// recordSignIn writes integration.connect for a sign-in through a login terminal. The tool
+// has signed in by itself by now, so a failure can only be logged.
+func (s *Service) recordSignIn(ctx context.Context, l login) {
+	err := errors.New("integration: no audit recorder")
+	if s.cfg.Audit != nil {
+		err = s.cfg.Audit.Record(ctx, audit.Entry{
+			MemberID: l.member, DeviceID: l.device, Action: "integration.connect", Target: l.integration,
+			Detail: map[string]string{"scope": string(ScopeMember)},
+		})
+	}
+	if err != nil {
+		s.cfg.Logger.Error("a sign-in was not written to the audit log", "integration", l.integration, "error", err)
+	}
 }
 
 // install is integration.install: it opens a login terminal that runs the manifest's install
@@ -126,7 +157,7 @@ func (s *Service) install(ctx context.Context, req *rpc.Request) (any, error) {
 			return nil, err
 		}
 	}
-	return s.openLogin(ctx, c, m, "Install "+m.Name, argv)
+	return s.openLogin(ctx, c, m, "Install "+m.Name, argv, false)
 }
 
 // requiredPrograms refuses when a program that a "runtime:<program>" entry names is not on
@@ -181,7 +212,7 @@ func (s *Service) connectStart(ctx context.Context, req *rpc.Request) (any, erro
 		if applies {
 			argv = atPath(argv, a.Path)
 		}
-		return s.openLogin(ctx, c, m, "Sign in to "+m.Name, argv)
+		return s.openLogin(ctx, c, m, "Sign in to "+m.Name, argv, true)
 	case "secret":
 		if s.cfg.Features == nil || !s.cfg.Features.On(feature.Connect) {
 			return nil, errSecretLater
@@ -219,7 +250,7 @@ func atPath(argv []string, path string) []string {
 // openLogin opens a login terminal for the caller in the member's home directory
 // (<data>/members/<member id>, owner-only). The member environment comes from the terminal
 // manager's EnvProvider. The terminal is registered before its exit can be reported.
-func (s *Service) openLogin(ctx context.Context, c rpc.Caller, m Manifest, title string, argv []string) (any, error) {
+func (s *Service) openLogin(ctx context.Context, c rpc.Caller, m Manifest, title string, argv []string, signIn bool) (any, error) {
 	if s.cfg.Terminals == nil {
 		return nil, errNoTerminals
 	}
@@ -248,7 +279,7 @@ func (s *Service) openLogin(ctx context.Context, c rpc.Caller, m Manifest, title
 	case err != nil:
 		return nil, err
 	}
-	s.login.logins[info.ID] = login{integration: m.ID, member: c.MemberID()}
+	s.login.logins[info.ID] = login{integration: m.ID, member: c.MemberID(), device: c.DeviceID(), signIn: signIn}
 	return struct {
 		TerminalID string `json:"terminal_id"`
 	}{info.ID}, nil
