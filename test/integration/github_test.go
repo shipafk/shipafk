@@ -22,6 +22,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/feature"
+	"github.com/shipafk/shipafk/internal/fs"
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/id"
@@ -187,7 +188,7 @@ func fileGitOps() daemon.Module {
 		ctx, stop := context.WithCancel(context.Background())
 		jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
 		d.OnStop(func() error { stop(); jobs.Wait(); return nil })
-		svc, err := gitops.New(gitops.Config{
+		cfg := gitops.Config{
 			DB: db, Clock: clk, IDs: ids, Jobs: jobs, Logger: d.Log, Notifier: notifier,
 			Git: git.Options{Logger: d.Log, AllowFileProtocol: true, Config: []git.ConfigPair{
 				{Key: "core.fsmonitor", Value: "false"},
@@ -199,7 +200,12 @@ func fileGitOps() daemon.Module {
 				return dir, err
 			},
 			Env: func(context.Context, string) (map[string]string, error) { return nil, nil },
-		})
+		}
+		// Only a daemon with the fs module has a trash for git.discard.
+		if wr, ok := daemon.Lookup[*fs.Writer](d); ok {
+			cfg.Trash = wr.Trash
+		}
+		svc, err := gitops.New(cfg)
 		if err != nil {
 			return err
 		}

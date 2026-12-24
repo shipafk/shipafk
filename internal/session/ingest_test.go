@@ -496,9 +496,10 @@ func TestF14_anEventOfTheOldProcessIsDroppedAfterAResume(t *testing.T) {
 // intakeApprovals is a fake approval service. answer fills the card and decides; the card it
 // gets is the one of the context.
 type intakeApprovals struct {
-	mu     sync.Mutex
-	asked  int
-	answer func(ctx context.Context, card *ApprovalCard, req agent.ApprovalRequest) (agent.Decision, error)
+	mu        sync.Mutex
+	asked     int
+	withdrawn []string // session ids
+	answer    func(ctx context.Context, card *ApprovalCard, req agent.ApprovalRequest) (agent.Decision, error)
 }
 
 func (a *intakeApprovals) use(c *Config) { c.Approvals = a }
@@ -514,7 +515,17 @@ func (a *intakeApprovals) Ask(ctx context.Context, _ Session, req agent.Approval
 	return answer(ctx, ApprovalCardFrom(ctx), req)
 }
 
-func (a *intakeApprovals) Withdraw(context.Context, string, string) {}
+func (a *intakeApprovals) Withdraw(_ context.Context, sessionID, _ string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.withdrawn = append(a.withdrawn, sessionID)
+}
+
+func (a *intakeApprovals) withdrawals() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.withdrawn)
+}
 
 func (a *intakeApprovals) count() int {
 	a.mu.Lock()
@@ -747,6 +758,39 @@ func TestF15_aSessionThatEndsOrRestartsWhileAskingGetsNoDecision(t *testing.T) {
 			after := h.get(v.ID)
 			if len(h.events(v.ID, "approval_resolved")) != 0 || after.State != before.State || after.LastSeq != before.LastSeq {
 				t.Error("a late decision stored or moved something")
+			}
+		})
+	}
+}
+
+func TestF15_aSessionThatEndsWithdrawsItsApprovalsOnce(t *testing.T) {
+	for _, want := range []State{StateEnded, StateFailed} {
+		t.Run(string(want), func(t *testing.T) {
+			approvals := &intakeApprovals{}
+			h := newRunHarness(t, approvals.use)
+			ctx := context.Background()
+			v := h.settled("withdrawn")
+			h.settled("other")
+			if got := approvals.withdrawals(); len(got) != 0 {
+				t.Fatalf("withdrawn %v before an end", got)
+			}
+			if want == StateEnded {
+				if _, err := h.s.End(ctx, v.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				proc, _ := h.process(v.ID)
+				proc.Exit(9)
+			}
+			h.waitState(v.ID, want)
+			// The state is written just before the withdrawal.
+			h.until("the withdrawal", func() bool { return len(approvals.withdrawals()) > 0 })
+			// The end of a session that is over does nothing more.
+			if _, err := h.s.End(ctx, v.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := approvals.withdrawals(); !slices.Equal(got, []string{v.ID}) {
+				t.Errorf("withdrawn %v, want the ended session once", got)
 			}
 		})
 	}

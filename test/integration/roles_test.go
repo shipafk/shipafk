@@ -27,6 +27,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/feature"
+	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/integration"
@@ -316,6 +317,27 @@ func f27Repo(t *testing.T, base, name string, db bool) string {
 	return dir
 }
 
+// f27GitOps is fileGitOps with the git.* and member.profile.* methods on the router, as the
+// daemon's own gitops module has them.
+func f27GitOps() daemon.Module {
+	m := fileGitOps()
+	start := m.Init
+	m.Init = func(d *daemon.Deps) error {
+		if err := start(d); err != nil {
+			return err
+		}
+		svc, ok1 := daemon.Lookup[*gitops.Service](d)
+		router, ok2 := daemon.Lookup[*rpc.Router](d)
+		features, ok3 := daemon.Lookup[*feature.Set](d)
+		if !ok1 || !ok2 || !ok3 {
+			return errors.New("the core and gitops modules do not provide their services")
+		}
+		svc.Register(router, features)
+		return nil
+	}
+	return m
+}
+
 func newF27World(t *testing.T) *f27World {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -382,6 +404,8 @@ func newF27World(t *testing.T) *f27World {
 		switch {
 		case m.Order == daemon.OrderCore, m.Order == daemon.OrderAudit, m.Order == daemon.OrderMember,
 			m.Order == daemon.OrderProof, m.Order == daemon.OrderRelay, m.Order == daemon.OrderDirect, m.Name == "push":
+		case m.Order == daemon.OrderGitOps:
+			mods = append(mods, f27GitOps()) // origin is a folder on disk
 		default:
 			mods = append(mods, m)
 		}
@@ -550,7 +574,16 @@ func (w *f27World) treeSession(t *testing.T, member string) (sessionID, dir stri
 func (w *f27World) treeSessionIn(t *testing.T, projectID, main, member string) (sessionID, dir string) {
 	t.Helper()
 	n := w.next()
-	dir = filepath.Join(w.base, fmt.Sprintf("tree%d", n))
+	// The daemon removes only folders directly below this one, and git records real paths.
+	root := filepath.Join(w.r.Layout.Data, "worktrees", projectID)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(root, fmt.Sprintf("tree%d", n))
 	branch := fmt.Sprintf("%sf27-%d", brand.BranchPrefix, n)
 	sessionGit(t, main, "worktree", "add", "-b", branch, dir)
 	sessionID, now := f27UUID(), time.Now().UnixMilli()
@@ -994,7 +1027,35 @@ func f27Connect(method, scope string) f27Set {
 	}
 }
 
-// f27Config is a case of an agent.config method. A read and a delete find the file there.
+// configLanded waits until the landing that an agent.config answer names has landed. An answer
+// without one has nothing to wait for.
+func (w *f27World) configLanded(t *testing.T, raw json.RawMessage) {
+	t.Helper()
+	var out struct {
+		LandingID *string `json:"landing_id"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.LandingID == nil {
+		return
+	}
+	for deadline := time.Now().Add(sessionWait); ; time.Sleep(50 * time.Millisecond) {
+		var state, detail string
+		if err := w.r.DB.QueryRow(`SELECT state, detail FROM landings WHERE id = ?`, *out.LandingID).Scan(&state, &detail); err != nil {
+			t.Fatal(err)
+		}
+		if state == "landed" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the landing of the configuration is %s: %s", state, detail)
+		}
+	}
+}
+
+// f27Config is a case of an agent.config method, on a rule of its own. A read and a delete
+// find the file there.
 func f27Config(method, scope string) f27Set {
 	return func(t *testing.T, w *f27World, as int) f27Call {
 		p := map[string]any{"agent": w.agent.Adapter, "scope": scope}
@@ -1005,25 +1066,36 @@ func f27Config(method, scope string) f27Set {
 		if method == "agent.config.list" {
 			return f27Call{params: p}
 		}
-		p["id"] = "instructions"
+		p["id"] = fmt.Sprintf("rule:case%d", w.next())
 		// The global file is the caller's own; the project's is written by the owner.
 		by := as
 		if scope == "project" {
 			by = f27Owner
 		}
-		seed := maps.Clone(p)
-		if by != f27Revoked {
-			w.call(t, by, "agent.config.delete", f27Call{params: seed})
-		}
 		if method != "agent.config.write" && by != f27Revoked {
 			written := maps.Clone(p)
 			written["content"] = "seed\n"
-			w.call(t, by, "agent.config.write", f27Call{params: written})
+			got, raw := w.call(t, by, "agent.config.write", f27Call{params: written})
+			if scope == "project" {
+				if got != f27Yes {
+					t.Fatalf("the file of the case was not written: %s", got)
+				}
+				w.configLanded(t, raw)
+			}
 		}
 		if method == "agent.config.write" {
 			p["content"] = "text\n"
 		}
-		return f27Call{params: p}
+		c := f27Call{params: p}
+		if scope == "project" && method != "agent.config.read" {
+			// No landing runs on into the next case.
+			c.after = func(got string, raw json.RawMessage) {
+				if got == f27Yes {
+					w.configLanded(t, raw)
+				}
+			}
+		}
+		return c
 	}
 }
 
@@ -1427,7 +1499,17 @@ func f27Rows() []f27Row {
 	rows = append(rows, f27Sessions("github.pr.update_branch", true, f27ProjectWorkers, f27Nobody,
 		func(t *testing.T, w *f27World, member string) f27Call {
 			w.pullRequests(t)
-			w.landing(t, member, "pr", "pr_open", pullHubNumber)
+			_, sessionID := w.landing(t, member, "pr", "pr_open", pullHubNumber)
+			// The branch of an open pull request is on origin and holds a commit.
+			var dir, branch string
+			if err := w.r.DB.QueryRow(`SELECT workdir, branch FROM sessions WHERE id = ?`, sessionID).Scan(&dir, &branch); err != nil {
+				t.Fatal(err)
+			}
+			name := fmt.Sprintf("update%d.txt", w.next())
+			f27Write(t, dir, name, "x\n")
+			sessionGit(t, dir, "add", name)
+			sessionGit(t, dir, "commit", "-m", "to update")
+			sessionGit(t, dir, "push", "origin", branch)
 			return f27Call{params: map[string]any{"project_id": sessionProject, "number": pullHubNumber}}
 		})...)
 
