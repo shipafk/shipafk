@@ -17,7 +17,9 @@ func init() {
 // control socket.
 func runAudit(args []string, stdout, stderr io.Writer) int {
 	usage := func(w io.Writer) {
-		fmt.Fprintf(w, "Usage: %s audit export [--since DATE]\n\nexport prints the audit log as JSON lines.\n", brand.CLIBinary)
+		fmt.Fprintf(w, "Usage: %s audit export [--since DATE]\n\n"+
+			"export prints the audit log as JSON lines, oldest first. DATE is YYYY-MM-DD (UTC).\n"+
+			"Run it on the server as the user the server runs as. The export is itself logged.\n", brand.CLIBinary)
 	}
 	switch {
 	case len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help"):
@@ -32,7 +34,7 @@ func runAudit(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	fs := flag.NewFlagSet("audit export", flag.ContinueOnError)
-	since := fs.String("since", "", "export only the entries from `DATE` on")
+	since := fs.String("since", "", "export only the entries from `DATE` (YYYY-MM-DD, UTC) on")
 	if code, done := statusParse(fs, args[1:], stdout, stderr); done {
 		return code
 	}
