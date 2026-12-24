@@ -60,6 +60,7 @@ var (
 
 	errRequest = errors.New("approval: the request has no id or no event of its own")
 	errClosed  = errors.New("approval: the service is closed")
+	errPending = errors.New("approval: the request is still pending")
 	errNoAudit = errors.New("approval: the audit recorder cannot write inside a transaction")
 )
 
@@ -339,11 +340,21 @@ func (s *Service) closeLocked(ctx context.Context, approvalID, state string) (st
 }
 
 // Ask holds req of the session sess until it is answered: by a member's decision, by the
-// end of ctx (the hook client left), after 24 hours, by Withdraw or by Close. req.ID and
-// req.Seq name the approval_requested event that is already stored. When Ask returns the
-// row is no longer pending, unless it could not be written. Every other ending than a
-// decision, and every error, gives the terminal behavior.
+// end of ctx (the hook client left), after 24 hours, by Withdraw or by Close. When Ask
+// returns the row is no longer pending, unless it could not be written. Every other ending
+// than a decision, and every error, gives the terminal behavior.
+//
+// The approval_requested event is already stored. The session.ApprovalCard of ctx names it,
+// whatever req.ID and req.Seq hold; without a card, req.ID and req.Seq do. A request that
+// lacks them is refused. Before Ask returns it sets the card's State and ByDevice from the
+// stored row, never from the decision: a card whose row cannot confirm an ending says
+// deferred, by no device.
 func (s *Service) Ask(ctx context.Context, sess session.Session, req agent.ApprovalRequest) (agent.Decision, error) {
+	card := session.ApprovalCardFrom(ctx)
+	if card != nil {
+		req.ID, req.Seq = card.ID, card.Seq
+		card.State, card.ByDevice = stateDeferred, ""
+	}
 	terminal := agent.Decision{Behavior: behaviorTerminal}
 	if !s.cfg.Features.On(feature.Sessions) {
 		return terminal, errUnavailable
@@ -353,6 +364,10 @@ func (s *Service) Ask(ctx context.Context, sess session.Session, req agent.Appro
 		return terminal, err
 	}
 	defer s.wg.Done()
+	if card != nil {
+		// This runs once mu is released, and Close still waits for it.
+		defer s.fillCard(ctx, card)
+	}
 	defer timer.Stop()
 
 	var state string
@@ -378,6 +393,25 @@ func (s *Service) Ask(ctx context.Context, sess session.Session, req agent.Appro
 		}
 	}
 	return <-w.answer, nil
+}
+
+// fillCard copies the ending of the stored row to card. A row that is missing, unreadable or
+// still pending leaves the card as it is.
+func (s *Service) fillCard(ctx context.Context, card *session.ApprovalCard) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancel()
+	var state, device string
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT a.state, COALESCE(d.name, '') FROM approvals a
+		LEFT JOIN devices d ON d.id = a.decided_by WHERE a.id = ?`, card.ID).Scan(&state, &device)
+	if err == nil {
+		switch state {
+		case stateAllowed, stateDenied, stateDeferred, stateExpired:
+			card.State, card.ByDevice = state, device
+			return
+		}
+		err = errPending
+	}
+	s.cfg.Logger.Warn("the ending of an approval was not confirmed", "approval_id", card.ID, "error", err)
 }
 
 // open stores the pending row of req, registers its waiter and announces it. On success the
