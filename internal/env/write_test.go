@@ -524,6 +524,28 @@ func TestF22_ApplyToWorktreesChangesOnlyTheKey(t *testing.T) {
 	}
 }
 
+func TestF22_ALinkInPlaceOfAWorktreeIsNotFollowed(t *testing.T) {
+	r := newWrRig(t)
+	wrWrite(t, r.main, ".env", "A="+wrOld+"\n")
+	outside, tree := t.TempDir(), filepath.Join(t.TempDir(), "tree")
+	wrWrite(t, outside, ".env", "A="+wrOld+"\n")
+	if err := os.Symlink(outside, tree); err != nil {
+		t.Fatal(err)
+	}
+	r.exec(t, `INSERT INTO sessions(id, project_id, member_id, agent, name, state, workdir, isolated, created_at, updated_at)
+		VALUES ('s0', ?, ?, 'agent', 'session', 'working', ?, 1, 1, 1)`, wrProject, wrMember, tree)
+
+	if _, err := r.svc.Set(context.Background(), wrPlain, wrProject, ".env", "A", wrNew, true); err != nil {
+		t.Fatalf("Set: %v", err)
+	}
+	if wrRead(t, outside, ".env") != "A="+wrOld+"\n" {
+		t.Error("the change went through the link")
+	}
+	if !strings.Contains(r.log.String(), "changed=0 failed=1") {
+		t.Error("the log does not report the worktree that was left out")
+	}
+}
+
 func TestF22_TheReplacedFileIsForTheOwnerOnly(t *testing.T) {
 	for _, c := range []struct {
 		name       string

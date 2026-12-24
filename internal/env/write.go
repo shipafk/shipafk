@@ -10,6 +10,7 @@ import (
 	"io"
 	iofs "io/fs"
 	"maps"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -410,6 +411,17 @@ func (s *Service) worktreeDirs(ctx context.Context, projectID string) ([]string,
 // file, and an unset of a key the copy does not have, change nothing.
 func (s *Service) applyToCopy(dir, name string, apply func(*Document) error) (bool, error) {
 	defer s.lockFile(dir + "\x00" + name)()
+	// The daemon made the worktree as a real folder, so a link in its place is not followed.
+	info, err := os.Lstat(dir)
+	if errors.Is(err, iofs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, errors.New("env: the worktree is not a folder")
+	}
 	root, err := confine.OpenRoot(dir)
 	if errors.Is(err, iofs.ErrNotExist) {
 		return false, nil
