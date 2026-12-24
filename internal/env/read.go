@@ -26,8 +26,6 @@ import (
 const (
 	// maxFiles bounds the env files of one project.
 	maxFiles = 100
-	// maxFileBytes is the largest env file that is read.
-	maxFileBytes = 1 << 20
 	// secretRunes is the length of the shortest value the masker gets.
 	secretRunes = 8
 	// secretsKept is how long the values of a project are used before the files are read again.
@@ -39,10 +37,7 @@ const (
 var (
 	errNoProject  = &rpc.Error{Code: -32000, DataCode: "not_found", Message: "This project does not exist."}
 	errNoFile     = &rpc.Error{Code: -32000, DataCode: "not_found", Message: "This env file does not exist."}
-	errNoKey      = &rpc.Error{Code: -32000, DataCode: "not_found", Message: "This key is not in the file."}
 	errUnreadable = &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "This file cannot be read as an env file."}
-
-	errTooLarge = errors.New("env: the file is too large")
 )
 
 // File is one env file of a project's main checkout.
@@ -506,7 +501,7 @@ func (s *Service) Reveal(ctx context.Context, by Caller, projectID, path, key st
 		}
 	}
 	if at < 0 {
-		return "", errNoKey
+		return "", errWriteNoKey
 	}
 	err = s.cfg.Audit.Record(ctx, audit.Entry{
 		MemberID: by.MemberID, DeviceID: by.DeviceID, Action: "env.reveal",
