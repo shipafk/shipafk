@@ -158,7 +158,7 @@ type unit struct {
 	resolved action.Resolved
 	dbDone   func() // ends the unit's use of the databases
 
-	stop    chan struct{} // closed to stop for good
+	stop     chan struct{} // closed to stop for good
 	stopOnce sync.Once
 	done     chan struct{}
 

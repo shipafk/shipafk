@@ -107,12 +107,12 @@ func (f *m26s8Tool) start(argv []string, input bool, stdout, stderr io.Writer) (
 		f.envPaths = append(f.envPaths, argv[i+1])
 	}
 	inputDone := make(chan struct{})
-	var once sync.Once
+	closeInput := sync.OnceFunc(func() { close(inputDone) })
 	p := dumpProcess{}
 	if input {
-		p.stdin = m26s8Closer{m26s8Stdin{f}, func() { once.Do(func() { close(inputDone) }) }}
+		p.stdin = m26s8Closer{m26s8Stdin{f}, closeInput}
 	} else {
-		close(inputDone)
+		closeInput()
 	}
 	p.wait = func() int {
 		_, _ = io.WriteString(stdout, f.stdout)
@@ -128,7 +128,7 @@ func (f *m26s8Tool) start(argv []string, input bool, stdout, stderr io.Writer) (
 	p.kill = func() {
 		f.event("kill")
 		close(f.killed)
-		once.Do(func() { close(inputDone) })
+		closeInput()
 	}
 	return p, nil
 }
