@@ -26,7 +26,7 @@ import (
 const vectorDir = "protocol/vectors"
 
 var fileNames = []string{"handshake.json", "transport.json", "frames.json", "proof.json", "certificate.json",
-	"relay.json", "pairing.json", pushFile}
+	"relay.json", "pairing.json", pushFile, controlFile}
 
 // Section 8 constants.
 const (
@@ -58,10 +58,11 @@ func main() {
 // every run. push.json keeps the sealed values of the push.json already in
 // dir while they open; into an empty dir it seals afresh (section 11.2).
 func Generate(dir string) error {
-	prev, _ := readPush(dir) // absent or unreadable: seal afresh
+	prev, _ := readPush(dir)           // absent or unreadable: seal afresh
+	prevControl, _ := readControl(dir) // absent or unreadable: sign afresh
 	files, err := build(func(k *ecdsa.PrivateKey, digest []byte) ([]byte, error) {
 		return k.Sign(nil, digest, crypto.SHA256) // nil random: RFC 6979, deterministic
-	}, prev, true)
+	}, prev, prevControl, true)
 	if err != nil {
 		return err
 	}
@@ -79,10 +80,15 @@ func Generate(dir string) error {
 // Verify recomputes every vector from the section 8 labels and constants,
 // decrypting each Noise message on both sides and requiring every negative
 // frame case to fail Decode with its action, and requires the files in dir to
-// equal the result byte for byte. The proof signature, the P-256 push
-// signatures and the push sealed value are verified or opened, not reproduced.
+// equal the result byte for byte. The proof signature, the P-256 push and
+// control signatures and the push sealed value are verified or opened, not
+// reproduced.
 func Verify(dir string) error {
 	prev, err := readPush(dir)
+	if err != nil {
+		return err
+	}
+	prevControl, err := readControl(dir)
 	if err != nil {
 		return err
 	}
@@ -108,7 +114,7 @@ func Verify(dir string) error {
 			return nil, errors.New("proof.json: sig does not verify")
 		}
 		return sig, nil
-	}, prev, false)
+	}, prev, prevControl, false)
 	if err != nil {
 		return err
 	}
@@ -128,8 +134,8 @@ func Verify(dir string) error {
 type signer func(k *ecdsa.PrivateKey, digest []byte) ([]byte, error)
 
 // build computes the vector files, keyed by name; prev and fresh go to
-// pushVectors.
-func build(sign signer, prev map[string]pushVec, fresh bool) (map[string][]byte, error) {
+// pushVectors, prevControl and fresh to controlVectors.
+func build(sign signer, prev map[string]pushVec, prevControl map[string]controlVec, fresh bool) (map[string][]byte, error) {
 	hs, tx, err := noiseVectors()
 	if err != nil {
 		return nil, err
@@ -154,11 +160,16 @@ func build(sign signer, prev map[string]pushVec, fresh bool) (map[string][]byte,
 	if err != nil {
 		return nil, err
 	}
+	co, err := controlVectors(prevControl, fresh)
+	if err != nil {
+		return nil, err
+	}
 	out := map[string][]byte{}
 	for name, vs := range map[string]any{
 		"handshake.json": hs, "transport.json": tx, "frames.json": fr,
 		"proof.json": []proofVec{pr}, "certificate.json": []certVec{ce},
 		"relay.json": []relayVec{relayVector()}, "pairing.json": pa, pushFile: pu,
+		controlFile: co,
 	} {
 		// No HTML escaping, so '&' in a pairing string stays literal; the
 		// five M0 files contain no '<', '>' or '&' and are unchanged by it.

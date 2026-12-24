@@ -22,8 +22,9 @@ import (
 
 var newVectorFiles = []string{"relay.json", "pairing.json"}
 
-// allVectorFiles is every file Generate writes after S11 (push.json, s11_test.go).
-var allVectorFiles = slices.Concat(vectorFiles, newVectorFiles, []string{s11PushFile})
+// allVectorFiles is every file Generate writes: up to S11 (push.json, s11_test.go), and
+// control.json (control_test.go).
+var allVectorFiles = slices.Concat(vectorFiles, newVectorFiles, []string{s11PushFile, "control.json"})
 
 // The five M0 files at commit ad6f22a. They never change (APPS-FREEZE).
 var frozenVectorSHA256 = map[string]string{

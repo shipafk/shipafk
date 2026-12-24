@@ -2,11 +2,16 @@ package daemon_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shipafk/shipafk/internal/daemon"
+	"github.com/shipafk/shipafk/internal/hosted"
 )
 
 // S66a (SPEC 3.3 allowed and forbidden dependencies; DEPS-TRANSITIVE option 1): the
@@ -112,6 +117,58 @@ func TestB_dependencyAllowlistOverGoListDepsCmd(t *testing.T) {
 		if bad := foreignModules(linked, main); len(bad) != 0 {
 			t.Errorf("%s: modules outside SPEC 3.3 and its transitive list are linked into the binaries:\n  %s", goos, strings.Join(bad, "\n  "))
 		}
+	}
+}
+
+// Exit ends Run without the context ending: every stop function runs once, the first code
+// wins, and a failing stop function is an error instead of the asked code.
+func TestF32_depsExit(t *testing.T) {
+	boom := errors.New("stop boom")
+	for _, c := range []struct {
+		name    string
+		codes   []int
+		stopErr error
+		want    int // 0: no *daemon.ExitError
+	}{
+		{"restart", []int{hosted.ExitRestart}, nil, 91},
+		{"idle", []int{hosted.ExitIdle}, nil, 90},
+		{"second call changes nothing", []int{hosted.ExitRestart, 12}, nil, 91},
+		{"first call wins with 0", []int{0, hosted.ExitRestart}, nil, 0},
+		{"a failing stop wins over the code", []int{hosted.ExitRestart}, boom, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var r rec
+			asker := daemon.Module{Name: "asker", Order: 20, Init: func(d *daemon.Deps) error {
+				d.OnStop(func() error { r.add("stop:asker"); d.Exit(13); return nil })
+				for _, code := range c.codes {
+					d.Exit(code)
+				}
+				return nil
+			}}
+			opts := daemon.Options{Layout: layoutIn(t.TempDir()), Geteuid: func() int { return 1000 }}
+			ctx, cancel := context.WithTimeout(context.Background(), wait)
+			defer cancel()
+			err := daemon.Run(ctx, opts, []daemon.Module{mod(&r, "first", 10, nil, c.stopErr), asker})
+			if ctx.Err() != nil {
+				t.Fatal("Run returned only when the context ended")
+			}
+			var exit *daemon.ExitError
+			switch {
+			case c.stopErr != nil:
+				if !errors.Is(err, boom) || errors.As(err, &exit) {
+					t.Errorf("Run = %v, want the stop error alone", err)
+				}
+			case c.want == 0:
+				if err != nil {
+					t.Errorf("Run = %v, want nil", err)
+				}
+			case !errors.As(err, &exit) || exit.Code != c.want:
+				t.Errorf("Run = %v, want an ExitError with code %d", err, c.want)
+			}
+			if got, want := r.get(), []string{"init:first", "stop:asker", "stop:first"}; !slices.Equal(got, want) {
+				t.Errorf("events = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

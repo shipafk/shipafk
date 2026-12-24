@@ -106,6 +106,17 @@
       "additionalProperties": false,
       "description": "Relay to daemon on the control socket: a client waits on connection conn (PROTOCOL.md section 10.1)."
     },
+    "relay.usage": {
+      "type": "object",
+      "properties": {
+        "event": {"const": "usage"},
+        "used": {"type": "integer", "minimum": 0},
+        "allowance": {"type": "integer", "minimum": 0}
+      },
+      "required": ["event", "used"],
+      "additionalProperties": false,
+      "description": "Relay to daemon on the control socket: the relay traffic of the current month in bytes; allowance absent means no limit (PROTOCOL.md section 10.2)."
+    },
     "relay.status": {
       "oneOf": [
         {

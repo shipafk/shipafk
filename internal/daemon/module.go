@@ -38,6 +38,8 @@ const (
 	OrderCtl         = 510 // local control socket
 	OrderPair        = 520
 	OrderUpdate      = 530
+	OrderHosted      = 535 // what a hosted server does on its own
+	OrderHostedAdmin = 536 // packages and restart of a hosted server
 	OrderIdle        = 540
 	OrderRelay       = 900 // relay client listener
 	OrderDirect      = 910 // direct HTTPS listener

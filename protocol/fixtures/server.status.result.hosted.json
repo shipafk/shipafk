@@ -1,0 +1,14 @@
+{
+  "cpu_pct": 12.5,
+  "mem_used": 1073741824,
+  "mem_total": 4294967296,
+  "disk_used": 5368709120,
+  "disk_total": 21474836480,
+  "uptime_s": 3600,
+  "version": "1.4.0",
+  "update": {"available": null},
+  "link": "relay",
+  "running": {"sessions": 2, "terminals": 3, "services": 1, "containers": null},
+  "relay": {"used_bytes": 1048576, "allowance_bytes": 53687091200},
+  "hosted": {"plan": "Solo", "subscription": "past_due"}
+}

@@ -11,12 +11,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -534,6 +537,139 @@ func TestF05_C_serverStatusUpdateAvailable(t *testing.T) {
 				t.Errorf("update.available after the source changed = %s, want \"1.4.0\"", got)
 			}
 		})
+	}
+}
+
+// ---- F-29: running, relay and hosted of server.status ----
+
+type fakeRunning struct {
+	v  status.Running
+	ok bool
+}
+
+func (f fakeRunning) Running(context.Context) (status.Running, bool) { return f.v, f.ok }
+
+type fakeRelay struct {
+	v  status.RelayUse
+	ok bool
+}
+
+func (f fakeRelay) RelayUse() (status.RelayUse, bool) { return f.v, f.ok }
+
+type fakeHosted struct {
+	v  status.Hosted
+	ok bool
+}
+
+func (f fakeHosted) Hosted() (status.Hosted, bool) { return f.v, f.ok }
+
+// sourcesAt provides the three sources after the status module, as the modules that have
+// them do. ok false is a source that does not know.
+func sourcesAt(ok bool, containers *int, allowance *int64) daemon.Module {
+	return daemon.Module{Name: "probe-sources", Order: daemon.OrderHosted, Init: func(d *daemon.Deps) error {
+		return errors.Join(
+			daemon.Provide[status.RunningSource](d, fakeRunning{status.Running{Sessions: 2, Terminals: 3, Services: 1, Containers: containers}, ok}),
+			daemon.Provide[status.RelaySource](d, fakeRelay{status.RelayUse{UsedBytes: 1048576, AllowanceBytes: allowance}, ok}),
+			daemon.Provide[status.HostedSource](d, fakeHosted{status.Hosted{Plan: "Solo", Subscription: "past_due"}, ok}),
+		)
+	}}
+}
+
+// statusMembers asks server.status over a relay link and returns the members of the result.
+func statusMembers(t *testing.T, extra ...daemon.Module) map[string]any {
+	t.Helper()
+	l, sec := newEnv(t)
+	r := start(t, l, extra...)
+	key := newKey(t, sec)
+	a := r.dial(key, r.device(r.member("admin"), 1, key, false), "relay")
+	ans := a.call("server.status", `{}`)
+	if ans.Error != nil {
+		t.Fatalf("server.status answered %q", ans.errCode())
+	}
+	if err := schemas(t).Validate("server.status.result", ans.Result); err != nil {
+		t.Errorf("server.status result does not match its schema: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(ans.Result, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestF29_serverStatusWithoutSourcesHasNoNewMember(t *testing.T) {
+	want := []string{"cpu_pct", "disk_total", "disk_used", "link", "mem_total", "mem_used", "update", "uptime_s", "version"}
+	for name, extra := range map[string][]daemon.Module{
+		"no source":                 nil,
+		"sources that know nothing": {sourcesAt(false, nil, nil)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := slices.Sorted(maps.Keys(statusMembers(t, extra...))); !slices.Equal(got, want) {
+				t.Errorf("members = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestF29_serverStatusWithAllSourcesMatchesTheFixture(t *testing.T) {
+	var want map[string]any
+	if err := json.Unmarshal(mustRead(t, filepath.Join("..", "..", "protocol", "fixtures", "server.status.result.hosted.json")), &want); err != nil {
+		t.Fatal(err)
+	}
+	allowance := int64(53687091200)
+	got := statusMembers(t, sourcesAt(true, nil, &allowance))
+	// The figures of the machine that runs the test cannot be fixed.
+	for _, k := range []string{"cpu_pct", "mem_used", "mem_total", "disk_used", "disk_total", "uptime_s", "version"} {
+		if _, ok := got[k]; !ok {
+			t.Errorf("member %s is missing", k)
+		}
+		got[k] = want[k]
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("result = %v, want %v", got, want)
+	}
+}
+
+func TestF29_serverStatusNullContainersAndAllowance(t *testing.T) {
+	containers := 4
+	for _, c := range []struct {
+		name       string
+		containers *int
+		allowance  *int64
+		running    any
+	}{
+		{"counted, no limit", &containers, nil, float64(4)},
+		{"not counted, no limit", nil, nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := statusMembers(t, sourcesAt(true, c.containers, c.allowance))
+			running, _ := got["running"].(map[string]any)
+			if v, ok := running["containers"]; !ok || v != c.running {
+				t.Errorf("running.containers = %v (present %v), want %v", v, ok, c.running)
+			}
+			relay, _ := got["relay"].(map[string]any)
+			if v, ok := relay["allowance_bytes"]; !ok || v != nil {
+				t.Errorf("relay.allowance_bytes = %v (present %v), want null", v, ok)
+			}
+		})
+	}
+}
+
+// ---- F-32: the hosted methods on a server that is not hosted ----
+
+func TestF32_hostedMethodsAreUnavailableOnAServerThatIsNotHosted(t *testing.T) {
+	l, sec := newEnv(t)
+	r := start(t, l, moduleAt(t, daemon.OrderHostedAdmin, "the module of wire_hosted_admin.go"))
+	key := newKey(t, sec)
+	a := r.dial(key, r.device(r.member("owner"), 0, key, false), "direct")
+	for method, params := range map[string]string{
+		"server.packages.get": `{}`,
+		"server.packages.set": `{"packages":["ripgrep"]}`,
+		"server.restart":      `{}`,
+	} {
+		ans := a.call(method, params)
+		if ans.errCode() != "unavailable" || len(ans.Result) != 0 {
+			t.Errorf("%s answered %q with result %s, want unavailable and no result", method, ans.errCode(), ans.Result)
+		}
 	}
 }
 

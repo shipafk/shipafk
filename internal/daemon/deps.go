@@ -21,11 +21,24 @@ type Deps struct {
 	mu       sync.Mutex
 	services map[reflect.Type]any
 	stops    []func() error
+
+	exitOnce sync.Once
+	exiting  chan struct{} // closed by the first Exit, after exitCode is set
+	exitCode int
 }
 
 // NewDeps returns an empty Deps that logs nowhere.
 func NewDeps() *Deps {
-	return &Deps{Log: slog.New(slog.DiscardHandler), services: map[reflect.Type]any{}}
+	return &Deps{Log: slog.New(slog.DiscardHandler), services: map[reflect.Type]any{}, exiting: make(chan struct{})}
+}
+
+// Exit asks the daemon to stop: Run ends in its usual order and Main returns code. The first
+// call wins. It does not wait, so a handler or a stop function may call it.
+func (d *Deps) Exit(code int) {
+	d.exitOnce.Do(func() {
+		d.exitCode = code
+		close(d.exiting)
+	})
 }
 
 // Provide stores v under the static type T (usually an interface). Providing T twice, or a

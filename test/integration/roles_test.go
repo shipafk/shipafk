@@ -79,6 +79,7 @@ var (
 	f27Workers        = f27Answers{f27Yes, f27Yes, f27Yes, f27Yes, f27No, f27No}
 	f27ProjectWorkers = f27Answers{f27Yes, f27Yes, f27Yes, f27No, f27No, f27No}
 	f27Admins         = f27Answers{f27Yes, f27Yes, f27No, f27No, f27No, f27No}
+	f27OwnerOnly      = f27Answers{f27Yes, f27No, f27No, f27No, f27No, f27No}
 	f27Nobody         = f27Answers{f27No, f27No, f27No, f27No, f27No, f27No}
 )
 
@@ -1174,6 +1175,10 @@ func f27Rows() []f27Row {
 		{"server.status", "", false, f27Admins, none},
 		// This build cannot verify releases, so a start stops before it looks for one.
 		{"server.update.start", "", true, f27Code("failed_precondition", f27Admins), none},
+		// This daemon is not hosted, so these answer unavailable once the role check has passed.
+		{"server.packages.get", "", false, f27Code("unavailable", f27Admins), none},
+		{"server.packages.set", "", true, f27Code("unavailable", f27OwnerOnly), f27Params(map[string]any{"packages": []string{}})},
+		{"server.restart", "", true, f27Code("unavailable", f27OwnerOnly), none},
 		{"audit.list", "", false, f27Admins, f27Params(map[string]any{"before_id": nil, "limit": 50})},
 
 		// Terminals.

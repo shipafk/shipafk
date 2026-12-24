@@ -1,0 +1,9 @@
+{
+  "packages": [
+    {"name": "ffmpeg", "state": "pending"},
+    {"name": "foo", "state": "failed"},
+    {"name": "jq", "state": "removing"},
+    {"name": "ripgrep", "state": "installed"}
+  ],
+  "restart_needed": true
+}

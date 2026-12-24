@@ -20,6 +20,9 @@ const f27MinRoles = `
 hello viewer
 server.status admin
 server.update.start admin
+server.packages.get admin
+server.packages.set owner
+server.restart owner
 pair.complete pairing
 auth.challenge viewer
 device.list viewer
@@ -249,8 +252,8 @@ func f27Report(t *testing.T, problems []string) {
 
 func TestF27_A1_gateLevelRoleMatrix(t *testing.T) {
 	table := f27Table(t)
-	if len(table) != 124 {
-		t.Fatalf("the 4.6 table has %d methods, want 124", len(table))
+	if len(table) != 127 {
+		t.Fatalf("the 4.6 table has %d methods, want 127", len(table))
 	}
 	want := slices.Sorted(func(yield func(string) bool) {
 		for k := range table {
@@ -295,6 +298,33 @@ func TestF27_A1_unlistedMethodDeniedInEveryState(t *testing.T) {
 		}
 	}
 	f27Report(t, problems)
+}
+
+// The hosted methods: Viewers and Members are refused all three, and an Admin may
+// read the packages but neither change them nor restart the server.
+func TestF32_hostedMethodsRefuseLowerRoles(t *testing.T) {
+	for _, c := range []struct {
+		method  string
+		refused []Role
+		allowed []Role
+		needs   string
+	}{
+		{"server.packages.get", []Role{RoleViewer, RoleMember}, []Role{RoleAdmin, RoleOwner}, "admin"},
+		{"server.packages.set", []Role{RoleViewer, RoleMember, RoleAdmin}, []Role{RoleOwner}, "owner"},
+		{"server.restart", []Role{RoleViewer, RoleMember, RoleAdmin}, []Role{RoleOwner}, "owner"},
+	} {
+		for _, role := range c.refused {
+			want := f27Outcome{code: -32000, dataCode: "permission_denied", requiredRole: c.needs}
+			if got, _ := f27Got(Authorize(c.method, false, role)); !f27Match(got, want) {
+				t.Errorf("%s as %s: got %v, want %v", c.method, role.String(), got, want)
+			}
+		}
+		for _, role := range c.allowed {
+			if got, _ := f27Got(Authorize(c.method, false, role)); !f27Match(got, f27Allowed) {
+				t.Errorf("%s as %s: got %v, want allowed", c.method, role.String(), got)
+			}
+		}
+	}
 }
 
 // A device connection without a role is never allowed anything (fail closed).
