@@ -25,6 +25,7 @@ gate:
 	go test -race -count=1 ./... -json | go run ./tools/noskip
 	go test -race -count=1 -tags=integration ./test/...
 	go test -count=1 -run TestF14_NormalizeLargeOutputIsFast -json ./internal/agent/claudecode | go run ./tools/noskip
+	go test -count=1 -run TestF14_MaskLargeOutputIsFast -json ./internal/redact | go run ./tools/noskip
 	go run ./protocol/cmd/vectors --verify
 	go run ./protocol/cmd/schema --check-fixtures
 	go tool govulncheck ./...
