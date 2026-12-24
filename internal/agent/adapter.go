@@ -90,6 +90,9 @@ type HookEvent struct {
 type Event struct {
 	Kind    string
 	Payload json.RawMessage
+	// Background is the number of background tasks the agent reported with this event; nil
+	// means it reported none of this. It stays inside the daemon.
+	Background *int `json:"-"`
 }
 
 // Suggestion is a permission rule the member may pick with "always allow".

@@ -213,6 +213,10 @@ func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent
 		return nil, nil
 	}
 	for _, in := range batch {
+		// Before the state moves, so that the session never looks idle in between.
+		if r != nil && in.Background != nil {
+			s.reportBackground(r, *in.Background)
+		}
 		s.take(ctx, sessionID, in)
 	}
 	return nil, nil

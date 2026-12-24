@@ -35,6 +35,7 @@ func initGitOps(d *Deps) error {
 	ctx, stop := context.WithCancel(context.Background())
 	jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
 	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
+	registerBusy(d, jobs.Busy)
 	cfg := gitops.Config{
 		DB: db, Clock: clk, IDs: ids, Jobs: jobs, Logger: d.Log, Notifier: notifier,
 		// Hooks and fsmonitor are off, as for the projects service: a repository's own

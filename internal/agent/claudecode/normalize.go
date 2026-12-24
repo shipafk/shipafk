@@ -27,6 +27,9 @@ type hookInput struct {
 
 	LastAssistantMessage string `json:"last_assistant_message"`
 
+	// Only counted: the elements have no fields, so no command or description is decoded.
+	BackgroundTasks []struct{} `json:"background_tasks"`
+
 	ToolUseID    string          `json:"tool_use_id"`
 	ToolName     string          `json:"tool_name"`
 	ToolInput    json.RawMessage `json:"tool_input"`
@@ -183,6 +186,10 @@ func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.Approval
 			out.add("assistant_message", map[string]any{"text": in.LastAssistantMessage})
 		}
 		out.add("turn_finished", struct{}{})
+		if in.BackgroundTasks != nil && out.err == nil {
+			n := len(in.BackgroundTasks)
+			out.list[len(out.list)-1].Background = &n
+		}
 	case "Interrupt":
 		out.add("turn_finished", struct{}{})
 	case "StopFailure":

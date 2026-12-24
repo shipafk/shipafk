@@ -81,6 +81,8 @@ type run struct {
 	stopped, exited bool
 	attachment      *terminal.Attachment
 	sent            []*sentText
+	background      int       // background tasks of the agent's latest report
+	backgroundAt    time.Time // when that report came
 }
 
 // sentText is a prompt that was typed and may still be reported by the agent's hook.

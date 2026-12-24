@@ -98,6 +98,26 @@ func start(t *testing.T, r *job.Registry, memberID string, fn func(context.Conte
 	return jobID
 }
 
+func TestF32_registryIsBusyWhileAJobRuns(t *testing.T) {
+	r, n, _ := newRegistry(t, time.Millisecond)
+	if reason, busy := r.Busy(); busy || reason != "" {
+		t.Fatalf("Busy = %q, %v before any job", reason, busy)
+	}
+	release := make(chan struct{})
+	jobID := start(t, r, "01JALICE0000000000000000AA", func(context.Context, func(job.Update)) error {
+		<-release
+		return errors.New("failed")
+	})
+	if reason, busy := r.Busy(); !busy || reason == "" {
+		t.Errorf("Busy = %q, %v while a job runs", reason, busy)
+	}
+	close(release)
+	n.final(t, jobID)
+	if reason, busy := r.Busy(); busy {
+		t.Errorf("Busy = %q, %v after the job ended", reason, busy)
+	}
+}
+
 // checkShape fails unless params are exactly the job.progress members of events.json.
 func checkShape(t *testing.T, p map[string]any) {
 	t.Helper()
