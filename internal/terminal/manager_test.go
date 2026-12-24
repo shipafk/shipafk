@@ -50,6 +50,35 @@ func TestF09_A4_fakeSpawnerExitSetsStateAndExitCode(t *testing.T) {
 	eventually(t, "the process to be released", fp.Closed)
 }
 
+// TestF23_AttachedCountsTheAttachments: an unknown terminal has none, and Close of an
+// attachment takes it out of the count.
+func TestF23_AttachedCountsTheAttachments(t *testing.T) {
+	e := newEnv(t)
+	if n := e.m.Attached("unknown"); n != 0 {
+		t.Errorf("an unknown terminal has %d attachments, want 0", n)
+	}
+	info, _ := e.open("alice")
+	if n := e.m.Attached(info.ID); n != 0 {
+		t.Errorf("a new terminal has %d attachments, want 0", n)
+	}
+	first := e.attach("alice", info.ID, 80, 24, false)
+	if n := e.m.Attached(info.ID); n != 1 {
+		t.Errorf("after one attach: %d, want 1", n)
+	}
+	second := e.attach("alice", info.ID, 80, 24, false)
+	if n := e.m.Attached(info.ID); n != 2 {
+		t.Errorf("after two attaches: %d, want 2", n)
+	}
+	first.Close()
+	if n := e.m.Attached(info.ID); n != 1 {
+		t.Errorf("after one Close: %d, want 1", n)
+	}
+	second.Close()
+	if n := e.m.Attached(info.ID); n != 0 {
+		t.Errorf("after both Close: %d, want 0", n)
+	}
+}
+
 // TestF09_A4_signalExitIs128PlusSig: death by signal N is exit code 128+N.
 func TestF09_A4_signalExitIs128PlusSig(t *testing.T) {
 	for _, sig := range []int{int(syscall.SIGKILL), int(syscall.SIGTERM), int(syscall.SIGHUP)} {

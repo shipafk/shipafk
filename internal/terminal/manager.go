@@ -289,6 +289,17 @@ func (m *Manager) term(tid string) *term {
 	return m.terms[tid]
 }
 
+// Attached returns how many attachments the terminal has.
+func (m *Manager) Attached(terminalID string) int {
+	t := m.term(terminalID)
+	if t == nil {
+		return 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.subs)
+}
+
 // forget drops an ended terminal from memory and frees its scrollback.
 func (m *Manager) forget(t *term) {
 	m.mu.Lock()
