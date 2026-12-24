@@ -39,6 +39,11 @@ const (
 	termCols, termRows = 80, 24
 )
 
+// EndReasonConfiguration is the end reason of a row that only carries a configuration
+// landing and never had an agent. session.list leaves such a row out, and it is never
+// resumed.
+const EndReasonConfiguration = "configuration"
+
 var (
 	errNotLive      = &rpc.Error{Code: serverError, DataCode: "failed_precondition", Message: "This session is not running."}
 	errNotResumable = &rpc.Error{Code: serverError, DataCode: "failed_precondition", Message: "Only a parked, ended or failed session can be resumed."}
@@ -1035,7 +1040,7 @@ func (s *Service) Resume(ctx context.Context, id string) (State, error) {
 		return "", err
 	}
 	defer unlock()
-	if !resumable(v.State) {
+	if !resumable(v.State) || v.EndReason == EndReasonConfiguration {
 		return v.State, errNotResumable
 	}
 	if info, err := os.Stat(v.Workdir); v.Workdir == "" || err != nil || !info.IsDir() {
