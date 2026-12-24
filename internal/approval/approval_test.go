@@ -916,15 +916,18 @@ func (h *harness) says(card *session.ApprovalCard, state, byDevice string) {
 }
 
 func TestF15_theCardFollowsADecision(t *testing.T) {
-	for decision, want := range map[string]struct{ state, behavior string }{
-		"allow":             {"allowed", "allow"},
-		"deny":              {"denied", "deny"},
-		"defer_to_terminal": {"deferred", "terminal"},
+	for decision, want := range map[string]struct {
+		state, behavior string
+		more            []any // the other parameters the schema requires
+	}{
+		"allow":             {"allowed", "allow", nil},
+		"deny":              {"denied", "deny", []any{"stop", false}},
+		"defer_to_terminal": {"deferred", "terminal", nil},
 	} {
 		t.Run(decision, func(t *testing.T) {
 			h := newHarness(t)
 			card, out := h.pendingCard(context.Background())
-			h.decided(params(card.ID, decision), want.state)
+			h.decided(params(card.ID, decision, want.more...), want.state)
 			if o := h.released(out); o.err != nil || o.d.Behavior != want.behavior {
 				t.Errorf("Ask = %+v, %v", o.d, o.err)
 			}
