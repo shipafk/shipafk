@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/agent"
 	"github.com/shipafk/shipafk/internal/agentauth"
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/id"
@@ -233,6 +235,7 @@ type rig struct {
 	env     *integration.EnvProvider
 	router  *rpc.Router
 	answers [][]byte
+	audit   *auditLog
 
 	mu     sync.Mutex
 	pushes []notice
@@ -251,6 +254,7 @@ func newRig(t *testing.T, switches ...string) *rig {
 		t: t, clk: clk, gen: gen, db: db, data: t.TempDir(),
 		adapter: &stubAdapter{ownerDir: t.TempDir(), version: "2.5.0"},
 		terms:   &terms{gen: gen}, notes: &notes{}, logs: &lockedLog{}, router: rpc.NewRouter(nil),
+		audit: &auditLog{},
 	}
 	log := slog.New(slog.NewTextHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	embedded := fstest.MapFS{rowID + "/integration.json": &fstest.MapFile{Data: []byte(manifest)}}
@@ -273,6 +277,7 @@ func newRig(t *testing.T, switches ...string) *rig {
 	r.auth = agentauth.New(agentauth.Config{
 		Adapter: r.adapter, Features: feature.New(switches, log), Logger: log, Clock: clk, DB: db, DataDir: r.data,
 		Required: required, ConfigVar: homeVar, ConfigFolder: homeName, Terminals: r.terms, Integrations: r.integ,
+		Audit: r.audit,
 		Env: func(ctx context.Context, member string) ([]string, error) {
 			return r.env.Env(ctx, member, terminal.KindAgent)
 		},
@@ -715,6 +720,90 @@ func TestF12_noExpiryNoticeEarlyWithoutADateOrSignedOut(t *testing.T) {
 				t.Errorf("notices = %v, want none", got)
 			}
 		})
+	}
+}
+
+// auditLog is a fake recorder.
+type auditLog struct {
+	mu      sync.Mutex
+	entries []audit.Entry
+}
+
+func (a *auditLog) Record(_ context.Context, e audit.Entry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.entries = append(a.entries, e)
+	return nil
+}
+
+func (a *auditLog) all() []audit.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.entries)
+}
+
+// secondDevice is another device of the same member.
+type secondDevice struct{ principal }
+
+func (d secondDevice) DeviceID() string { return "second-" + d.member }
+
+// endLogin ends the login terminal and waits for checks status checks after it, then closes
+// the service, which waits for what is left.
+func (r *rig) endLogin(terminalID string, checks int) {
+	r.t.Helper()
+	before := r.adapter.checks()
+	r.terms.exit(r.t, terminalID)
+	eventually(r.t, "the checks after the login", func() bool { return r.adapter.checks() >= before+checks })
+	// Close cancels a check in flight, so a check or an entry too many gets a moment first.
+	time.Sleep(200 * time.Millisecond)
+	if err := r.auth.Close(); err != nil {
+		r.t.Fatal(err)
+	}
+	if got := r.adapter.checks() - before; got != checks {
+		r.t.Errorf("%d status checks after the login, want %d", got, checks)
+	}
+}
+
+func TestF28_1_aLoginThatEndsSignedOutGivesNoEntry(t *testing.T) {
+	r := newRig(t, string(feature.Agent), string(feature.Audit))
+	p := r.member(rpc.RoleMember)
+	r.endLogin(r.login(p), 2) // the row's check and the one for the entry
+	if got := r.audit.all(); len(got) != 0 {
+		t.Errorf("entries = %+v, want none", got)
+	}
+}
+
+func TestF28_1_withTheAuditSwitchOffALoginGivesNoEntry(t *testing.T) {
+	r := on(t)
+	p := r.member(rpc.RoleMember)
+	tid := r.login(p)
+	r.signIn(p, "member@example.com")
+	r.endLogin(tid, 1) // the row's check only
+	if got := r.audit.all(); len(got) != 0 {
+		t.Errorf("entries = %+v, want none", got)
+	}
+}
+
+func TestF28_1_twoStartsOfOneLoginGiveOneEntryWithTheOpeningDevice(t *testing.T) {
+	r := newRig(t, string(feature.Agent), string(feature.Audit))
+	p := r.member(rpc.RoleMember)
+	tid := r.login(p)
+	raw := r.router.Serve(context.Background(), secondDevice{p}, []byte(
+		`{"jsonrpc":"2.0","id":1,"method":"agent.auth.login.start","params":{"agent":"stub-agent"}}`))
+	if !bytes.Contains(raw, []byte(tid)) || r.terms.count() != 1 {
+		t.Fatalf("the second device did not get the running terminal (%d opened)", r.terms.count())
+	}
+	if got := r.audit.all(); len(got) != 0 {
+		t.Errorf("entries before anyone signed in = %+v", got)
+	}
+	r.signIn(p, "member@example.com")
+	r.endLogin(tid, 2)
+	want := []audit.Entry{{
+		MemberID: p.member, DeviceID: p.DeviceID(), Action: "integration.connect", Target: rowID,
+		Detail: map[string]string{"scope": "member"},
+	}}
+	if got := r.audit.all(); !reflect.DeepEqual(got, want) {
+		t.Errorf("entries = %+v, want %+v", got, want)
 	}
 }
 

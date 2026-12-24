@@ -484,6 +484,19 @@ func (s *Service) disconnect(ctx context.Context, req *rpc.Request) (any, error)
 	} else if env, err = s.env(ctx, m, p.Scope, scopeID); err != nil {
 		return nil, err
 	}
+	// The entry comes first, as in connectSubmit: it records the attempt, and nothing is
+	// signed out or deleted that the audit log does not know about.
+	if s.cfg.Features != nil && s.cfg.Features.On(feature.Audit) {
+		if s.cfg.Audit == nil {
+			return nil, errors.New("integration: no audit recorder")
+		}
+		if err := s.cfg.Audit.Record(ctx, audit.Entry{
+			MemberID: c.MemberID(), DeviceID: c.DeviceID(), Action: "integration.disconnect", Target: m.ID,
+			Detail: map[string]string{"scope": string(p.Scope)},
+		}); err != nil {
+			return nil, err
+		}
+	}
 	failed := false
 	if len(argv) > 0 {
 		r, err := runTool(ctx, s.cfg.Clock, argv, env)

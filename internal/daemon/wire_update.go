@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
@@ -83,6 +84,12 @@ func initUpdate(d *Deps) error {
 	}
 	db, _ := Lookup[*sql.DB](d)
 	c := newUpdateControl(d, sm, exe, notifier, db, &http.Client{Timeout: downloadTimeout})
+	// server.update is recorded only with the audit switch on.
+	features, hasFeatures := Lookup[*feature.Set](d)
+	recorder, hasRecorder := Lookup[audit.Recorder](d)
+	if hasFeatures && hasRecorder && features.On(feature.Audit) {
+		c.Audit = recorder
+	}
 	if err := Provide[status.UpdateSource](d, c); err != nil {
 		return err
 	}

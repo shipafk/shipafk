@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,6 +19,8 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/integration"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -147,8 +151,9 @@ type s57 struct {
 
 // newS57 builds the S56 rig (store, stubs on PATH, fake clock) and replaces its service by
 // one with the S57 config: the embedded tree emb, the manifests already in
-// <data>/integrations (local, id to document) and the fake terminal manager.
-func newS57(t *testing.T, local map[string]string) *s57 {
+// <data>/integrations (local, id to document) and the fake terminal manager. opts change the
+// config before the service is built.
+func newS57(t *testing.T, local map[string]string, opts ...func(*integration.ServiceConfig)) *s57 {
 	t.Helper()
 	f := newS56(t)
 	emb := fstest.MapFS{"embtool/integration.json": &fstest.MapFile{Data: []byte(s57Doc("embtool", "Embedded Tool", ""))}}
@@ -159,10 +164,14 @@ func newS57(t *testing.T, local map[string]string) *s57 {
 	}
 	initial := integration.Load(emb, f.data, s.log)
 	f.router = rpc.NewRouter(nil)
-	f.svc = integration.NewService(integration.ServiceConfig{
+	cfg := integration.ServiceConfig{
 		Store: f.store, Manifests: func() []integration.Manifest { return initial }, Embedded: emb,
 		DataDir: f.data, Notifier: f.notes, Clock: f.clk, Logger: s.log, Terminals: s.terms,
-	})
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	f.svc = integration.NewService(cfg)
 	f.svc.Register(f.router)
 	return s
 }
@@ -531,6 +540,107 @@ func TestF24_A3_loginTerminalExitWithoutSignInKeepsRow(t *testing.T) {
 		if n.Params["status"] == "connected" {
 			t.Fatal("integration.updated said connected although the tool is not signed in")
 		}
+	}
+}
+
+// s57Audit is a fake recorder; fail is what Record returns.
+type s57Audit struct {
+	mu      sync.Mutex
+	entries []audit.Entry
+	fail    error
+}
+
+func (a *s57Audit) Record(_ context.Context, e audit.Entry) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.entries = append(a.entries, e)
+	return a.fail
+}
+
+func (a *s57Audit) all() []audit.Entry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.entries)
+}
+
+// s57Ended runs method on the integration "tool" as a new member, ends the terminal it
+// opened, and returns once everything that follows the end is done.
+func s57Ended(t *testing.T, rec *s57Audit, switches []string, method, params string, signedIn bool) (*s57, *s56Principal) {
+	t.Helper()
+	f := newS57(t, map[string]string{"tool": s57Doc("tool", "Tool", s57Install(runtime.GOOS, "stubinstall"))},
+		func(c *integration.ServiceConfig) { c.Features, c.Audit = feature.New(switches, nil), rec })
+	p := f.principal(rpc.RoleMember)
+	if !signedIn {
+		f.statusFail()
+	}
+	s57Terminal(t, f.call(p, method, params))
+	if got := rec.all(); len(got) != 0 {
+		t.Fatalf("entries before the terminal ended: %+v", got)
+	}
+	f.clk.Advance(time.Second)
+	checked := f.clk.Now().UnixMilli()
+	f.terms.exit(f.terms.opened()[0].Info)
+	s57Eventually(t, "the status check after the terminal ended", func() bool {
+		st, ok := f.get("tool", integration.ScopeMember, p.member)
+		return ok && st.CheckedAt.UnixMilli() == checked
+	})
+	// The row is stored, and Close waits for what comes after it. It also cancels, so the
+	// call that stored the row gets a moment to return.
+	time.Sleep(200 * time.Millisecond)
+	if err := f.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return f, p
+}
+
+const (
+	s57Connect       = "integration.connect.start"
+	s57ConnectParams = `{"id":"tool","method":"interactive"}`
+)
+
+// F-28: a sign-in terminal that ends signed in is one entry, with the device that opened it.
+func TestF28_1_aSignInTerminalThatEndsSignedInGivesOneEntry(t *testing.T) {
+	rec := &s57Audit{}
+	_, p := s57Ended(t, rec, []string{string(feature.Audit)}, s57Connect, s57ConnectParams, true)
+	want := []audit.Entry{{
+		MemberID: p.member, DeviceID: p.device, Action: "integration.connect", Target: "tool",
+		Detail: map[string]string{"scope": "member"},
+	}}
+	if got := rec.all(); !reflect.DeepEqual(got, want) {
+		t.Errorf("entries = %+v, want %+v", got, want)
+	}
+}
+
+func TestF28_1_noSignInOrNoAuditSwitchGivesNoEntry(t *testing.T) {
+	on := []string{string(feature.Audit)}
+	for _, c := range []struct {
+		name, method, params string
+		switches             []string
+		signedIn             bool
+	}{
+		{"ends signed out", s57Connect, s57ConnectParams, on, false},
+		{"install terminal", "integration.install", `{"id":"tool"}`, on, true},
+		{"switch off", s57Connect, s57ConnectParams, nil, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := &s57Audit{}
+			s57Ended(t, rec, c.switches, c.method, c.params, c.signedIn)
+			if got := rec.all(); len(got) != 0 {
+				t.Errorf("entries = %+v, want none", got)
+			}
+		})
+	}
+}
+
+// The sign-in has happened: a recorder that fails is only logged.
+func TestF28_1_aSignInThatCannotBeRecordedIsLogged(t *testing.T) {
+	rec := &s57Audit{fail: errors.New("disk full")}
+	f, p := s57Ended(t, rec, []string{string(feature.Audit)}, s57Connect, s57ConnectParams, true)
+	if st, ok := f.get("tool", integration.ScopeMember, p.member); !ok || st.Status != integration.StatusConnected {
+		t.Errorf("row = %+v (found %v), want connected", st, ok)
+	}
+	if got := f.logs.String(); !strings.Contains(got, "not written to the audit log") || !strings.Contains(got, "disk full") {
+		t.Errorf("the failure was not logged:\n%s", got)
 	}
 }
 

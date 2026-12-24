@@ -3,16 +3,19 @@ package landing
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shipafk/shipafk/internal/audit"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/store"
 )
@@ -282,6 +285,60 @@ func TestF19_1_EntriesLandOneAfterTheOther(t *testing.T) {
 	}
 	if len(h.audit.all()) != 2 || len(landed) != 0 {
 		t.Error("an entry landed twice")
+	}
+}
+
+// F-28: the device kept in a row survives every move, is on the one landing.landed entry and
+// is no part of the Detail that clients get. The row gets it as savedCommit sets a commit:
+// the served connection it comes from is covered by test/integration.
+func TestF28_1_theLandedEntryHasTheKeptDevice(t *testing.T) {
+	for _, c := range []struct {
+		name, kept, want string
+		audit            bool
+	}{
+		{"kept", "d1", "d1", true},
+		{"queued without one", "", "", true},
+		{"switch off", "d1", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newWorkerRig(t)
+			if c.audit {
+				h.s.cfg.Features = feature.New([]string{string(feature.Audit)}, nil)
+			}
+			ctx := context.Background()
+			l := h.enqueue("p1")
+			if c.kept != "" {
+				h.exec(`UPDATE landings SET detail = json_set(detail, '$.device', ?) WHERE id = ?`, c.kept, l.ID)
+			}
+			from := StateQueued
+			for _, to := range []string{StateRebasing, StateChecksFailed, StateQueued, StateChecking, StatePROpen,
+				StateCancelled, StateQueued, StatePushing, StateLanded} {
+				if err := h.s.move(ctx, l.ID, from, to, Detail{}); err != nil {
+					t.Fatalf("%s to %s: %v", from, to, err)
+				}
+				from = to
+				var kept string
+				if err := h.db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(detail, '$.device'), '')
+					FROM landings WHERE id = ?`, l.ID).Scan(&kept); err != nil {
+					t.Fatal(err)
+				}
+				if kept != c.kept {
+					t.Fatalf("%s: the row keeps %q, want %q", to, kept, c.kept)
+				}
+				sent, err := json.Marshal(h.get(l.ID).Detail)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(sent), "device") || (c.kept != "" && strings.Contains(string(sent), c.kept)) {
+					t.Fatalf("%s: the detail holds the device: %s", to, sent)
+				}
+			}
+			got := h.audit.all()
+			if len(got) != 1 || got[0].Action != "landing.landed" || got[0].Target != l.ID ||
+				got[0].MemberID != "m1" || got[0].DeviceID != c.want {
+				t.Errorf("entries %+v, want one with device %q", got, c.want)
+			}
+		})
 	}
 }
 

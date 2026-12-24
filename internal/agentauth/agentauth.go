@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/shipafk/shipafk/internal/agent"
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/integration"
@@ -82,6 +83,8 @@ type Config struct {
 	Integrations Integrations
 	// Notify tells a member that their sign-in expires; nil: no expiry check runs.
 	Notify func(ctx context.Context, memberID string, expires time.Time) error
+	// Audit records a sign-in, with the audit switch on; nil: there is no recorder.
+	Audit audit.Recorder
 }
 
 // Service is the sign-in service.
@@ -94,8 +97,11 @@ type Service struct {
 
 	mu     sync.Mutex
 	closed bool
-	logins map[string]string // member id to its running login terminal
+	logins map[string]login // member id to its running login terminal
 }
+
+// login is a running login terminal and the device that opened it.
+type login struct{ terminal, device string }
 
 // New returns a Service. With the agent switch on it watches the end of the terminals of
 // cfg.Terminals; Close stops what it started.
@@ -109,7 +115,7 @@ func New(cfg Config) *Service {
 	if cfg.Clock == nil {
 		cfg.Clock = clock.Real{}
 	}
-	s := &Service{cfg: cfg, logins: map[string]string{}}
+	s := &Service{cfg: cfg, logins: map[string]login{}}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	if s.on() && cfg.Terminals != nil {
 		cfg.Terminals.OnExit(s.terminalExited)
@@ -369,8 +375,8 @@ func (s *Service) loginStart(ctx context.Context, req *rpc.Request) (any, error)
 	// is recorded.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id, running := s.logins[member]; running {
-		return result{id}, nil
+	if l, running := s.logins[member]; running {
+		return result{l.terminal}, nil
 	}
 	info, err := s.cfg.Terminals.Open(ctx, terminal.Caller{MemberID: member, Role: c.Role()}, terminal.OpenRequest{
 		Kind: terminal.KindLogin, Title: "Sign in", Argv: s.cfg.Adapter.LoginCommand(env).Argv,
@@ -384,17 +390,19 @@ func (s *Service) loginStart(ctx context.Context, req *rpc.Request) (any, error)
 	case err != nil:
 		return nil, err
 	}
-	s.logins[member] = info.ID
+	s.logins[member] = login{terminal: info.ID, device: c.DeviceID()}
 	return result{info.ID}, nil
 }
 
 // terminalExited is the terminal exit hook: after a login terminal of this service, the
-// member's integration row is checked, which sends integration.updated on a change.
+// member's integration row is checked, which sends integration.updated on a change, and a
+// member who is then signed in is recorded as integration.connect.
 func (s *Service) terminalExited(info terminal.Info) {
 	// The check runs on its own goroutine: the hook must return quickly.
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.logins[info.MemberID] != info.ID {
+	l, ok := s.logins[info.MemberID]
+	if s.closed || !ok || l.terminal != info.ID {
 		return
 	}
 	delete(s.logins, info.MemberID)
@@ -411,7 +419,41 @@ func (s *Service) terminalExited(info terminal.Info) {
 		if err := s.cfg.Integrations.Refresh(ctx, id, integration.ScopeMember, member); err != nil {
 			s.cfg.Logger.Warn("integration check after a sign-in failed", "integration", id, "error", err)
 		}
+		s.recordSignIn(id, member, l.device)
 	}()
+}
+
+// recordSignIn writes integration.connect when the member is signed in now that the login
+// terminal has ended, with the audit switch on. The sign-in has happened by then, so a
+// failure can only be logged.
+func (s *Service) recordSignIn(integrationID, member, device string) {
+	if !s.cfg.Features.On(feature.Audit) {
+		return
+	}
+	// A time limit of its own: the row's check may have used up the one before.
+	ctx, cancel := context.WithTimeout(s.ctx, checkTimeout)
+	defer cancel()
+	st, err := s.probe(ctx, member)
+	if err == nil {
+		err = st.failed
+	}
+	if err != nil {
+		s.cfg.Logger.Warn("a sign-in could not be checked for the audit log", "integration", integrationID, "error", err)
+		return
+	}
+	if !st.auth.SignedIn {
+		return
+	}
+	err = errors.New("agentauth: no audit recorder")
+	if s.cfg.Audit != nil {
+		err = s.cfg.Audit.Record(context.WithoutCancel(ctx), audit.Entry{
+			MemberID: member, DeviceID: device, Action: "integration.connect", Target: integrationID,
+			Detail: map[string]string{"scope": string(integration.ScopeMember)},
+		})
+	}
+	if err != nil {
+		s.cfg.Logger.Error("a sign-in was not written to the audit log", "integration", integrationID, "error", err)
+	}
 }
 
 // integrationID is the id of the manifest that names this service's adapter.
