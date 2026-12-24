@@ -748,7 +748,7 @@ func TestF19_AStoppedEntryFreesTheSlot(t *testing.T) {
 				return nil, told
 			}
 		}},
-		{"a step fails", StateNeedsAttention, reasonStepFailed, true,func(h *workerRig, first string) {
+		{"a step fails", StateNeedsAttention, reasonStepFailed, true, func(h *workerRig, first string) {
 			h.s.steps.finish = func(_ context.Context, l Landing) (step, error) {
 				if l.SessionID != first {
 					return next, nil
