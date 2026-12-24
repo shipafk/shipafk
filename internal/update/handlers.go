@@ -49,7 +49,7 @@ type Control struct {
 	// written does not start. Nil records nothing: the audit switch is off.
 	Audit audit.Recorder
 
-	mu       sync.Mutex
+	mu        sync.Mutex
 	loaded    bool      // State has been read into last, available and notified
 	last      time.Time // when the daily check last asked the release host
 	available string    // newer version found by the daily check, "" when none
