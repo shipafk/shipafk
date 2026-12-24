@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/shipafk/shipafk/internal/brand"
 )
 
 // MaxRelays bounds the relay list (RELAY-MULTI): the daemon keeps one control socket per
@@ -13,6 +15,26 @@ import (
 const MaxRelays = 8
 
 var errRelayType = errors.New("relay_url must be a string or a list of strings")
+
+// DefaultRelays returns the relays used when none is configured, in the order the app tries
+// them; the caller owns the slice.
+func DefaultRelays() []string { return []string{brand.DefaultRelayURL, brand.SecondRelayURL} }
+
+// SetRelays replaces the whole relay list with urls, the first occurrence of each kept and
+// at most MaxRelays of them. None means no relay.
+func (c *Config) SetRelays(urls ...string) {
+	var uniq []string
+	for _, u := range urls {
+		if !slices.Contains(uniq, u) {
+			uniq = append(uniq, u)
+		}
+	}
+	c.RelayURL, c.MoreRelays = "", [MaxRelays - 1]string{}
+	if len(uniq) > 0 {
+		c.RelayURL = uniq[0]
+		copy(c.MoreRelays[:], uniq[1:])
+	}
+}
 
 // Relays returns the relay URLs in the order the app tries them: relay_url as one string or
 // as a list, the first occurrence of each URL kept. Empty means no relay.
@@ -47,7 +69,7 @@ func (c *Config) UnmarshalJSON(b []byte) error {
 	}
 	var one string
 	if json.Unmarshal(aux.RelayURL, &one) == nil {
-		c.RelayURL, c.MoreRelays = one, [MaxRelays - 1]string{}
+		c.SetRelays(one)
 		return nil
 	}
 	var list []string
@@ -63,11 +85,7 @@ func (c *Config) UnmarshalJSON(b []byte) error {
 	if len(uniq) > MaxRelays {
 		return fmt.Errorf("relay_url lists %d relays, at most %d", len(uniq), MaxRelays)
 	}
-	c.RelayURL, c.MoreRelays = "", [MaxRelays - 1]string{}
-	if len(uniq) > 0 {
-		c.RelayURL = uniq[0]
-		copy(c.MoreRelays[:], uniq[1:])
-	}
+	c.SetRelays(uniq...)
 	return nil
 }
 

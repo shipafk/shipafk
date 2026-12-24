@@ -113,10 +113,59 @@ func TestF05_A1_installCreatesKeysConfigDirsAndRegistersService(t *testing.T) {
 			t.Fatalf("config.json: %v", err)
 		}
 		want := config.Default(r.home)
-		want.WorkspaceRoot, want.RelayURL = ws, "wss://relay.flag.invalid"
+		want.WorkspaceRoot = ws
+		want.SetRelays("wss://relay.flag.invalid")
 		if cfg != want {
 			t.Errorf("config.json = %+v, want %+v", cfg, want)
 		}
+	})
+}
+
+// --relay replaces the whole list, so no default relay stays beside the one given.
+func TestF05_A1_installRelayFlagLeavesExactlyOneRelay(t *testing.T) {
+	const flagRelay = "wss://relay.flag.invalid"
+	wantOnly := func(t *testing.T, r *rig) {
+		t.Helper()
+		cfg, err := config.Load(r.layout.Config)
+		if err != nil {
+			t.Fatalf("config.json: %v", err)
+		}
+		if got, want := cfg.Relays(), []string{flagRelay}; !slices.Equal(got, want) {
+			t.Errorf("relays = %q, want only %q", got, want)
+		}
+		if body := readFile(t, r.layout.Config); strings.Contains(body, brand.DefaultRelayURL) || strings.Contains(body, brand.SecondRelayURL) {
+			t.Errorf("config.json still names a default relay:\n%s", body)
+		}
+	}
+
+	t.Run("first install", func(t *testing.T) {
+		r := newRig(t)
+		r.mustInstall(install.Options{Relay: flagRelay})
+		wantOnly(t, r)
+	})
+
+	t.Run("later install over the defaults", func(t *testing.T) {
+		r := newRig(t)
+		r.mustInstall(install.Options{})
+		r.mustInstall(install.Options{Relay: flagRelay})
+		wantOnly(t, r)
+	})
+
+	t.Run("later install over a list, then one without the flag", func(t *testing.T) {
+		r := newRig(t)
+		r.mustInstall(install.Options{})
+		cfg, err := config.Load(r.layout.Config)
+		if err != nil {
+			t.Fatalf("config.json: %v", err)
+		}
+		cfg.SetRelays("wss://one.example.invalid", "wss://two.example.invalid", "wss://three.example.invalid")
+		if err := config.Save(r.layout.Config, cfg); err != nil {
+			t.Fatal(err)
+		}
+		r.mustInstall(install.Options{Relay: flagRelay})
+		wantOnly(t, r)
+		r.mustInstall(install.Options{})
+		wantOnly(t, r)
 	})
 }
 

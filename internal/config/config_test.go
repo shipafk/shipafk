@@ -55,7 +55,7 @@ func rawKeys(t *testing.T, path string) map[string]any {
 	return m
 }
 
-// CONFIG-KEYS: workspace root ~/workspaces, relay wss://relay.<domain> (the brand default),
+// CONFIG-KEYS: workspace root ~/workspaces, the two brand relays in order,
 // update check on, hosted off.
 func TestF05_B_configDefaultsFromConfigKeys(t *testing.T) {
 	home := filepath.Join(string(filepath.Separator), "home", "u")
@@ -63,8 +63,8 @@ func TestF05_B_configDefaultsFromConfigKeys(t *testing.T) {
 	if want := filepath.Join(home, "workspaces"); got.WorkspaceRoot != want {
 		t.Errorf("WorkspaceRoot = %q, want %q", got.WorkspaceRoot, want)
 	}
-	if got.RelayURL != brand.DefaultRelayURL {
-		t.Errorf("RelayURL = %q, want brand.DefaultRelayURL %q", got.RelayURL, brand.DefaultRelayURL)
+	if want := []string{brand.DefaultRelayURL, brand.SecondRelayURL}; !reflect.DeepEqual(got.Relays(), want) {
+		t.Errorf("Relays() = %q, want the brand relays %q", got.Relays(), want)
 	}
 	if !got.UpdateCheck {
 		t.Error("UpdateCheck default is false, want true")
@@ -78,7 +78,7 @@ func TestF05_B_configSaveLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	want := config.Default(t.TempDir())
 	want.WorkspaceRoot = filepath.Join(t.TempDir(), "ws")
-	want.RelayURL = "wss://relay.example.invalid/custom"
+	want.SetRelays("wss://relay.example.invalid/custom")
 	want.UpdateCheck = false
 	want.Hosted = true
 	if err := config.Save(path, want); err != nil {

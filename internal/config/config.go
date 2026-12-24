@@ -12,8 +12,6 @@ import (
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/shipafk/shipafk/internal/brand"
 )
 
 // Config is config.json v1: a closed key set (CONFIG-KEYS). Default holds the values a
@@ -122,12 +120,13 @@ func (c Config) Validate() error {
 
 // Default returns the v1 defaults for the user whose home directory is home.
 func Default(home string) Config {
-	return Config{
+	c := Config{
 		WorkspaceRoot:   filepath.Join(home, "workspaces"),
-		RelayURL:        brand.DefaultRelayURL,
 		UpdateCheck:     true,
 		BehindProxyPort: DefaultBehindProxyPort,
 	}
+	c.SetRelays(DefaultRelays()...)
+	return c
 }
 
 // Load reads path strictly: an unknown key, invalid JSON or a wrong type is an error;

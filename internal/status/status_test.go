@@ -687,7 +687,7 @@ func TestF05_A1_statusOverCtlPrintsVersionOsArchShortIdNameLinkDevices(t *testin
 	}
 	db.Close()
 	cfg := config.Default(t.TempDir())
-	cfg.RelayURL = "wss://relay.test.invalid"
+	cfg.SetRelays("wss://relay.test.invalid")
 	if err := config.Save(l.Config, cfg); err != nil {
 		t.Fatal(err)
 	}

@@ -56,11 +56,27 @@ func TestF03_A3_relayURLDefaultAndEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load {}: %v", err)
 	}
-	if got, want := c.Relays(), []string{brand.DefaultRelayURL}; !slices.Equal(got, want) {
-		t.Errorf("missing relay_url: Relays() = %q, want the brand default %q", got, want)
+	both := []string{brand.DefaultRelayURL, brand.SecondRelayURL}
+	if got := c.Relays(); !slices.Equal(got, both) {
+		t.Errorf("missing relay_url: Relays() = %q, want the brand relays %q", got, both)
 	}
-	if got := config.Default(t.TempDir()).Relays(); !slices.Equal(got, []string{brand.DefaultRelayURL}) {
-		t.Errorf("Default().Relays() = %q, want [brand default]", got)
+	if got := config.Default(t.TempDir()).Relays(); !slices.Equal(got, both) {
+		t.Errorf("Default().Relays() = %q, want %q", got, both)
+	}
+	c, err = config.Load(writeRelayConfig(t, nil))
+	if err != nil {
+		t.Fatalf("Load relay_url null: %v", err)
+	}
+	if got := c.Relays(); !slices.Equal(got, both) {
+		t.Errorf("null relay_url: Relays() = %q, want %q", got, both)
+	}
+	// One string means exactly that relay, the default one included.
+	c, err = config.Load(writeRelayConfig(t, brand.DefaultRelayURL))
+	if err != nil {
+		t.Fatalf("Load one relay_url: %v", err)
+	}
+	if got, want := c.Relays(), []string{brand.DefaultRelayURL}; !slices.Equal(got, want) {
+		t.Errorf("one relay_url string: Relays() = %q, want %q", got, want)
 	}
 	for _, empty := range []any{"", []string{}} {
 		c, err := config.Load(writeRelayConfig(t, empty))
@@ -70,6 +86,43 @@ func TestF03_A3_relayURLDefaultAndEmpty(t *testing.T) {
 		if got := c.Relays(); len(got) != 0 {
 			t.Errorf("relay_url %#v: Relays() = %q, want none (no relay)", empty, got)
 		}
+	}
+}
+
+func TestF03_A3_defaultRelaysAreANewSliceEachTime(t *testing.T) {
+	want := []string{brand.DefaultRelayURL, brand.SecondRelayURL}
+	first := config.DefaultRelays()
+	if !slices.Equal(first, want) {
+		t.Fatalf("DefaultRelays() = %q, want %q", first, want)
+	}
+	first[0] = "wss://changed.example.invalid"
+	if got := config.DefaultRelays(); !slices.Equal(got, want) {
+		t.Errorf("DefaultRelays() after a caller changed its slice = %q, want %q", got, want)
+	}
+}
+
+func TestF03_A3_setRelaysReplacesTheWholeList(t *testing.T) {
+	n := relayN(3)
+	c := config.Default(t.TempDir())
+	c.SetRelays(n...)
+	if got := c.Relays(); !slices.Equal(got, n) {
+		t.Fatalf("Relays() = %q, want %q", got, n)
+	}
+	c.SetRelays(n[2])
+	if got := c.Relays(); !slices.Equal(got, n[2:]) {
+		t.Errorf("after one relay: Relays() = %q, want %q", got, n[2:])
+	}
+	one := config.Default(t.TempDir())
+	one.SetRelays(n[2])
+	other := config.Default(t.TempDir())
+	other.WorkspaceRoot = one.WorkspaceRoot
+	other.SetRelays(n[2], n[2])
+	if one != other {
+		t.Errorf("a repeated relay is not collapsed: %+v and %+v", one, other)
+	}
+	c.SetRelays()
+	if got := c.Relays(); len(got) != 0 || c.RelayURL != "" {
+		t.Errorf("after no relay: Relays() = %q, RelayURL %q; want none", got, c.RelayURL)
 	}
 }
 

@@ -461,12 +461,12 @@ func TestF01_C1_brandConstantsAreDerivedFromProductJSON(t *testing.T) {
 }
 
 // The 13 constants S03 added (OS service names, pipes, default endpoints, release URLs, relay
-// allowance) are present, non-empty and follow product.json: the committed file, then a copy with
+// allowance) and the second default relay are present, non-empty and follow product.json: the committed file, then a copy with
 // a domain, hosts, org and allowance changed, regenerated.
 func TestF01_C1_coreNameAndEndpointConstantsFollowProductJSON(t *testing.T) {
 	added := []string{
 		"SystemdUnit", "LaunchAgentLabel", "ScheduledTaskName", "WindowsServiceName", "CtlPipe", "HookPipe",
-		"KeychainLabel", "DefaultRelayURL", "PushGatewayURL", "ReleaseAPIURL", "ReleaseDownloadURL",
+		"KeychainLabel", "DefaultRelayURL", "SecondRelayURL", "PushGatewayURL", "ReleaseAPIURL", "ReleaseDownloadURL",
 		"SelfHostRelayFreeGBMonth", "SelfHostRelayThrottleKbps",
 	}
 	check := func(dir string) {
@@ -496,6 +496,7 @@ func TestF01_C1_coreNameAndEndpointConstantsFollowProductJSON(t *testing.T) {
 	_, got := parseBrand(t, dir)
 	for k, want := range map[string]string{
 		"DefaultRelayURL": "wss://rly.example.test", "PushGatewayURL": "https://psh.example.test",
+		"SecondRelayURL": "wss://rly2.example.test",
 		"SelfHostRelayFreeGBMonth": "7", "SelfHostRelayThrottleKbps": "128",
 	} {
 		if got[k] != want {

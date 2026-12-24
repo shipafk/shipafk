@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -176,7 +177,7 @@ func newFx(t *testing.T, goos string) *fx {
 	}
 	must(os.WriteFile(f.masterFile(), f.key, 0o600))
 	cfg := config.Default(home)
-	cfg.RelayURL = "wss://relay.test.invalid"
+	cfg.SetRelays("wss://relay.test.invalid")
 	must(config.Save(f.l.Config, cfg))
 	db, err := store.Open(f.l.DB)
 	must(err)
@@ -567,10 +568,10 @@ func TestF05_doctor_macOSKeychainUnavailableNamesTheKeychainAndHowToUnlockIt(t *
 
 // ---- F-05 behavior: relay reachability and clock ----
 
-func writeRelay(t *testing.T, f *fx, relay string) {
+func writeRelay(t *testing.T, f *fx, relays ...string) {
 	t.Helper()
 	cfg := config.Default(f.home)
-	cfg.RelayURL = relay
+	cfg.SetRelays(relays...)
 	if err := config.Save(f.l.Config, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -596,13 +597,138 @@ func TestF05_doctor_relayHealthzDerivedFromTheRelayURL(t *testing.T) {
 	}
 }
 
-func TestF05_doctor_relayDefaultsToTheBrandRelayWhenConfigIsAbsent(t *testing.T) {
+func TestF05_doctor_relayDefaultsToBothBrandRelaysWhenConfigIsAbsent(t *testing.T) {
 	f := newFx(t, "linux")
 	os.Remove(f.l.Config)
 	f.item(doctor.CheckRelay)
-	want := "https://" + strings.TrimPrefix(brand.DefaultRelayURL, "wss://") + "/healthz"
-	if urls := f.get.fetched(); len(urls) == 0 || urls[0] != want {
-		t.Errorf("fetched %v, want %s from the brand default relay", urls, want)
+	want := []string{
+		"https://" + relayHost(brand.DefaultRelayURL) + "/healthz",
+		"https://" + relayHost(brand.SecondRelayURL) + "/healthz",
+	}
+	urls := f.get.fetched()
+	slices.Sort(urls) // asked side by side, in no order
+	slices.Sort(want)
+	if !slices.Equal(urls, want) {
+		t.Errorf("fetched %v, want %v from the brand default relays", urls, want)
+	}
+}
+
+func relayHost(relay string) string { return strings.TrimPrefix(relay, "wss://") }
+
+// healthz answers for the hosts in up, with a clock that is skew off, and fails for all others.
+func healthz(skew time.Duration, up ...string) func(context.Context, string) (*http.Response, error) {
+	return func(ctx context.Context, raw string) (*http.Response, error) {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(up, u.Host) {
+			return nil, errors.New("connection refused")
+		}
+		return (&fakeGet{status: 200, skew: skew}).do(ctx, raw)
+	}
+}
+
+func TestF05_doctor_relayAllSomeOrNoneAnswer(t *testing.T) {
+	first, second := relayHost(brand.DefaultRelayURL), relayHost(brand.SecondRelayURL)
+	cases := []struct {
+		name          string
+		up            []string
+		want          doctor.Level
+		named, absent []string
+	}{
+		{"all", []string{first, second}, doctor.OK, []string{first, second}, nil},
+		{"only the first", []string{first}, doctor.Warn, []string{second}, []string{first}},
+		{"only the second", []string{second}, doctor.Warn, []string{first}, []string{second}},
+		{"none", nil, doctor.Fail, []string{first, second}, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFx(t, "linux")
+			os.Remove(f.l.Config)
+			f.env.Get = healthz(0, tc.up...)
+			it := f.item(doctor.CheckRelay)
+			wantLevel(t, it, tc.want)
+			for _, host := range tc.named {
+				if !strings.Contains(it.Detail, host) {
+					t.Errorf("detail %q must name %s", it.Detail, host)
+				}
+			}
+			for _, host := range tc.absent {
+				if strings.Contains(it.Detail, host) {
+					t.Errorf("detail %q must name only the relays that do not answer, not %s", it.Detail, host)
+				}
+			}
+		})
+	}
+}
+
+func TestF05_doctor_relayThatIsUnhealthyOrUnusableBesideAHealthyOneWarns(t *testing.T) {
+	f := newFx(t, "linux")
+	writeRelay(t, f, "wss://up.test.invalid", "wss://sick.test.invalid")
+	f.env.Get = func(ctx context.Context, raw string) (*http.Response, error) {
+		status := 200
+		if strings.Contains(raw, "sick.") {
+			status = 503
+		}
+		return (&fakeGet{status: status}).do(ctx, raw)
+	}
+	it := f.item(doctor.CheckRelay)
+	wantLevel(t, it, doctor.Warn)
+	if !strings.Contains(it.Detail, "sick.test.invalid") || !strings.Contains(it.Detail, "503") || strings.Contains(it.Detail, "up.test.invalid") {
+		t.Errorf("detail %q must name only the unhealthy relay and its answer", it.Detail)
+	}
+
+	f = newFx(t, "linux")
+	hidden := f.sec.New(t, "relay token")
+	writeRelay(t, f, "wss://up.test.invalid", "no-scheme?token="+hidden)
+	it = f.item(doctor.CheckRelay) // item() asserts no secret is in any line
+	wantLevel(t, it, doctor.Warn)
+	if !strings.Contains(it.Detail, "entry 2") {
+		t.Errorf("detail %q must say which entry is not usable", it.Detail)
+	}
+}
+
+func TestF05_doctor_clockUsesTheAnswerThatHasADate(t *testing.T) {
+	f := newFx(t, "linux")
+	os.Remove(f.l.Config)
+	f.env.Get = healthz(time.Hour, relayHost(brand.SecondRelayURL))
+	wantLevel(t, f.item(doctor.CheckClock), doctor.Fail)
+
+	f.env.Get = healthz(0)
+	wantLevel(t, f.item(doctor.CheckClock), doctor.Warn) // no answer, no time
+}
+
+// Relays that never answer are waited for side by side: two of them take the 10 seconds of
+// one. This test takes those 10 seconds.
+func TestF05_doctor_relaysThatNeverAnswerAreWaitedForSideBySide(t *testing.T) {
+	f := newFx(t, "linux")
+	os.Remove(f.l.Config)
+	var mu sync.Mutex
+	var limits []time.Duration
+	f.env.Get = func(ctx context.Context, _ string) (*http.Response, error) {
+		if end, ok := ctx.Deadline(); ok {
+			mu.Lock()
+			limits = append(limits, time.Until(end))
+			mu.Unlock()
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	started := time.Now()
+	it := f.item(doctor.CheckRelay)
+	took := time.Since(started)
+	wantLevel(t, it, doctor.Fail)
+	if took >= 18*time.Second {
+		t.Errorf("two relays that never answer took %v, want about 10s", took)
+	}
+	if len(limits) != 2 {
+		t.Fatalf("%d requests with a time limit, want 2", len(limits))
+	}
+	for _, d := range limits {
+		if d <= 8*time.Second || d > 10*time.Second {
+			t.Errorf("request limit %v, want 10s for each relay", d)
+		}
 	}
 }
 

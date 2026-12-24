@@ -8,7 +8,6 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/feature"
@@ -82,7 +81,7 @@ func initStatus(d *Deps) error {
 		rep := status.Report{
 			Version: version.Version, OS: runtime.GOOS, Arch: runtime.GOARCH,
 			Server: identity.Fingerprint(srv.ID()), Name: serverName(db),
-			Relay: brand.DefaultRelayURL, Online: reg.OnlineDevices(),
+			Relay: config.DefaultRelays()[0], Online: reg.OnlineDevices(),
 		}
 		if cfg, err := config.Load(d.Layout.Config); err == nil {
 			rep.Relay = cfg.RelayURL

@@ -379,8 +379,8 @@ func configCheck(env Env) Result {
 		"correct " + path + ": it must be one JSON object that uses only the keys the daemon knows"}
 }
 
-// relayProbe asks the relay for /healthz once; the relay check judges the answer and the
-// clock check reads the Date header of the same answer.
+// relayProbe asks every relay for /healthz once, side by side; the relay check judges the
+// answers and the clock check reads the Date header of one of them.
 type relayProbe struct {
 	env  Env
 	once sync.Once
@@ -398,43 +398,103 @@ func (p *relayProbe) relay(ctx context.Context) Result {
 func (p *relayProbe) probe(ctx context.Context) Result {
 	env := p.env
 	configPath := env.Layout.Config
-	raw := brand.DefaultRelayURL
+	base := filepath.Base(configPath)
+	relays := config.DefaultRelays()
 	cfg, err := config.Load(configPath)
 	switch {
 	case err == nil:
-		raw = cfg.RelayURL
-	case errors.Is(err, fs.ErrNotExist): // the default relay applies
+		relays = cfg.Relays()
+	case errors.Is(err, fs.ErrNotExist): // the default relays apply
 	default:
-		return Result{Warn, "not checked: " + filepath.Base(configPath) + " does not parse (see the config check)", ""}
+		return Result{Warn, "not checked: " + base + " does not parse (see the config check)", ""}
 	}
-	if raw == "" {
-		return Result{Warn, "no relay_url is set in " + filepath.Base(configPath) + "; nothing to check", ""}
+	if len(relays) == 0 {
+		return Result{Warn, "no relay_url is set in " + base + "; nothing to check", ""}
 	}
+
+	answers := make([]relayAnswer, len(relays))
+	var wg sync.WaitGroup
+	for i, raw := range relays {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			answers[i] = askRelay(ctx, env, raw)
+		}()
+	}
+	wg.Wait()
+
+	var answering, problems []string
+	usable := false
+	for i, a := range answers {
+		if p.date.IsZero() {
+			p.date = a.date // the first of the list that has one
+		}
+		switch {
+		case a.host == "":
+			name := "relay_url in " + base
+			if len(relays) > 1 {
+				name = fmt.Sprintf("entry %d of %s", i+1, name)
+			}
+			problems = append(problems, name+" is not a usable address")
+			continue
+		case a.problem == "":
+			answering = append(answering, a.host)
+		default:
+			problems = append(problems, a.problem)
+		}
+		usable = true
+	}
+
+	fix := "check this machine's network connection, then that relay_url in " + configPath + " names a running relay"
+	switch {
+	case len(problems) == 0:
+		verb := "answers"
+		if len(answering) > 1 {
+			verb = "answer"
+		}
+		return Result{OK, strings.Join(answering, ", ") + " " + verb + " /healthz", ""}
+	case len(answering) > 0:
+		return Result{Warn, strings.Join(problems, "; "), fix}
+	case !usable:
+		fix = "set relay_url in " + configPath + " to a wss:// address"
+	}
+	return Result{Fail, strings.Join(problems, "; "), fix}
+}
+
+// relayAnswer is what one relay said to /healthz.
+type relayAnswer struct {
+	host    string    // host and port only; empty when the address is not usable
+	problem string    // why it does not count as answering; empty when it does
+	date    time.Time // of the Date header; zero without one
+}
+
+// askRelay asks the relay at raw for /healthz and waits at most 10 seconds.
+func askRelay(ctx context.Context, env Env, raw string) relayAnswer {
 	u, err := url.Parse(raw)
 	if err != nil { // the error text would quote the address, so it is dropped
 		u = &url.URL{}
 	}
 	scheme := map[string]string{"wss": "https", "https": "https", "ws": "http", "http": "http"}[strings.ToLower(u.Scheme)]
 	if u.Hostname() == "" || scheme == "" {
-		return Result{Fail, "relay_url in " + filepath.Base(configPath) + " is not a usable address",
-			"set relay_url in " + configPath + " to a wss:// address"}
+		return relayAnswer{}
 	}
-	fix := "check this machine's network connection, then that relay_url in " + configPath + " names a running relay"
+	a := relayAnswer{host: u.Host}
 	health := url.URL{Scheme: scheme, Host: u.Host, Path: "/healthz"} // host only: no userinfo, path or query
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	resp, err := env.Get(ctx, health.String())
 	if err != nil {
-		return Result{Fail, fmt.Sprintf("%s is not reachable: %v", u.Host, err), fix}
+		a.problem = fmt.Sprintf("%s is not reachable: %v", u.Host, err)
+		return a
 	}
 	defer resp.Body.Close()
 	if t, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
-		p.date = t
+		a.date = t
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return Result{Fail, fmt.Sprintf("%s answered %d to /healthz", u.Host, resp.StatusCode), fix}
+		a.problem = fmt.Sprintf("%s answered %d to /healthz", u.Host, resp.StatusCode)
 	}
-	return Result{OK, u.Host + " answers /healthz", ""}
+	return a
 }
 
 func (p *relayProbe) clock(ctx context.Context) Result {

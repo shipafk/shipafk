@@ -1,6 +1,7 @@
 package install_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,8 +144,8 @@ func TestF04_A1_noDirectFlagKeepsProxySettings(t *testing.T) {
 	r.mustInstall(install.Options{WorkspaceRoot: other, Relay: "wss://relay.example.invalid"})
 	wantDirect(t, r, directKeys{Domain: swDomain, Proxy: true, Port: 9443})
 	got := loadedConfig(t, r)
-	if got.WorkspaceRoot != other || got.RelayURL != "wss://relay.example.invalid" {
-		t.Errorf("non-direct flags were not applied: workspace_root %q relay_url %q", got.WorkspaceRoot, got.RelayURL)
+	if got.WorkspaceRoot != other || !slices.Equal(got.Relays(), []string{"wss://relay.example.invalid"}) {
+		t.Errorf("non-direct flags were not applied: workspace_root %q relay_url %q", got.WorkspaceRoot, got.Relays())
 	}
 	if got.UpdateCheck != before.UpdateCheck || got.Hosted != before.Hosted {
 		t.Errorf("update_check/hosted changed by a reinstall without them: %+v -> %+v", before, got)

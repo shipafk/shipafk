@@ -43,7 +43,9 @@ func TestF05_edge_uninstallRefusesWorkspaceRootInsideDataDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, "app", "main.go"), []byte("package main"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := config.Save(r.layout.Config, config.Config{WorkspaceRoot: ws, RelayURL: config.Default(r.home).RelayURL, UpdateCheck: true}); err != nil {
+	cfg := config.Config{WorkspaceRoot: ws, UpdateCheck: true}
+	cfg.SetRelays(config.DefaultRelays()[0])
+	if err := config.Save(r.layout.Config, cfg); err != nil {
 		t.Fatal(err)
 	}
 	bin, data := binBodies(t, r), snapshot(t, r.layout.Data)
