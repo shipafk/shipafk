@@ -601,6 +601,123 @@ func TestF23_resumeDoesNothingWithTheSwitchOff(t *testing.T) {
 	}
 }
 
+const otherMember = "member-2"
+
+type otherCaller struct{ testCaller }
+
+func (otherCaller) MemberID() string { return otherMember }
+
+func (r *rig) addOtherMember() {
+	r.t.Helper()
+	r.exec(`INSERT INTO members(id, display_name, role, created_at) VALUES (?, 'Two', 'member', 1)`, otherMember)
+}
+
+// stopMember runs StopMember and ends the process that it interrupts.
+func (r *rig) stopMember(memberID string, proc *terminal.FakeProcess) {
+	r.t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- r.svc.StopMember(context.Background(), memberID) }()
+	r.waitFor("the interrupt", func() bool { return bytes.Contains(proc.Input(), []byte{3}) })
+	proc.Exit(130)
+	select {
+	case err := <-done:
+		if err != nil {
+			r.t.Fatalf("StopMember: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		r.t.Fatal("StopMember did not return")
+	}
+}
+
+func TestF27_stopMemberStopsOnlyThatMembersServices(t *testing.T) {
+	r := newRig(t)
+	r.addOtherMember()
+	r.start("main")
+	if _, err := r.svc.Start(context.Background(), otherCaller{}, r.actions["dev"], testProject, testSession); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	r.waitFor("the launches to be watched", func() bool {
+		return r.view(r.main).watching && r.view(r.worktree).watching
+	})
+
+	r.stopMember(testMember, r.spawner.Proc(0))
+	if a, b := r.listed(r.main).State, r.listed(r.worktree).State; a != "stopped" || b != "running" {
+		t.Errorf("the member's is %q and the other's %q, want stopped and running", a, b)
+	}
+	if r.spawner.Proc(1).Exited() {
+		t.Error("the other member's process ended")
+	}
+}
+
+func TestF27_stopMemberLeavesAServiceThatAnotherMemberRestarted(t *testing.T) {
+	r := newRig(t)
+	r.addOtherMember()
+	r.start("main")
+	r.waitFor("the launch to be watched", func() bool { return r.view(r.main).watching })
+	first := r.spawner.Proc(0)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.svc.Restart(context.Background(), otherCaller{}, r.actions["dev"], testProject, "main")
+		done <- err
+	}()
+	r.waitFor("the interrupt", func() bool { return bytes.Contains(first.Input(), []byte{3}) })
+	first.Exit(130)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Restart: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Restart did not return")
+	}
+
+	if err := r.svc.StopMember(context.Background(), testMember); err != nil {
+		t.Fatalf("StopMember: %v", err)
+	}
+	if got := r.listed(r.main).State; got != "running" || r.spawner.Proc(1).Exited() {
+		t.Errorf("state %q, want the other member's service running", got)
+	}
+}
+
+func TestF27_resumeLeavesARemovedMembersServiceForStopMember(t *testing.T) {
+	r := newRig(t)
+	r.start("main")
+	_ = r.svc.Close()
+	_ = r.terms.Shutdown(context.Background())
+	r.exec(`UPDATE members SET removed_at = 1 WHERE id = ?`, testMember)
+
+	r.boot(true)
+	if err := r.svc.Resume(context.Background()); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if n := r.spawner.Count(); n != 0 {
+		t.Fatalf("%d processes of a removed member were started", n)
+	}
+	if got := r.listed(r.main).State; got != "running" {
+		t.Errorf("state %q after Resume, want running, not crashed", got)
+	}
+	if err := r.svc.StopMember(context.Background(), testMember); err != nil {
+		t.Fatalf("StopMember: %v", err)
+	}
+	if got := r.listed(r.main).State; got != "stopped" {
+		t.Errorf("state %q after StopMember, want stopped", got)
+	}
+}
+
+func TestF27_stopMemberDoesNothingWithTheSwitchOff(t *testing.T) {
+	r := newRig(t)
+	r.start("main")
+	_ = r.svc.Close()
+	_ = r.terms.Shutdown(context.Background())
+	r.boot(false)
+	if err := r.svc.StopMember(context.Background(), testMember); err != nil {
+		t.Fatalf("StopMember: %v", err)
+	}
+	if got := r.listed(r.main).State; got != "running" {
+		t.Errorf("state %q with the switch off, want it unchanged", got)
+	}
+}
+
 func TestF23_argumentsStayApart(t *testing.T) {
 	cases := []struct {
 		goos, shell, want string

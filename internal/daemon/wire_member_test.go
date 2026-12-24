@@ -26,6 +26,8 @@ import (
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/invite"
+	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/terminal"
 	"github.com/shipafk/shipafk/internal/testkit"
 	"github.com/shipafk/shipafk/internal/transport/client"
 	"github.com/shipafk/shipafk/internal/transport/noise"
@@ -634,6 +636,133 @@ func TestF06_B_limits25MembersAnd10ActiveDevicesResourceExhausted(t *testing.T) 
 			t.Errorf("%d active devices, want 10", n)
 		}
 	})
+}
+
+// removalsModule is the module wire_member.go registers to finish pending removals.
+func removalsModule(t *testing.T) daemon.Module {
+	t.Helper()
+	i := slices.IndexFunc(daemon.Registered(), func(m daemon.Module) bool { return m.Name == "member-removals" })
+	if i < 0 {
+		t.Fatal("the member-removals module is not registered")
+	}
+	return daemon.Registered()[i]
+}
+
+// startRemoval is startPairing with the given config.json and more modules.
+func startRemoval(t *testing.T, config string, more ...daemon.Module) *pairRig {
+	t.Helper()
+	useMasterKey(t, newMasterKey(t))
+	l := coreLayout(t.TempDir())
+	if err := os.WriteFile(l.Config, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &coreRun{t: t, l: l, served: make(chan error, 64)}
+	mods := append([]daemon.Module{coreModule(t), auditModule(t), memberModule(t), r.listener()}, more...)
+	stop := startDaemon(t, coreOpts(l), mods)
+	t.Cleanup(func() { _ = stop() })
+	r.stop = stop
+	return &pairRig{
+		coreRun: r,
+		invites: invite.New(invite.Config{DB: r.db, Clock: clock.Real{}}),
+		ids:     id.NewGenerator(time.Now),
+		secrets: testkit.NewSecrets(),
+	}
+}
+
+func TestF27_removalClosesTheMembersShellAndActionOnly(t *testing.T) {
+	// The terminal manager of the daemon, over processes that are not real.
+	spawner := terminal.NewFakeSpawner()
+	var terms *terminal.Manager
+	fake := daemon.Module{Name: "terminal-fake", Order: daemon.OrderTerminal, Init: func(d *daemon.Deps) error {
+		db, ok := daemon.Lookup[*sql.DB](d)
+		if !ok {
+			return errors.New("no database")
+		}
+		m, err := terminal.New(terminal.Config{DB: db, Spawner: spawner})
+		if err != nil {
+			return err
+		}
+		d.OnStop(func() error { return m.Shutdown(context.Background()) })
+		terms = m
+		return daemon.Provide(d, m)
+	}}
+	r := startRemoval(t, `{"features":["teams"]}`, fake)
+	app, owner := r.pairOwner(t)
+	member := r.joinMember(t, "member", "Max", nil, owner.MemberID)
+
+	open := func(memberID string, kind terminal.Kind) string {
+		req := terminal.OpenRequest{Kind: kind, Cwd: t.TempDir(), Cols: 80, Rows: 24}
+		if kind != terminal.KindShell {
+			req.Argv = []string{"tool"}
+		}
+		info, err := terms.Open(context.Background(), terminal.Caller{MemberID: memberID, Role: rpc.RoleMember}, req)
+		if err != nil {
+			t.Fatalf("open a %s terminal: %v", kind, err)
+		}
+		return info.ID
+	}
+	open(member.res.MemberID, terminal.KindShell)  // process 0
+	open(member.res.MemberID, terminal.KindAction) // process 1
+	open(owner.MemberID, terminal.KindShell)       // process 2
+	open(owner.MemberID, terminal.KindAction)      // process 3
+
+	folder := filepath.Join(r.l.Data, "members", member.res.MemberID)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(app.c, "member.remove", map[string]any{"member_id": member.res.MemberID}); err != nil {
+		t.Fatalf("member.remove: %v (code %q)", err, callCode(err))
+	}
+	for i, want := range []bool{true, true, false, false} {
+		if got := spawner.Proc(i).Exited(); got != want {
+			t.Errorf("process %d ended: %v, want %v", i, got, want)
+		}
+	}
+	if n := r.count(t, `SELECT count(*) FROM terminals WHERE member_id = ? AND state = 'running'`, member.res.MemberID); n != 0 {
+		t.Errorf("%d terminals of the removed member still run", n)
+	}
+	if n := r.count(t, `SELECT count(*) FROM terminals WHERE member_id = ? AND state = 'running'`, owner.MemberID); n != 2 {
+		t.Errorf("%d terminals of the owner run, want 2", n)
+	}
+	if _, err := os.Stat(folder); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the member folder is still there: %v", err)
+	}
+	if n := r.count(t, `SELECT count(*) FROM meta WHERE key = ?`, "member_removal:"+member.res.MemberID); n != 0 {
+		t.Error("the removal is still pending")
+	}
+}
+
+func TestF27_pendingRemovalIsFinishedAtStartOnlyWithTeamsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		pending      int
+	}{
+		{"teams on", `{"features":["teams"]}`, 0},
+		{"teams off", `{}`, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const removed = "01J9ZX3K8Q4V7M2N5B6C1D0E8Z"
+			var folder string
+			// What a run that died after the mark left behind.
+			seed := daemon.Module{Name: "removal-seed", Order: daemon.OrderPush, Init: func(d *daemon.Deps) error {
+				db, ok := daemon.Lookup[*sql.DB](d)
+				if !ok {
+					return errors.New("no database")
+				}
+				_, err1 := db.Exec(`INSERT INTO members (id, display_name, role, created_at, removed_at) VALUES (?, 'Max', 'member', 1, 2)`, removed)
+				_, err2 := db.Exec(`INSERT INTO meta (key, value) VALUES (?, '')`, "member_removal:"+removed)
+				folder = filepath.Join(d.Layout.Data, "members", removed)
+				return errors.Join(err1, err2, os.MkdirAll(folder, 0o700))
+			}}
+			r := startRemoval(t, tc.config, seed, removalsModule(t))
+			if n := r.count(t, `SELECT count(*) FROM meta WHERE key = ?`, "member_removal:"+removed); n != tc.pending {
+				t.Errorf("%d pending removals, want %d", n, tc.pending)
+			}
+			if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) != (tc.pending == 0) {
+				t.Errorf("the member folder: %v", err)
+			}
+		})
+	}
 }
 
 // raceComplete runs pair.complete on every app at once and returns the errors.
