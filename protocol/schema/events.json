@@ -121,10 +121,11 @@
     "server.notice": {
       "type": "object",
       "properties": {
-        "notice": {"enum": ["update_available", "disk_low"]},
+        "notice": {"enum": ["update_available", "disk_low", "memory_low"]},
         "version": {"type": "string"},
         "disk_used": {"type": "integer"},
-        "disk_total": {"type": "integer"}
+        "disk_total": {"type": "integer"},
+        "ended": {"const": true}
       },
       "required": ["notice"],
       "additionalProperties": false,
@@ -137,8 +138,14 @@
         },
         {
           "type": "object",
-          "properties": {"notice": {"const": "disk_low"}, "disk_used": {"type": "integer"}, "disk_total": {"type": "integer"}},
+          "properties": {"notice": {"const": "disk_low"}, "disk_used": {"type": "integer"}, "disk_total": {"type": "integer"}, "ended": {"const": true}},
           "required": ["notice", "disk_used", "disk_total"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {"notice": {"const": "memory_low"}, "ended": {"const": true}},
+          "required": ["notice"],
           "additionalProperties": false
         }
       ]

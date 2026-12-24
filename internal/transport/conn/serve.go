@@ -110,8 +110,9 @@ func Promote(ctx context.Context, deviceID string) error {
 	}
 	s.principal = c
 	s.pmu.Unlock()
-	if s.reg != nil {
-		s.reg.closeIfRevoked(s, c) // revoked between pair.complete's commit and now
+	// closeIfRevoked: revoked between pair.complete's commit and now.
+	if s.reg != nil && !s.reg.closeIfRevoked(s, c) {
+		s.reg.connected(c.DeviceID())
 	}
 	return nil
 }
@@ -171,6 +172,9 @@ func serve(ctx context.Context, sock *Socket, link Link, cfg ServeConfig, reg *R
 		// Accepted before the device was revoked, registered after its connections closed.
 		if reg.closeIfRevoked(s, p) {
 			return errDeviceClosed
+		}
+		if c, ok := p.(rpc.Caller); ok { // a pairing connection is no Caller
+			reg.connected(c.DeviceID())
 		}
 	}
 	return s.run(ctx)

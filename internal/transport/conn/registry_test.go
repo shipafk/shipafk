@@ -521,6 +521,66 @@ func TestF06_B_registryCleanupOnEveryClosePath(t *testing.T) {
 	f.log.AssertNoSecrets(t)
 }
 
+// connects records the device ids OnConnect reports. The function reads Len, which would
+// deadlock if the registry called it under its lock.
+func (f *regFixture) connects() chan string {
+	ch := make(chan string, 16)
+	f.reg.OnConnect(func(id string) {
+		_ = f.reg.Len()
+		ch <- id
+	})
+	return ch
+}
+
+func noConnect(t *testing.T, ch chan string, what string) {
+	t.Helper()
+	select {
+	case id := <-ch:
+		t.Errorf("%s: OnConnect called for %q, want no call", what, id)
+	default:
+	}
+}
+
+// OnConnect runs for every connection of a paired device and for a promoted one, never
+// for a pairing connection.
+func TestF29_B_registryOnConnectForPairedAndPromotedNotPairing(t *testing.T) {
+	f := newRegFixture(t)
+	ch := f.connects()
+	owner := f.device(devD1, memM1, rpc.RoleOwner)
+	f.device(devNew, memM2, rpc.RoleOwner)
+	f.connect("o", "direct", owner)
+	if id := recv(t, ch, "OnConnect of a paired device"); id != devD1 {
+		t.Errorf("OnConnect got %q, want %q", id, devD1)
+	}
+	newKey := keypair(t)
+	f.sec.Add(t, "new device noise private key", string(newKey.Private))
+	p := f.handshake("p", "relay", noise.InitiatorConfig{Static: newKey, ServerStatic: f.server.Public, ServerID: f.serverID, PairToken: pairToken, App: app})
+	p.quiet("pairing connection") // answered, so the connection is past registration
+	noConnect(t, ch, "pairing connection")
+	p.mustCall("pair.complete", fmt.Sprintf(`{"device_name":"Phone","platform":"ios","sign_pubkey":%q,"proof_pubkey":%q,"display_name":"Ada"}`, spki(t), spki(t)))
+	if id := recv(t, ch, "OnConnect of the promoted connection"); id != devNew {
+		t.Errorf("OnConnect got %q, want %q", id, devNew)
+	}
+	noConnect(t, ch, "after the promotion")
+	f.log.AssertNoSecrets(t)
+}
+
+// A device revoked between pair.complete's commit and the promotion is closed and never
+// reported.
+func TestF29_B_registryOnConnectNeverForRevokedDevice(t *testing.T) {
+	f := newRegFixture(t)
+	ch := f.connects()
+	gone := f.device(devNew, memM2, rpc.RoleOwner)
+	gone.revoked.Store(true)
+	newKey := keypair(t)
+	f.sec.Add(t, "new device noise private key", string(newKey.Private))
+	p := f.handshake("p", "relay", noise.InitiatorConfig{Static: newKey, ServerStatic: f.server.Public, ServerID: f.serverID, PairToken: pairToken, App: app})
+	p.send(frame.Frame{Type: frame.TypeData, Channel: 0, Payload: fmt.Appendf(nil, `{"jsonrpc":"2.0","id":1,"method":"pair.complete","params":{"device_name":"Phone","platform":"ios","sign_pubkey":%q,"proof_pubkey":%q,"display_name":"Ada"}}`, spki(t), spki(t))})
+	f.served("p", 0, "revoked device closed at promotion")
+	noConnect(t, ch, "revoked device")
+	f.log.AssertNoSecrets(t)
+}
+
 // The link accessor answers each connection's own link, for server.status.
 func TestF06_B_linkTypeAccessorPerConnection(t *testing.T) {
 	if _, ok := conn.LinkOf(context.Background()); ok {

@@ -53,6 +53,37 @@ func TestF27_B_eventAudienceFilterNeverLeaksOtherProjects(t *testing.T) {
 	f.log.AssertNoSecrets(t)
 }
 
+// NotifyDevice reaches every connection of that one device and no other, and only when the
+// device is in the audience: a Member gets no admin notice.
+func TestF29_B_notifyDeviceOnlyThatDeviceWithinAudience(t *testing.T) {
+	f := newRegFixture(t)
+	owner := f.device(devD1, memM1, rpc.RoleOwner)
+	admin := f.device(devD2, memM2, rpc.RoleAdmin)
+	member := f.device(devD3, memM3, rpc.RoleMember, projP1)
+	o := f.connect("o", "direct", owner)
+	o2 := f.connect("o2", "relay", owner)
+	a := f.connect("a", "direct", admin)
+	m := f.connect("m", "direct", member)
+	f.waitLen(4, "four device connections")
+	p := f.handshake("pairing", "direct", newPairingConfig(f))
+	send := func(id, tag string) {
+		f.reg.NotifyDevice(f.ctx, id, "server.notice", map[string]any{"notice": "update_available", "version": tag},
+			rpc.Audience{Kind: rpc.AudienceAdmins})
+	}
+
+	send(devD1, "owner")
+	send(devD3, "member")
+	send("", "nobody")
+	send(devNew, "unknown")
+
+	o.expectEvents("owner", "server.notice:owner")
+	o2.expectEvents("owner second connection", "server.notice:owner")
+	for name, c := range map[string]*appConn{"owner": o, "owner second connection": o2, "admin": a, "member": m, "pairing": p} {
+		c.quiet(name)
+	}
+	f.log.AssertNoSecrets(t)
+}
+
 func newPairingConfig(f *regFixture) noise.InitiatorConfig {
 	k := keypair(f.t)
 	f.sec.Add(f.t, "pairing noise private key", string(k.Private))
