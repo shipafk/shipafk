@@ -19,9 +19,10 @@ A workspace stops after 15 minutes in which nothing needs it. It stays up while:
 
 - a device is connected;
 - a session is working, or has asked for an approval in the last 15 minutes;
-- an action is running, a landing is running or an upload is being received.
+- an action is running, a landing is running or an upload is being received;
+- a service marked `"keep_alive": true` in [the project file](project-file.md) is running in the main checkout, or waits to be restarted there.
 
-**A command you start in a shell terminal does not keep the workspace up, and neither does a service.** When you disconnect, they can be stopped. A session's background tasks keep it up for at most 4 hours. Scheduled prompts do not.
+**A command you start in a shell terminal does not keep the workspace up, and neither does a service unless it is marked.** When you disconnect, they can be stopped. A marked service that keeps crashing is restarted 5 times, then shows as Crashed and no longer counts. The mark has no effect on your own server. See [Actions and services](actions.md#keep-a-hosted-workspace-up). A session's background tasks keep it up for at most 4 hours. Scheduled prompts do not.
 
 Before it stops, the running sessions are parked. When you come back they show **Continue**.
 

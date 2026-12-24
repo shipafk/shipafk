@@ -38,6 +38,7 @@ type Resolved struct {
 	Port                     int
 	Protected                bool // the environment is protected
 	RequireCleanMain         bool
+	KeepAlive                bool     // a service that keeps a hosted server up
 	MinRole                  rpc.Role // of the environment; zero when it sets none
 }
 
@@ -85,7 +86,7 @@ func (s *Service) Catalogue(ctx context.Context, projectID string) ([]Resolved, 
 	for _, a := range settings.Actions {
 		r := Resolved{
 			ID: a.ID, Label: a.Label, Kind: a.Kind, Command: a.Command, Environment: a.Environment,
-			Shell: settings.Shell, Port: a.Port, RequireCleanMain: a.RequireCleanMain,
+			Shell: settings.Shell, Port: a.Port, RequireCleanMain: a.RequireCleanMain, KeepAlive: a.KeepAlive,
 		}
 		if e, ok := settings.Environments[a.Environment]; ok {
 			r.EnvFile, r.Protected, r.MinRole = e.EnvFile, e.Protected, e.MinRole

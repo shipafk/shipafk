@@ -19,11 +19,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
+	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/daemon"
+	"github.com/shipafk/shipafk/internal/env"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/hosted"
 	"github.com/shipafk/shipafk/internal/platform"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/store"
@@ -564,10 +568,88 @@ func TestF32_anOldApprovalDoesNotKeepTheDaemonUp(t *testing.T) {
 	s.exits(atFifteen)
 }
 
-// No service can be marked keep-alive yet, so a running one does not keep the server up.
+// The row of a service alone is no reason: only a marked service that is supervised is one.
 func TestF32_aRunningServiceAloneDoesNotKeepTheDaemonUp(t *testing.T) {
 	s := startServer(t, hostedConfig)
 	s.exec(`INSERT INTO services (id, project_id, action_id, workdir, state) VALUES ('v', ?, 'dev', '/p', 'running')`, projectID)
+	s.exits(atFifteen)
+}
+
+// serviceServer is a hosted daemon with the real action module, whose one project has the
+// service "dev" with mark as further fields. Its processes are fakes.
+func serviceServer(t *testing.T, mark string) (*server, *terminal.FakeSpawner) {
+	t.Helper()
+	spawner := terminal.NewFakeSpawner()
+	needs := daemon.Module{Name: "action-needs", Order: daemon.OrderEnv, Init: func(d *daemon.Deps) error {
+		db, _ := daemon.Lookup[*sql.DB](d)
+		terminals, err := terminal.New(terminal.Config{DB: db, Spawner: spawner})
+		if err != nil {
+			return err
+		}
+		d.OnStop(func() error { return terminals.Shutdown(context.Background()) })
+		return errors.Join(daemon.Provide(d, terminals), daemon.Provide(d, &env.Service{}),
+			daemon.Provide[audit.Recorder](d, audit.New(db, clock.Real{})), daemon.Provide(d, redact.New()))
+	}}
+	s := startServer(t, hostedConfig, registered(t, "gitops"), needs, registered(t, "action"))
+	dir := t.TempDir()
+	file := `{"actions":[{"id":"dev","kind":"service","command":"serve"` + mark + `}]}`
+	if err := os.WriteFile(filepath.Join(dir, brand.ProjectFile), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.exec(`UPDATE projects SET path = ?`, dir)
+	return s, spawner
+}
+
+// serviceCall calls a service.* method on "dev" in the main checkout and returns the answer.
+func (s *server) serviceCall(method string) []byte {
+	s.t.Helper()
+	router, ok := daemon.Lookup[*rpc.Router](s.deps)
+	if !ok {
+		s.t.Fatal("no router")
+	}
+	return router.Serve(context.Background(), admin{},
+		[]byte(`{"jsonrpc":"2.0","id":1,"method":"`+method+`","params":{"project_id":"`+projectID+
+			`","action_id":"dev","root":"main"}}`))
+}
+
+func TestF32_2_aMarkedServiceKeepsTheDaemonUpUntilItIsStopped(t *testing.T) {
+	s, spawner := serviceServer(t, `,"keep_alive":true`)
+	if out := s.serviceCall("service.start"); !bytes.Contains(out, []byte(`"state":"running"`)) {
+		t.Fatalf("service.start = %s", out)
+	}
+	waitChecks(t, s.deps, "a service marked keep-alive is running")
+	s.stays(2 * atFifteen)
+
+	proc := spawner.Proc(0)
+	answered := make(chan []byte, 1)
+	go func() { answered <- s.serviceCall("service.stop") }()
+	for deadline := time.Now().Add(wait); !bytes.Contains(proc.Input(), []byte{3}); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the service was not interrupted")
+		}
+	}
+	proc.Exit(130)
+	select {
+	case out := <-answered:
+		if !bytes.Contains(out, []byte(`"state":"stopped"`)) {
+			t.Fatalf("service.stop = %s", out)
+		}
+	case <-time.After(wait):
+		t.Fatal("service.stop did not return")
+	}
+	waitChecks(t, s.deps, "")
+	s.exits(atFifteen)
+}
+
+func TestF32_2_aServiceWithoutTheMarkDoesNotKeepTheDaemonUp(t *testing.T) {
+	s, spawner := serviceServer(t, "")
+	if out := s.serviceCall("service.start"); !bytes.Contains(out, []byte(`"state":"running"`)) {
+		t.Fatalf("service.start = %s", out)
+	}
+	if n := spawner.Count(); n != 1 {
+		t.Fatalf("%d processes, want 1", n)
+	}
+	waitChecks(t, s.deps, "")
 	s.exits(atFifteen)
 }
 
