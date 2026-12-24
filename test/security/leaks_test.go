@@ -520,7 +520,7 @@ func TestLeaks_oneLongScenarioLeavesNoSecretWhereItDoesNotBelong(t *testing.T) {
 			t.Fatalf("no approval (%t) or no push (%d requests)", err == nil, len(w.gw.Requests()))
 		}
 	}
-	done("approval.decide", map[string]any{"approval_id": approvalID, "decision": "deny", "message": "not now"}, false)
+	done("approval.decide", map[string]any{"approval_id": approvalID, "decision": "deny", "message": "not now", "stop": false}, false)
 	hook(map[string]any{"hook_event_name": "Stop", "last_assistant_message": "turn finished"})
 
 	// Output of an action, a service, a shell and a failing check.
