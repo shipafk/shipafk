@@ -509,6 +509,44 @@ func TestF02_B_keysCreatedOnFirstStartAndKeptOnSecond(t *testing.T) {
 	sec.AssertAbsent(t, "daemon log", logs)
 }
 
+// Every start leaves the id of the server's keys in meta.server_id, where the git identity of
+// a member without an email and the server scope of the integrations read it.
+func TestF02_B_serverIDIsStoredOnEveryStart(t *testing.T) {
+	useMasterKey(t, newMasterKey(t))
+	l := coreLayout(t.TempDir())
+	check := func(run *coreRun, when string) {
+		t.Helper()
+		var got string
+		if err := run.db.QueryRow(`SELECT value FROM meta WHERE key = 'server_id'`).Scan(&got); err != nil {
+			t.Fatalf("%s: meta.server_id: %v", when, err)
+		}
+		if got != run.srv.ID() {
+			t.Errorf("%s: meta.server_id = %q, want the identity's %q", when, got, run.srv.ID())
+		}
+	}
+
+	first := startCore(t, l)
+	check(first, "new database")
+	// A database of an earlier version has no such row.
+	first.exec(`DELETE FROM meta WHERE key = 'server_id'`)
+	if err := first.stop(); err != nil {
+		t.Fatalf("Run (first): %v", err)
+	}
+
+	second := startCore(t, l)
+	check(second, "database without the row")
+	second.exec(`UPDATE meta SET value = 'srv_other' WHERE key = 'server_id'`)
+	if err := second.stop(); err != nil {
+		t.Fatalf("Run (second): %v", err)
+	}
+
+	third := startCore(t, l)
+	check(third, "database with another id")
+	if err := third.stop(); err != nil {
+		t.Fatalf("Run (third): %v", err)
+	}
+}
+
 func TestF02_B_keysFailClosed(t *testing.T) {
 	t.Run("no master key provider", func(t *testing.T) {
 		platform.RegisterMasterKeyProvider(nil)
