@@ -161,6 +161,7 @@ var table = map[string]MethodInfo{
 	"integration.install":        {Name: "integration.install", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
 	"integration.list":           {Name: "integration.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeServer},
 	"landing.cancel":             {Name: "landing.cancel", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "landing_id"},
+	"landing.continue":           {Name: "landing.continue", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "landing_id"},
 	"landing.enqueue":            {Name: "landing.enqueue", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "session_id"},
 	"landing.list":               {Name: "landing.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"landing.resolution.approve": {Name: "landing.resolution.approve", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeSession, ScopeKey: "landing_id"},
