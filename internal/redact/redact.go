@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	mask     = "••••"
+	mask = "••••"
 	// minRunes is the length of the shortest value that is replaced.
 	minRunes = 8
 	// askEvery is how long the answer of a source is used before it is asked again.
@@ -44,7 +44,7 @@ type scope struct{ projectID, memberID string }
 
 // held is what is known for one scope.
 type held struct {
-	answers  map[string]*answer // by source name
+	answers map[string]*answer // by source name
 	// replacer replaces the values of all answers; it is nil when there are none. It stands
 	// until built is false again.
 	replacer *strings.Replacer
