@@ -98,6 +98,54 @@ func (hostPorts) taken(ctx context.Context, port int) bool {
 	return false
 }
 
+// Databases are the local databases of a project, as a service needs them.
+type Databases interface {
+	// Use keeps them awake until done is called.
+	Use(projectID string) (done func())
+	StartProject(ctx context.Context, projectID string) error
+	// LocalEnv is the variables the project file names for them.
+	LocalEnv(ctx context.Context, projectID string) (map[string]string, error)
+}
+
+// databasesKey is where the Databases are kept in supervisor.live.
+type databasesKey struct{}
+
+// SetDatabases sets where services get their databases. The database service starts after
+// this one, so it cannot be part of Config.
+func (s *Service) SetDatabases(d Databases) { s.sup.live.Store(databasesKey{}, d) }
+
+// useDatabases keeps the databases of a project awake until done is called.
+func (s *supervisor) useDatabases(projectID string) (done func()) {
+	v, ok := s.live.Load(databasesKey{})
+	if !ok {
+		return func() {}
+	}
+	return v.(Databases).Use(projectID)
+}
+
+// databaseEnv starts the databases of a project and returns their variables as sorted
+// "KEY=value" entries. A database that cannot start does not stop the service.
+func (s *supervisor) databaseEnv(ctx context.Context, projectID string) []string {
+	v, ok := s.live.Load(databasesKey{})
+	if !ok {
+		return nil
+	}
+	dbs := v.(Databases)
+	if err := dbs.StartProject(ctx, projectID); err != nil {
+		s.log.Warn("a database of a service did not start", "project_id", projectID, "error_type", fmt.Sprintf("%T", err))
+	}
+	values, err := dbs.LocalEnv(ctx, projectID)
+	if err != nil {
+		s.log.Warn("the database variables of a service were not read", "project_id", projectID, "error_type", fmt.Sprintf("%T", err))
+	}
+	var vars []string
+	for name, value := range values {
+		vars = append(vars, name+"="+value)
+	}
+	slices.Sort(vars)
+	return vars
+}
+
 // place is where at most one service runs.
 type place struct{ projectID, actionID, workdir string }
 
@@ -108,8 +156,9 @@ type unit struct {
 	id       string
 	caller   terminal.Caller
 	resolved action.Resolved
+	dbDone   func() // ends the unit's use of the databases
 
-	stop     chan struct{} // closed to stop for good
+	stop    chan struct{} // closed to stop for good
 	stopOnce sync.Once
 	done     chan struct{}
 
@@ -433,7 +482,8 @@ func (t *table) launch(ctx context.Context, p place, caller terminal.Caller, r a
 	if err != nil {
 		return started{}, err
 	}
-	environment, err := s.environment(ctx, p.projectID, shell, r)
+	// Read at every launch: a database can have another port after a restart.
+	environment, err := s.environment(ctx, p.projectID, shell, r, s.databaseEnv(ctx, p.projectID))
 	if err != nil {
 		return started{}, err
 	}
@@ -463,13 +513,24 @@ func (t *table) launch(ctx context.Context, p place, caller terminal.Caller, r a
 	return out, nil
 }
 
-// environment is the values of the action's env file in the main checkout, and PORT when the
-// action has a port and the file sets none. Its errors never carry a value.
-func (s *supervisor) environment(ctx context.Context, projectID string, shell terminal.Resolved, r action.Resolved) ([]string, error) {
+// environment is the database variables, then the values of the action's env file in the
+// main checkout, so that the file wins, and PORT when the action has a port and the file sets
+// none. Its errors never carry a value.
+func (s *supervisor) environment(ctx context.Context, projectID string, shell terminal.Resolved, r action.Resolved, databases []string) ([]string, error) {
 	var out, names []string
 	hasPort := false
+	set := func(key, entry string) {
+		out = append(out, entry)
+		if name := key + "/u"; !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, entry := range databases {
+		key, _, _ := strings.Cut(entry, "=")
+		set(key, entry)
+	}
 	add := func(key, value string) {
-		out, names = append(out, key+"="+value), append(names, key+"/u")
+		set(key, key+"="+value)
 		if key == "PORT" || (runtime.GOOS == "windows" && strings.EqualFold(key, "PORT")) {
 			hasPort = true
 		}
@@ -582,13 +643,21 @@ func (t *table) begin(ctx context.Context, p place, caller terminal.Caller, r ac
 	if err != nil && !errors.Is(err, errNotFound) {
 		return Service{}, err
 	}
+	// The unit uses the databases from before its first launch until its goroutine ends.
+	dbDone := s.useDatabases(p.projectID)
+	supervised := false
+	defer func() {
+		if !supervised {
+			dbDone()
+		}
+	}()
 	run, err := t.launch(ctx, p, caller, r)
 	if err != nil {
 		return Service{}, err
 	}
 	now := s.cfg.Clock.Now()
 	u := &unit{
-		place: p, caller: caller, resolved: r, stop: make(chan struct{}), done: make(chan struct{}),
+		place: p, caller: caller, resolved: r, dbDone: dbDone, stop: make(chan struct{}), done: make(chan struct{}),
 		terminalID: run.terminalID, pid: run.pid, clash: run.clash, launched: now, state: stateRunning,
 		exit: t.exitOf(run.terminalID),
 	}
@@ -617,6 +686,7 @@ func (t *table) begin(ctx context.Context, p place, caller terminal.Caller, r ac
 	t.mu.Unlock()
 	out := t.snapshot(u)
 	s.notify(p.projectID, u.id, stateRunning, 0)
+	supervised = true
 	go t.supervise(u)
 	return out, nil
 }
@@ -724,6 +794,7 @@ const (
 func (t *table) supervise(u *unit) {
 	defer t.sup.wg.Done()
 	defer close(u.done)
+	defer u.dbDone() // before done is closed, so a stop returns with the use ended
 	alive := true
 	for {
 		if alive {

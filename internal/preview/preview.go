@@ -5,6 +5,7 @@ package preview
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log/slog"
 
@@ -18,7 +19,10 @@ import (
 	"github.com/shipafk/shipafk/internal/terminal"
 )
 
-var errUnavailable = &rpc.Error{Code: -32000, DataCode: "unavailable", Message: "This is not available on this server yet."}
+var (
+	errUnavailable = &rpc.Error{Code: -32000, DataCode: "unavailable", Message: "This is not available on this server yet."}
+	errParams      = &rpc.Error{Code: -32000, DataCode: "invalid_argument", Message: "The parameters are not valid for this method."}
+)
 
 // Config is what the service works with. DB, Clock, IDs and Features are required.
 type Config struct {
@@ -73,10 +77,40 @@ func (s *Service) Register(r *rpc.Router) {
 	handle("preview.dial", s.handleDial)
 }
 
-func (s *Service) handlePorts(context.Context, *rpc.Request) (any, error) {
-	return nil, errUnavailable
+// handlePorts serves preview.ports.
+func (s *Service) handlePorts(ctx context.Context, req *rpc.Request) (any, error) {
+	var p struct {
+		ProjectID string `json:"project_id"`
+	}
+	if json.Unmarshal(req.Params, &p) != nil {
+		return nil, errParams
+	}
+	ports, err := s.Ports(ctx, p.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	if ports == nil {
+		ports = []Port{}
+	}
+	return struct {
+		Ports []Port `json:"ports"`
+	}{ports}, nil
 }
 
-func (s *Service) handleDial(context.Context, *rpc.Request) (any, error) {
-	return nil, errUnavailable
+// handleDial serves preview.dial: the id of a tunnel that the caller's connection may open.
+func (s *Service) handleDial(ctx context.Context, req *rpc.Request) (any, error) {
+	var p struct {
+		ProjectID string `json:"project_id"`
+		Port      int    `json:"port"`
+	}
+	if json.Unmarshal(req.Params, &p) != nil {
+		return nil, errParams
+	}
+	tunnel, err := s.Dial(ctx, p.ProjectID, p.Port)
+	if err != nil {
+		return nil, err
+	}
+	return struct {
+		Tunnel string `json:"tunnel"`
+	}{tunnel}, nil
 }
