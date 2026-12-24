@@ -895,6 +895,25 @@ func TestF13_resumeRefusals(t *testing.T) {
 	}
 }
 
+func TestF21_resumeRefusesAConfigurationRow(t *testing.T) {
+	h := newRunHarness(t)
+	ctx := context.Background()
+	const id = "00000000-0000-4000-8000-0000000000c0"
+	if _, err := h.s.cfg.DB.Exec(`INSERT INTO sessions (id, project_id, member_id, agent, name, state, workdir, isolated,
+		created_at, updated_at, ended_at, end_reason) VALUES (?, ?, ?, 'stub-agent', 'Configuration', 'ended', ?, 1, 1, 1, 1, ?)`,
+		id, storeProject, storeMember, t.TempDir(), EndReasonConfiguration); err != nil {
+		t.Fatal(err)
+	}
+	state, err := h.s.Resume(ctx, id)
+	runCode(t, err, "failed_precondition")
+	if state != StateEnded || h.fake.Count() != 0 {
+		t.Errorf("Resume = %s with %d processes, want ended and none", state, h.fake.Count())
+	}
+	if v := h.get(id); v.State != StateEnded || v.EndReason != EndReasonConfiguration {
+		t.Errorf("the row is %s with reason %q", v.State, v.EndReason)
+	}
+}
+
 func TestF13_resumeThatCannotStartFails(t *testing.T) {
 	h := newRunHarness(t)
 	ctx := context.Background()

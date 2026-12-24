@@ -800,6 +800,30 @@ func TestF17_getCutsOverlapFilesToFitAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestF21_configurationRowIsNotListedButCanBeRead(t *testing.T) {
+	h := newRPCHarness(t, nil)
+	ordinary := h.seed(1, storeProject, "ended", "ordinary", 1000)
+	carrier := h.seed(2, storeProject, "ended", "Configuration", 2000)
+	h.exec(`UPDATE sessions SET end_reason = ? WHERE id = ?`, EndReasonConfiguration, carrier)
+
+	for name, params := range map[string]map[string]any{
+		"every state":   listParams(nil),
+		"ended":         listParams(nil, "ended"),
+		"one project":   listParams(storeProject),
+		"project ended": listParams(storeProject, "ended"),
+	} {
+		if got := listed(t, h.ok("own", "session.list", params)); !slices.Equal(got, []string{ordinary}) {
+			t.Errorf("%s: listed %v, want only %s", name, got, ordinary)
+		}
+	}
+	res := decodeInto[struct {
+		Session sessionView `json:"session"`
+	}](t, h.ok("own", "session.get", oneSession(carrier)))
+	if res.Session.ID != carrier || res.Session.Name != "Configuration" {
+		t.Errorf("session.get = %s %q", res.Session.ID, res.Session.Name)
+	}
+}
+
 func TestF13_switchOffEveryMethodIsUnavailable(t *testing.T) {
 	h := newRPCHarness(t, nil, func(c *Config) { c.Features = nil })
 	const id = "00000000-0000-4000-8000-000000000000"

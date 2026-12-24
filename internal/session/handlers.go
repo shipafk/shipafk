@@ -152,10 +152,12 @@ func (s *Service) view(ctx context.Context, v Session) (sessionView, error) {
 }
 
 // views returns the session objects of a project ("" is every project) in one of states (none
-// is every state), the last changed first, with one query.
+// is every state), the last changed first, with one query. A row that only carries a
+// configuration landing is not a session to list.
 func (s *Service) views(ctx context.Context, projectID string, states []State) ([]sessionView, []Session, error) {
-	query := `SELECT ` + sessionColumns + `, ` + viewColumns + ` FROM sessions WHERE (? = '' OR project_id = ?)`
-	args := []any{projectID, projectID}
+	query := `SELECT ` + sessionColumns + `, ` + viewColumns + ` FROM sessions
+		WHERE (? = '' OR project_id = ?) AND COALESCE(end_reason, '') <> ?`
+	args := []any{projectID, projectID, EndReasonConfiguration}
 	if len(states) > 0 {
 		query += ` AND state IN (?` + strings.Repeat(`, ?`, len(states)-1) + `)`
 		for _, st := range states {
