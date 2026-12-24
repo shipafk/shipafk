@@ -15,11 +15,8 @@ import (
 	"github.com/shipafk/shipafk/internal/rpc"
 )
 
-const (
-	kindService = "service"
-	// channelLog is the channel kind of a run's log.
-	channelLog = "log"
-)
+// channelLog is the channel kind of a run's log.
+const channelLog = "log"
 
 var (
 	errNoCaller  = &rpc.Error{Code: -32000, DataCode: "permission_denied", Message: "You do not have access to this."}
