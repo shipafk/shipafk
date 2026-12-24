@@ -146,8 +146,8 @@ func TestF28_B_limitOutsideTheRangeMeansTheLargestPage(t *testing.T) {
 
 func TestF28_B_filtersByMemberActionAndTime(t *testing.T) {
 	l, _, clk := newLog(t)
-	record(t, l, audit.Entry{MemberID: "m1", Action: "env.set"})        // 1
-	record(t, l, audit.Entry{MemberID: "m2", Action: "env.reveal"})     // 2
+	record(t, l, audit.Entry{MemberID: "m1", Action: "env.set"})         // 1
+	record(t, l, audit.Entry{MemberID: "m2", Action: "env.reveal"})      // 2
 	record(t, l, audit.Entry{MemberID: "m1", Action: "environment.set"}) // 3
 	clk.Advance(time.Hour)
 	cut := clk.Now().UnixMilli()
