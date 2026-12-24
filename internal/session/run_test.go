@@ -636,6 +636,24 @@ func TestF17_4_setupWarningIsOneEvent(t *testing.T) {
 	}
 }
 
+func TestF17_4_setupWarningIsMasked(t *testing.T) {
+	h := newRunHarness(t, intakeMasker())
+	h.trees.warning = "exit 3\nKEY=" + intakeSecret + "\nsetup failed"
+	v := h.idle("masked warning")
+	list := h.events(v.ID, "setup_warning")
+	if len(list) != 1 {
+		t.Fatalf("%d setup_warning events", len(list))
+	}
+	if p := string(list[0].Payload); strings.Contains(p, intakeSecret) || !strings.Contains(p, "setup failed") {
+		t.Error("the warning holds the value, or lost the rest of the log")
+	}
+	for _, s := range h.sent() {
+		if strings.Contains(string(s.e.Payload), intakeSecret) {
+			t.Error("a sent event holds the value")
+		}
+	}
+}
+
 func TestF13_hookTokenReachesOnlyTheAgentProcess(t *testing.T) {
 	h := newRunHarness(t)
 	ctx := context.Background()
@@ -765,6 +783,40 @@ func TestF14_promptIsAppendedWhenNoHookReportsIt(t *testing.T) {
 	clk.Advance(sentMemory)
 	if _, _, ok := h.s.sentPrompt(v.ID, "do it"); ok {
 		t.Error("a prompt is remembered for too long")
+	}
+}
+
+func TestF14_aPromptNoHookReportsIsMasked(t *testing.T) {
+	clk := clock.NewFake(time.UnixMilli(1_765_000_000_000))
+	h := newRunHarness(t, func(c *Config) { c.Clock = clk }, intakeMasker())
+	v := h.idle("unreported secret")
+	_, spec := h.process(v.ID)
+	tokens := runTokens(spec.Env)
+	if len(tokens) != 1 {
+		t.Fatalf("the token variable is there %d times", len(tokens))
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.s.Prompt(context.Background(), v.ID, "use "+intakeSecret+" and "+tokens[0], "Asha's phone")
+		done <- err
+	}()
+	h.until("the wait for the report", func() bool { return clk.Pending() == 1 })
+	clk.Advance(confirmWait)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	list := h.events(v.ID, "user_prompt")
+	if len(list) != 1 || !strings.Contains(string(list[0].Payload), "use ") {
+		t.Fatal("want one appended event with the rest of the prompt")
+	}
+	payloads := []string{string(list[0].Payload)}
+	for _, s := range h.sent() {
+		payloads = append(payloads, string(s.e.Payload))
+	}
+	for _, p := range payloads {
+		if strings.Contains(p, intakeSecret) || strings.Contains(p, tokens[0]) {
+			t.Error("a stored or sent event holds a value it must not")
+		}
 	}
 }
 

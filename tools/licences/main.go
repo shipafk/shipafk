@@ -227,7 +227,7 @@ func goItself(root string) (module, error) {
 	}
 	text, err := goLicence(strings.TrimSpace(string(out)))
 	if err != nil {
-		return module{}, fmt.Errorf("Go %s: no licence file in GOROOT: %w", gomod.Go, err)
+		return module{}, fmt.Errorf("no licence file in GOROOT for Go %s: %w", gomod.Go, err)
 	}
 	return module{Name: "Go", Version: gomod.Go, Files: []file{{"LICENSE", text}}}, nil
 }

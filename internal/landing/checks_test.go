@@ -23,6 +23,7 @@ import (
 	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/job"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/testkit"
 )
@@ -414,12 +415,129 @@ func TestF19_SecretsAreMaskedInTheDetail(t *testing.T) {
 	if n := utf8.RuneCountInString(got.Detail.LogTail); n > checkTail {
 		t.Errorf("the tail has %d characters", n)
 	}
+	log := r.log("l1")
+	secrets.AssertAbsent(t, "the check log", []byte(log))
+	if !strings.Contains(log, "••••") {
+		t.Error("the log has no mask")
+	}
+}
+
+// maskedOutput is a check output with the mask of a real Masker that knows one secret.
+func maskedOutput(t *testing.T, limit int) (out *checkOutput, log *bytes.Buffer, value string) {
+	t.Helper()
+	value = testkit.NewSecrets().New(t, "check output")
+	s := &Service{}
+	s.cfg.Masker = redact.New()
+	s.cfg.Masker.SetSource("test", func(context.Context, string, string) []string { return []string{value} })
+	log = &bytes.Buffer{}
+	return newCheckOutput(log, limit, s.checkMask(context.Background(), "p1", "m1")), log, value
+}
+
+// writeOutput writes each part with a call of its own.
+func writeOutput(t *testing.T, out *checkOutput, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if n, err := out.Write([]byte(p)); n != len(p) || err != nil {
+			t.Fatalf("Write = %d, %v; want %d", n, err, len(p))
+		}
+	}
+}
+
+// The logs below are not printed when they are wrong: they may hold the secret.
+
+func TestF19_ASecretSplitOverTwoWritesIsMaskedInTheLog(t *testing.T) {
+	for name, end := range map[string]string{"line feed": "\n", "carriage return": "\r"} {
+		t.Run(name, func(t *testing.T) {
+			out, log, value := maskedOutput(t, maxCheckLog)
+			writeOutput(t, out, "key="+value[:10])
+			if log.Len() != 0 {
+				t.Error("a line that has not ended was logged")
+			}
+			writeOutput(t, out, value[10:]+end+"next")
+			if log.String() != "key=••••"+end {
+				t.Error("the log does not hold just the masked line")
+			}
+			out.finish()
+			if log.String() != "key=••••"+end+"next" {
+				t.Error("the finished log is not the masked output")
+			}
+		})
+	}
+}
+
+func TestF19_ASecretInTheLastLineIsMaskedInTheLog(t *testing.T) {
+	out, log, value := maskedOutput(t, maxCheckLog)
+	writeOutput(t, out, "first\nkey="+value)
+	out.finish()
+	if log.String() != "first\nkey=••••" {
+		t.Error("the log is not the masked output")
+	}
+}
+
+func TestF19_ASecretAcrossTheLogLimitLeavesNoPart(t *testing.T) {
+	for name, end := range map[string]string{"ended line": "\nmore\n", "last line": ""} {
+		t.Run(name, func(t *testing.T) {
+			limit := len(logCutText) + 10
+			out, log, value := maskedOutput(t, limit)
+			writeOutput(t, out, "12345"+value+end)
+			out.finish()
+			if log.String() != "12345"+"••••"[:5]+logCutText {
+				t.Error("the log is not the masked output cut at its limit")
+			}
+			if log.Len() != limit {
+				t.Errorf("the log has %d bytes, want %d", log.Len(), limit)
+			}
+		})
+	}
+}
+
+func TestF19_ATooLongLineIsLeftOutOfTheLog(t *testing.T) {
+	long := strings.Repeat("x", maxCheckLine)
+	for _, split := range []bool{false, true} {
+		t.Run(map[bool]string{false: "one write", true: "many writes"}[split], func(t *testing.T) {
+			out, log, value := maskedOutput(t, maxCheckLog)
+			parts := []string{"before\n", long, value[:10], value[10:], "\nafter ", value, "\n"}
+			if !split {
+				parts = []string{strings.Join(parts, "")}
+			}
+			writeOutput(t, out, parts...)
+			out.finish()
+			if log.String() != "before\n"+logLongLineText+"after ••••\n" {
+				t.Error("the log does not hold the note in place of the long line and the lines around it")
+			}
+		})
+	}
+}
+
+func TestF19_OutputThatCannotBeMaskedIsNotLogged(t *testing.T) {
+	r := newCheckRig(t)
+	// A source that never answers in time.
+	r.s.cfg.Masker.SetSource("test", func(ctx context.Context, _, _ string) []string {
+		<-ctx.Done()
+		return nil
+	})
+	r.projectFile("", checkOnOS("type out.txt& exit 1", "cat out.txt; exit 1"))
+	r.write(r.tree, "out.txt", "raw-output-one\nraw-output-two")
+
+	if _, err := r.checking(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.get("l1"); got.State != StateChecksFailed {
+		t.Errorf("the entry is %s", got.State)
+	}
+	log := r.log("l1")
+	if strings.Contains(log, "raw-output") {
+		t.Error("the log has output that was not masked")
+	}
+	if !strings.Contains(log, logUnmaskedText) {
+		t.Error("the log does not say that output is missing")
+	}
 }
 
 func TestF19_TheCheckLogHasALimit(t *testing.T) {
 	var log bytes.Buffer
 	limit := len(logCutText) + 10
-	out := newCheckOutput(&log, limit)
+	out := newCheckOutput(&log, limit, func(p []byte) []byte { return p })
 	for _, p := range []string{"123456", "789012", "345678"} {
 		if n, err := out.Write([]byte(p)); n != len(p) || err != nil {
 			t.Fatalf("Write = %d, %v", n, err)

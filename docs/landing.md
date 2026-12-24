@@ -89,7 +89,7 @@ It prints the state of your checkout, and keeps the stash.
 
 ## After a restart
 
-A landing that was rebasing, checking or pushing goes back to the front of the queue. One with a conflict in progress is undone and needs attention. Finished entries are listed for 30 days. The full output of a check is kept on the server for 30 days, up to 20 MiB, in `logs/landing/<landing id>.log` in the data folder.
+A landing that was rebasing, checking or pushing goes back to the front of the queue. One with a conflict in progress is undone and needs attention. Finished entries are listed for 30 days. The output of a check, with known secret values masked and very long lines left out, is kept on the server for 30 days, up to 20 MiB, in `logs/landing/<landing id>.log` in the data folder.
 
 ## Messages
 

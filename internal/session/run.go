@@ -25,6 +25,7 @@ import (
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/hook"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/terminal"
 	"github.com/shipafk/shipafk/internal/worktree"
@@ -76,7 +77,8 @@ type run struct {
 	typing sync.Mutex // one writer to the terminal at a time
 
 	// Guarded by runMu.
-	dbDone          func() // ends the run's use of the project's databases
+	token           *redact.Masker // knows only the run's hook token; nil before there is one
+	dbDone          func()         // ends the run's use of the project's databases
 	terminalID      string
 	stopped, exited bool
 	attachment      *terminal.Attachment
@@ -270,6 +272,32 @@ func (s *Service) currentRun(id string) *run {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	return s.runs[id]
+}
+
+// knowToken makes hideToken mask the hook token of r. The agent has it in its environment, so
+// a tool can print it.
+func (s *Service) knowToken(r *run, token string) {
+	m := redact.New()
+	m.SetSource("hook", func(context.Context, string, string) []string { return []string{token} })
+	// Asks the source now, so that its answer is there at the first event.
+	m.Mask(r.ctx, r.projectID, r.memberID, json.RawMessage(`""`))
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	r.token = m
+}
+
+// hideToken masks the hook token of r in raw. r may be nil.
+func (s *Service) hideToken(ctx context.Context, r *run, raw json.RawMessage) json.RawMessage {
+	if r == nil {
+		return raw
+	}
+	s.runMu.Lock()
+	m := r.token
+	s.runMu.Unlock()
+	if m == nil {
+		return raw
+	}
+	return m.Mask(ctx, r.projectID, r.memberID, raw)
 }
 
 // alive says whether r is still the session's run and its process has not been given up.
@@ -523,7 +551,7 @@ func (s *Service) prepare(r *run, v *Session, project worktree.Project, base str
 		return s.stepError(v.ID, err, "The worktree could not be prepared.")
 	}
 	if warning != "" {
-		if err := s.warnSetup(r.ctx, v.ID, warning); err != nil {
+		if err := s.warnSetup(r.ctx, *v, warning); err != nil {
 			return s.stepError(v.ID, err, "The setup warning could not be recorded.")
 		}
 	}
@@ -531,8 +559,8 @@ func (s *Service) prepare(r *run, v *Session, project worktree.Project, base str
 }
 
 // warnSetup stores the warning of Prepare, "exit <code>" and then the log tail, as one
-// setup_warning event.
-func (s *Service) warnSetup(ctx context.Context, id, warning string) error {
+// setup_warning event. The setup command can print the env files, so the event is masked.
+func (s *Service) warnSetup(ctx context.Context, v Session, warning string) error {
 	first, tail, _ := strings.Cut(warning, "\n")
 	code, err := strconv.Atoi(strings.TrimPrefix(first, "exit "))
 	if err != nil {
@@ -542,7 +570,8 @@ func (s *Service) warnSetup(ctx context.Context, id, warning string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.Append(context.WithValue(ctx, ownEvent{}, true), id, agent.Event{Kind: "setup_warning", Payload: payload})
+	payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, payload)
+	_, err = s.Append(context.WithValue(ctx, ownEvent{}, true), v.ID, agent.Event{Kind: "setup_warning", Payload: payload})
 	return err
 }
 
@@ -559,6 +588,7 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 	if err != nil {
 		return s.stepError(v.ID, err, "The session's hook token could not be made.")
 	}
+	s.knowToken(r, token)
 	const noSettings = "The agent's settings could not be written."
 	executable, err := os.Executable()
 	if err != nil {
@@ -880,7 +910,7 @@ func (s *Service) typePrompt(ctx context.Context, r *run, text, typed string, at
 }
 
 // confirm returns the number of the user_prompt event of a typed prompt: the hook's, or one
-// appended here when none comes within confirmWait.
+// appended here, masked as the hook's is, when none comes within confirmWait.
 func (s *Service) confirm(ctx context.Context, r *run, p *sentText) (int64, error) {
 	timer := s.cfg.Clock.NewTimer(confirmWait)
 	defer timer.Stop()
@@ -907,6 +937,7 @@ func (s *Service) confirm(ctx context.Context, r *run, p *sentText) (int64, erro
 	if err != nil {
 		return 0, errEventPayload
 	}
+	payload = s.cfg.Masker.Mask(ctx, r.projectID, r.memberID, s.hideToken(ctx, r, payload))
 	return s.Append(context.WithValue(context.WithoutCancel(ctx), ownEvent{}, true), r.id,
 		agent.Event{Kind: "user_prompt", Payload: payload})
 }

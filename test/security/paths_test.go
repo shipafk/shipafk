@@ -878,7 +878,13 @@ func pathCases() map[string]pathCase {
 		return "a.txt"
 	}))
 	back := func(t *testing.T, w *world, _ map[string]any, _ json.RawMessage) { w.clean(t) }
-	cases["git.branch.create.name"] = pathCase{after: back, params: func(t *testing.T, w *world) map[string]any {
+	// The branch goes too: a later case would otherwise find one under a hostile name.
+	drop := func(t *testing.T, w *world, p map[string]any, _ json.RawMessage) {
+		w.clean(t)
+		name := p["name"].(string)
+		git(t, w.repo, "branch", "-D", "--", name)
+	}
+	cases["git.branch.create.name"] = pathCase{after: drop, params: func(t *testing.T, w *world) map[string]any {
 		w.clean(t)
 		return inProject(map[string]any{"name": w.newName("branch")})(t, w)
 	}}
@@ -939,16 +945,24 @@ func pathCases() map[string]pathCase {
 			}
 			w.upload(t, out.Upload, "inside\n")
 		}}
+	// Every call has a session of its own: the refused values leave their attachment unused,
+	// and a session takes only so many of those. The one before is ended first, because only
+	// so many sessions run at once.
+	var prompted string
 	cases["session.prompt.attachments"] = pathCase{class: className,
-		params: onSession(func(t *testing.T, w *world, sessionID string) map[string]any {
+		params: func(t *testing.T, w *world) map[string]any {
+			if prompted != "" {
+				w.end(prompted)
+			}
+			prompted, _ = w.liveSession(t)
 			var out struct {
 				AttachmentID string `json:"attachment_id"`
 				Upload       string `json:"upload"`
 			}
-			w.ok(t, "session.attach.begin", map[string]any{"session_id": sessionID, "name": "note.txt", "size": 7}, false, &out)
+			w.ok(t, "session.attach.begin", map[string]any{"session_id": prompted, "name": "note.txt", "size": 7}, false, &out)
 			w.upload(t, out.Upload, "inside\n")
-			return map[string]any{"text": "read it", "attachments": []string{out.AttachmentID}}
-		})}
+			return map[string]any{"session_id": prompted, "text": "read it", "attachments": []string{out.AttachmentID}}
+		}}
 
 	// Terminals, actions and services.
 	rooted("terminal.open", "shell", pathCase{class: className, after: closeAnswered,
@@ -1884,8 +1898,7 @@ func (w *world) ruleFolder(t *testing.T) string {
 func TestPaths_aLinkInTheAgentConfigurationIsNotFollowed(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	rules := w.ruleFolder(t)
-	config := filepath.Dir(rules)
-	for _, part := range []string{"configuration folder", "rules folder", "rule file"} {
+	for _, part := range []string{"rules folder", "rule file"} {
 		for _, method := range []string{"agent.config.list", "agent.config.read", "agent.config.write", "agent.config.delete"} {
 			t.Run(part+"/"+method, func(t *testing.T) {
 				// A rule of its own, so that the write never meets one that is there already.
@@ -1907,12 +1920,9 @@ func TestPaths_aLinkInTheAgentConfigurationIsNotFollowed(t *testing.T) {
 					p["if_match"] = w.etag(t, p)
 					p["content"] = "written\n"
 				}
-				name, mirror := config, filepath.Join(w.outside, "cfg")
-				switch part {
-				case "rules folder":
-					name, mirror = rules, filepath.Join(mirror, "rules")
-				case "rule file":
-					name, mirror = filepath.Join(rules, rule+".md"), filepath.Join(mirror, "rules", rule+".md")
+				name, mirror := rules, filepath.Join(w.outside, "cfg", "rules")
+				if part == "rule file" {
+					name, mirror = filepath.Join(rules, rule+".md"), filepath.Join(mirror, rule+".md")
 				}
 				restore := swapForLink(t, name, mirror, false)
 				defer restore()
@@ -1928,6 +1938,113 @@ func TestPaths_aLinkInTheAgentConfigurationIsNotFollowed(t *testing.T) {
 					t.Errorf("%s changed a file outside through the %s", method, part)
 				}
 			})
+		}
+	}
+}
+
+// TestPaths_aLinkedAgentConfigurationFolderIsTheRoot: the configuration folder is the user's
+// own and is itself the confined root, so it may be a link, as when it is kept with other
+// settings files. No link below it is followed.
+func TestPaths_aLinkedAgentConfigurationFolderIsTheRoot(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	config := filepath.Dir(w.ruleFolder(t))
+	name := w.newName("probe")
+	p := map[string]any{"agent": w.agent.Adapter, "scope": "global", "id": "rule:" + name}
+	written := maps.Clone(p)
+	written["content"] = "inside\n"
+	w.ok(t, "agent.config.write", written, false, nil)
+
+	linked := filepath.Join(w.outside, "cfg")
+	rule := filepath.Join(linked, "rules", name+".md")
+	writeFile(t, rule, "linked rule\n")
+	restore := swapForLink(t, config, linked, false)
+	defer restore()
+
+	// The rule file is the only entry of the folder outside that a call may touch.
+	key := filepath.Join("cfg", "rules", name+".md")
+	others := func() map[string]string {
+		out := snapshot(t, w.outside)
+		delete(out, key)
+		return out
+	}
+
+	before := snapshot(t, w.outside)
+	var list struct {
+		Files []struct {
+			ID     string `json:"id"`
+			Exists bool   `json:"exists"`
+		} `json:"files"`
+	}
+	w.ok(t, "agent.config.list", map[string]any{"agent": w.agent.Adapter, "scope": "global"}, false, &list)
+	listed := false
+	for _, f := range list.Files {
+		listed = listed || f.ID == "rule:"+name && f.Exists
+	}
+	if !listed {
+		t.Error("the rule of the linked folder is not listed")
+	}
+	if !maps.Equal(before, snapshot(t, w.outside)) {
+		t.Error("agent.config.list changed the linked folder")
+	}
+
+	var read struct {
+		Content string `json:"content"`
+	}
+	w.ok(t, "agent.config.read", p, false, &read)
+	if read.Content != "linked rule\n" {
+		t.Error("agent.config.read did not return the rule of the linked folder")
+	}
+	if !maps.Equal(before, snapshot(t, w.outside)) {
+		t.Error("agent.config.read changed the linked folder")
+	}
+
+	// The etag is read after the swap: that of the first file need not fit this one.
+	changed := maps.Clone(p)
+	changed["content"], changed["if_match"] = "written\n", w.etag(t, p)
+	kept := others()
+	w.ok(t, "agent.config.write", changed, false, nil)
+	if b, err := os.ReadFile(rule); err != nil || string(b) != "written\n" {
+		t.Error("agent.config.write did not change the rule of the linked folder")
+	}
+	if !maps.Equal(kept, others()) {
+		t.Error("agent.config.write changed more than the rule")
+	}
+
+	kept = others()
+	w.ok(t, "agent.config.delete", p, false, nil)
+	if _, err := os.Lstat(rule); !errors.Is(err, os.ErrNotExist) {
+		t.Error("agent.config.delete did not remove the rule of the linked folder")
+	}
+	if !maps.Equal(kept, others()) {
+		t.Error("agent.config.delete changed more than the rule")
+	}
+
+	// A link below the linked folder is still refused.
+	name = w.newName("linked")
+	p["id"] = "rule:" + name
+	target := filepath.Join(w.outside, "marked.md")
+	writeFile(t, target, w.marker+"\n")
+	makeLink(t, target, filepath.Join(linked, "rules", name+".md"))
+	before = snapshot(t, w.outside)
+	overwrite := maps.Clone(p)
+	overwrite["content"] = "written\n"
+	for _, c := range []struct {
+		method string
+		params map[string]any
+	}{
+		{"agent.config.read", p},
+		{"agent.config.write", overwrite},
+		{"agent.config.delete", p},
+	} {
+		raw, refused := w.call(t, c.method, c.params, false)
+		if refused == nil {
+			t.Errorf("%s followed a link below the linked folder", c.method)
+		}
+		if bytes.Contains(raw, []byte(w.marker)) || refused != nil && strings.Contains(refused.Message, w.marker) {
+			t.Errorf("%s: the answer holds the content of the marked file", c.method)
+		}
+		if !maps.Equal(before, snapshot(t, w.outside)) {
+			t.Errorf("%s changed the folder outside through a link", c.method)
 		}
 	}
 }

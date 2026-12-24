@@ -198,7 +198,7 @@ func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent
 		if e.Kind == "user_prompt" {
 			in.Payload, in.typed = s.asTyped(sessionID, e.Payload)
 		}
-		in.Payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, in.Payload)
+		in.Payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, s.hideToken(ctx, r, in.Payload))
 		batch[i] = in
 	}
 
@@ -263,7 +263,7 @@ func (s *Service) requested(ctx context.Context, v Session, r *run, event string
 		s.log.Warn("a permission request could not be encoded", "session_id", v.ID, "event", event)
 		return nil, nil
 	}
-	payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, payload)
+	payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, s.hideToken(ctx, r, payload))
 
 	sessionID := v.ID
 	unlock := s.lockLife(sessionID)
@@ -297,7 +297,11 @@ func (s *Service) requested(ctx context.Context, v Session, r *run, event string
 func (s *Service) decide(ctx context.Context, r *run, held *heldRequest) []byte {
 	id := held.session.ID
 	card := &held.card
-	decision, err := s.cfg.Approvals.Ask(WithApprovalCard(ctx, card), held.session, held.req)
+	// The approval service stores the input and masks what the shared masker knows, which the
+	// hook token is not. The reply below is still made from the request as the agent asked it.
+	asked := held.req
+	asked.Input = s.hideToken(ctx, r, asked.Input)
+	decision, err := s.cfg.Approvals.Ask(WithApprovalCard(ctx, card), held.session, asked)
 	if err != nil {
 		s.log.Warn("a permission request was left to the terminal", "session_id", id, "error", err)
 	}
