@@ -1,0 +1,202 @@
+# Release: a version tag gives a draft release with every file but the signature. The person
+# who holds the release key signs it on their own machine and publishes it: docs/releasing.md.
+#
+# Rules this file follows (checked by internal/ci, no network):
+#   - nothing is published here: the workflow only creates a draft;
+#   - the release key is not here and there is no secret; only the built-in token is used;
+#   - the token is read-only, and the one job that creates the draft may write contents;
+#   - every third-party action is pinned by its full commit SHA, the version in a comment.
+#
+# The whole CI of the tagged commit has to have passed. It is the run of ci.yml for a push
+# to main, or one started by hand on the tag.
+#
+# Two jobs build on their own, on two systems and without a build cache. The draft job
+# compares their lists, builds a third time for the files and compares again.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ci:
+    name: CI of this commit passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the CI run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          start=$SECONDS
+          while :; do
+            state="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" --limit 50 \
+              --json event,status,conclusion \
+              --jq '[.[] | select(.event == "push" or .event == "workflow_dispatch")][0] // empty | .status + " " + .conclusion')"
+            case "$state" in
+              "completed success")
+                exit 0
+                ;;
+              completed*)
+                echo "the newest CI run of this commit did not succeed: $state" >&2
+                exit 1
+                ;;
+              "")
+                if [ $((SECONDS - start)) -gt 600 ]; then
+                  echo "there is no CI run for this commit; see docs/releasing.md" >&2
+                  exit 1
+                fi
+                ;;
+            esac
+            sleep 30
+          done
+
+  build-first:
+    name: first build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Check out with the product submodule
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: No value of product.json is missing
+        run: go run ./product/check --release
+
+      - name: The list of licences is up to date
+        run: go run ./tools/licences --check
+
+      - name: Build
+        id: build
+        run: |
+          go run ./tools/release build -tag "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/dist"
+          {
+            echo 'sums<<END_OF_SUMS'
+            cat "$RUNNER_TEMP/dist/SHA256SUMS"
+            echo 'END_OF_SUMS'
+          } >> "$GITHUB_OUTPUT"
+
+  build-second:
+    name: second build
+    runs-on: macos-latest
+    timeout-minutes: 45
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
+    env:
+      GOTOOLCHAIN: auto
+    steps:
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Check out with the product submodule
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build
+        id: build
+        run: |
+          go run ./tools/release build -tag "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/dist"
+          {
+            echo 'sums<<END_OF_SUMS'
+            cat "$RUNNER_TEMP/dist/SHA256SUMS"
+            echo 'END_OF_SUMS'
+          } >> "$GITHUB_OUTPUT"
+
+  draft:
+    name: draft release
+    needs: [ci, build-first, build-second]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    env:
+      GOTOOLCHAIN: auto
+      FIRST_SUMS: ${{ needs.build-first.outputs.sums }}
+      SECOND_SUMS: ${{ needs.build-second.outputs.sums }}
+    steps:
+      - name: The two builds give the same checksums
+        run: |
+          test -n "$FIRST_SUMS"
+          if [ "$FIRST_SUMS" != "$SECOND_SUMS" ]; then
+            diff <(printf '%s\n' "$FIRST_SUMS") <(printf '%s\n' "$SECOND_SUMS") || true
+            echo "the two builds differ: no release" >&2
+            exit 1
+          fi
+
+      - name: Keep LF line endings
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Check out with the product submodule
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Set up Go from go.mod
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Build the files of the draft
+        run: |
+          go run ./tools/release build -tag "$GITHUB_REF_NAME" -out "$RUNNER_TEMP/dist"
+          test "$(cat "$RUNNER_TEMP/dist/SHA256SUMS")" = "$FIRST_SUMS"
+
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "a release of this tag exists already; see docs/releasing.md" >&2
+            exit 1
+          fi
+          pre=""
+          case "$GITHUB_REF_NAME" in
+            *-*) pre="--prerelease" ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag $pre \
+            --title "$GITHUB_REF_NAME" --generate-notes "$RUNNER_TEMP"/dist/*
