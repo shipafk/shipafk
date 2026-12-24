@@ -279,3 +279,31 @@ func TestCheckCommittedFile(t *testing.T) {
 		t.Errorf("--check: code %d: %s", code, diag.String())
 	}
 }
+
+func TestF37_theLicenceOfGoIsFoundInBothLayouts(t *testing.T) {
+	write := func(path, text string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	write(filepath.Join(dir, "normal", "go", "LICENSE"), "inside")
+	write(filepath.Join(dir, "brew", "LICENSE"), "above")
+	write(filepath.Join(dir, "brew", "libexec", "VERSION"), "go")
+	write(filepath.Join(dir, "other", "LICENSE"), "of something else")
+	write(filepath.Join(dir, "other", "go", "VERSION"), "go")
+
+	for root, want := range map[string]string{"normal/go": "inside", "brew/libexec": "above"} {
+		got, err := goLicence(filepath.Join(dir, filepath.FromSlash(root)))
+		if err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", root, got, err, want)
+		}
+	}
+	if got, err := goLicence(filepath.Join(dir, "other", "go")); err == nil {
+		t.Errorf("took a licence that may belong to something else: %q", got)
+	}
+}

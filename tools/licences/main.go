@@ -225,11 +225,21 @@ func goItself(root string) (module, error) {
 	if err != nil {
 		return module{}, err
 	}
-	text, err := os.ReadFile(filepath.Join(strings.TrimSpace(string(out)), "LICENSE"))
+	text, err := goLicence(strings.TrimSpace(string(out)))
 	if err != nil {
 		return module{}, fmt.Errorf("Go %s: no licence file in GOROOT: %w", gomod.Go, err)
 	}
-	return module{Name: "Go", Version: gomod.Go, Files: []file{{"LICENSE", string(text)}}}, nil
+	return module{Name: "Go", Version: gomod.Go, Files: []file{{"LICENSE", text}}}, nil
+}
+
+// goLicence reads the licence of Go. Homebrew installs Go in <version>/libexec and moves the
+// licence one folder up. No other folder outside GOROOT is looked at.
+func goLicence(goroot string) (string, error) {
+	text, err := os.ReadFile(filepath.Join(goroot, "LICENSE"))
+	if errors.Is(err, fs.ErrNotExist) && filepath.Base(goroot) == "libexec" {
+		text, err = os.ReadFile(filepath.Join(filepath.Dir(goroot), "LICENSE"))
+	}
+	return string(text), err
 }
 
 // readFiles returns the licence and notice files of the module in root: those at the root,
