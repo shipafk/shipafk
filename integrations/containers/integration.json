@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "containers",
+  "name": "Containers",
+  "category": "containers",
+  "detect": {
+    "command": ["docker", "--version"],
+    "version_regex": "Docker version (\\d+\\.\\d+\\.\\d+)"
+  },
+  "auth": {
+    "scope": ["member"],
+    "status": {
+      "command": ["docker", "info", "--format", "{{.ServerVersion}}"],
+      "ok_exit": 0,
+      "identity_regex": "(?m)^(\\d+\\.\\d+\\.\\d+\\S*)\\r?$"
+    }
+  },
+  "alternatives": [
+    {
+      "detect": {
+        "command": ["podman", "--version"],
+        "version_regex": "podman version (\\d+\\.\\d+\\.\\d+)"
+      },
+      "status": {
+        "command": ["podman", "info", "--format", "{{.Version.Version}}"],
+        "ok_exit": 0,
+        "identity_regex": "(?m)^(\\d+\\.\\d+\\.\\d+\\S*)\\r?$"
+      }
+    }
+  ]
+}

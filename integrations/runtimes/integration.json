@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "runtimes",
+  "name": "Language runtimes",
+  "category": "runtimes",
+  "detect": {
+    "command": ["mise", "--version"],
+    "version_regex": "(?m)^(\\d+\\.\\d+\\.\\d+)"
+  },
+  "install": {
+    "darwin": {"command": ["brew", "install", "mise"]},
+    "windows": {"command": ["winget", "install", "--id", "jdx.mise", "--exact"]}
+  },
+  "auth": {
+    "scope": ["member"],
+    "status": {"command": ["mise", "--version"], "ok_exit": 0}
+  },
+  "actions": [
+    {"id": "install-node", "label": "Install Node", "command": "mise use --global", "params": [{"key": "version", "prefix": "node@", "label": "Version, for example 22 or latest"}]},
+    {"id": "install-python", "label": "Install Python", "command": "mise use --global", "params": [{"key": "version", "prefix": "python@", "label": "Version, for example 3.13 or latest"}]},
+    {"id": "install-go", "label": "Install Go", "command": "mise use --global", "params": [{"key": "version", "prefix": "go@", "label": "Version, for example 1.25 or latest"}]},
+    {"id": "install-rust", "label": "Install Rust", "command": "mise use --global", "params": [{"key": "version", "prefix": "rust@", "label": "Version, for example 1.90 or latest"}]},
+    {"id": "install-php", "label": "Install PHP", "command": "mise use --global", "params": [{"key": "version", "prefix": "php@", "label": "Version, for example 8.4 or latest"}]},
+    {"id": "install-ruby", "label": "Install Ruby", "command": "mise use --global", "params": [{"key": "version", "prefix": "ruby@", "label": "Version, for example 3.4 or latest"}]},
+    {"id": "install-java", "label": "Install Java", "command": "mise use --global", "params": [{"key": "version", "prefix": "java@", "label": "Version, for example 21 or latest"}]}
+  ]
+}

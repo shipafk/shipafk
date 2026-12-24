@@ -182,9 +182,9 @@ func (s *Service) Resolve(ctx context.Context, projectID, actionID string) (Reso
 }
 
 // WithParams returns a copy of r whose Args carry values, in the order the action declares
-// its parameters: the flag, when there is one, and then the value, each as its own argument.
-// A parameter without a value is left out. A value is never made part of the command, and no
-// error repeats one.
+// its parameters: the flag, when there is one, as its own argument, and then the prefix and
+// the value as one argument. A parameter without a value is left out, but one with a prefix
+// needs a value. A value is never made part of the command, and no error repeats one.
 func WithParams(r Resolved, values map[string]string) (Resolved, error) {
 	refuse := func(key, problem string) (Resolved, error) {
 		if runes := []rune(key); len(runes) > maxNamedKey {
@@ -202,6 +202,8 @@ func WithParams(r Resolved, values map[string]string) (Resolved, error) {
 	for _, p := range r.Params {
 		v := values[p.Key]
 		switch {
+		case v == "" && p.Prefix != "":
+			return refuse(p.Key, "needs a value")
 		case v == "":
 			continue
 		case strings.ContainsAny(v, "\x00\r\n"):
@@ -214,7 +216,7 @@ func WithParams(r Resolved, values map[string]string) (Resolved, error) {
 		if p.Flag != "" {
 			args = append(args, p.Flag)
 		}
-		args = append(args, v)
+		args = append(args, p.Prefix+v)
 	}
 	r.Args = args
 	return r, nil

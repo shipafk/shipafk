@@ -83,6 +83,9 @@ func isoCommands(m integration.Manifest) [][]string {
 	for _, method := range m.Auth.Methods {
 		cmds = append(cmds, method.Command)
 	}
+	for _, a := range m.Alternatives {
+		cmds = append(cmds, a.Detect.Command, a.Status.Command)
+	}
 	return cmds
 }
 

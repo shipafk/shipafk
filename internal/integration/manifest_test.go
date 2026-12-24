@@ -274,6 +274,43 @@ func TestF24_A4_wholeSpec67ShapeIsAccepted(t *testing.T) {
 	}
 }
 
+func TestF24_A4_alternativesAreOptional(t *testing.T) {
+	m, err := integration.Parse([]byte(specExample))
+	if err != nil || len(m.Alternatives) != 0 {
+		t.Fatalf("without a list: %v, %+v", err, m)
+	}
+	m, err = integration.Parse(apply(t, specExample, set("alternatives", altList(nil))))
+	if err != nil {
+		t.Fatalf("a valid list is rejected: %v", err)
+	}
+	if len(m.Alternatives) != 1 {
+		t.Fatalf("alternatives = %+v, want one", m.Alternatives)
+	}
+	a := m.Alternatives[0]
+	if !slices.Equal(a.Detect.Command, []string{"othertool", "--version"}) || a.Detect.VersionRegex != `(\d+)` ||
+		!slices.Equal(a.Status.Command, []string{"othertool", "info"}) || a.Status.OKExit != 0 {
+		t.Errorf("alternative not decoded: %+v", a)
+	}
+}
+
+func TestF24_A4_paramPrefixIsOptional(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		muts       []mut
+	}{
+		{"without one", "", nil},
+		{"with one", "node@", []mut{set("actions[0].params[0].prefix", "node@")}},
+	} {
+		m, err := integration.Parse(apply(t, specExample, c.muts...))
+		if err != nil {
+			t.Fatalf("%s: rejected: %v", c.name, err)
+		}
+		if got := m.Actions[0].Params[0].Prefix; got != c.want {
+			t.Errorf("%s: Prefix = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 func TestF24_A4_agentShapeKeepsTheAdapterIdAsData(t *testing.T) {
 	m, err := integration.Parse([]byte(ptyOnly))
 	if err != nil {
@@ -317,7 +354,25 @@ type badCase struct {
 
 func bad(want string, muts ...mut) badCase { return badCase{want: want, muts: muts} }
 
+// altList is a valid "alternatives" value, changed by change when it is not nil.
+func altList(change func(alt, detect, status map[string]any)) []any {
+	detect := map[string]any{"command": []any{"othertool", "--version"}, "version_regex": `(\d+)`}
+	status := map[string]any{"command": []any{"othertool", "info"}, "ok_exit": 0}
+	alt := map[string]any{"detect": detect, "status": status}
+	if change != nil {
+		change(alt, detect, status)
+	}
+	return []any{alt}
+}
+
 var badCases = []badCase{
+	// alternatives
+	bad("alternatives", set("alternatives", map[string]any{})),
+	bad("alternatives[0].bogus", set("alternatives", altList(func(a, _, _ map[string]any) { a["bogus"] = 1 }))),
+	bad("alternatives[0].detect", set("alternatives", altList(func(a, _, _ map[string]any) { delete(a, "detect") }))),
+	bad("alternatives[0].status", set("alternatives", altList(func(a, _, _ map[string]any) { delete(a, "status") }))),
+	bad("alternatives[0].detect.version_regex", set("alternatives", altList(func(_, d, _ map[string]any) { d["version_regex"] = "(unclosed" }))),
+	bad("alternatives[0].status.ok_exit", set("alternatives", altList(func(_, _, s map[string]any) { s["ok_exit"] = "0" }))),
 	// top level
 	bad("bogus", set("bogus", 1)),
 	bad("ID", set("ID", "cloudflare")),
@@ -394,6 +449,7 @@ var badCases = []badCase{
 	bad("actions[0].params[0].key", del("actions[0].params[0].key")),
 	bad("actions[0].params[0].flag", set("actions[0].params[0].flag", 5)),
 	bad("actions[0].params[0].label", set("actions[0].params[0].label", 5)),
+	bad("actions[0].params[0].prefix", set("actions[0].params[0].prefix", 5)),
 	bad("actions[0].params[0].bogus", set("actions[0].params[0].bogus", 1)),
 	bad("actions[0].bogus", set("actions[0].bogus", 1)),
 }

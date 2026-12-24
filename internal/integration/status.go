@@ -92,7 +92,8 @@ func (c *Checker) Check(ctx context.Context, m Manifest, scope Scope, scopeID st
 	}
 	next := State{IntegrationID: m.ID, Scope: scope, ScopeID: scopeID}
 	if len(m.Detect.Command) > 0 {
-		det, err := RunDetect(ctx, m.Detect)
+		var det Detected
+		m, det, err = detectTool(ctx, m)
 		if err != nil {
 			return State{}, err
 		}
@@ -169,6 +170,30 @@ func joinNotice(date, message string) string {
 		return noticePrefix + date
 	}
 	return noticePrefix + date + "\n" + message
+}
+
+// detectTool runs detection for m and returns the manifest to use with the result. When the
+// main tool is not found, or its version cannot be read, the first alternative that reports a
+// version replaces the detect and status commands in the returned copy.
+func detectTool(ctx context.Context, m Manifest) (Manifest, Detected, error) {
+	main, err := RunDetect(ctx, m.Detect)
+	if err != nil || len(m.Alternatives) == 0 {
+		return m, main, err
+	}
+	if main.Status == StatusInstalled && (main.Version != "" || m.Detect.VersionRegex == "") {
+		return m, main, nil
+	}
+	for _, a := range m.Alternatives {
+		det, err := RunDetect(ctx, a.Detect)
+		if err != nil {
+			return m, Detected{}, err
+		}
+		if det.Status == StatusInstalled && det.Version != "" {
+			m.Detect, m.Auth.Status = a.Detect, a.Status
+			return m, det, nil
+		}
+	}
+	return m, main, nil
 }
 
 // ran is what one command run left behind.
