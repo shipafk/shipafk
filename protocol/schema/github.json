@@ -212,6 +212,24 @@
         "additionalProperties": false
       }
     },
+    "github.pr.update_branch": {
+      "description": "Rebase the branch of a session's pull request on the newest base.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "number": {"type": "integer", "minimum": 1}},
+        "required": ["project_id", "number"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"landing": {"$ref": "landing.json#/$defs/landing"}},
+        "required": ["landing"],
+        "additionalProperties": false
+      }
+    },
     "github.runs.list": {
       "description": "A project's workflow runs, optionally of one branch.",
       "x-min-role": "viewer",

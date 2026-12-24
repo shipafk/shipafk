@@ -98,6 +98,7 @@ github.pr.get viewer
 github.pr.create member
 github.pr.review member
 github.pr.merge member
+github.pr.update_branch member
 github.runs.list viewer
 github.runs.get viewer
 github.runs.rerun member
@@ -246,8 +247,8 @@ func f27Report(t *testing.T, problems []string) {
 
 func TestF27_A1_gateLevelRoleMatrix(t *testing.T) {
 	table := f27Table(t)
-	if len(table) != 121 {
-		t.Fatalf("the 4.6 table has %d methods, want 121", len(table))
+	if len(table) != 122 {
+		t.Fatalf("the 4.6 table has %d methods, want 122", len(table))
 	}
 	want := slices.Sorted(func(yield func(string) bool) {
 		for k := range table {
