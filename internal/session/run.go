@@ -76,6 +76,7 @@ type run struct {
 	typing sync.Mutex // one writer to the terminal at a time
 
 	// Guarded by runMu.
+	dbDone          func() // ends the run's use of the project's databases
 	terminalID      string
 	stopped, exited bool
 	attachment      *terminal.Attachment
@@ -96,8 +97,19 @@ type sentText struct {
 // ownEvent marks the context of an event this file appends, so that it confirms no prompt.
 type ownEvent struct{}
 
+// Databases gives a session the local databases of its project.
+type Databases interface {
+	// Use keeps them awake until done is called.
+	Use(projectID string) (done func())
+	StartProject(ctx context.Context, projectID string) error
+	// LocalEnv is the variables the project file names for them.
+	LocalEnv(ctx context.Context, projectID string) (map[string]string, error)
+}
+
 // runState is what the running agent processes keep in memory.
 type runState struct {
+	databases Databases // guarded by runMu; nil: sessions get none
+
 	beginOnce sync.Once
 	admitMu   sync.Mutex // from the limit check to the inserted row
 
@@ -109,6 +121,43 @@ type runState struct {
 
 	lifeMu sync.Mutex
 	life   map[string]*eventLock
+}
+
+// SetDatabases sets where sessions get their databases. The database service starts after
+// this one, so it cannot be part of Config.
+func (s *Service) SetDatabases(d Databases) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
+	s.databases = d
+}
+
+// databaseEnv starts the databases of a run's project, keeps them awake for as long as the
+// run lasts and returns their variables. A database that cannot start does not stop the
+// session.
+func (s *Service) databaseEnv(r *run) []string {
+	s.runMu.Lock()
+	dbs := s.databases
+	s.runMu.Unlock()
+	if dbs == nil {
+		return nil
+	}
+	done := dbs.Use(r.projectID)
+	s.runMu.Lock()
+	r.dbDone = done
+	s.runMu.Unlock()
+	if err := dbs.StartProject(r.ctx, r.projectID); err != nil {
+		s.log.Warn("a database of the session did not start", "session_id", r.id, "error_type", fmt.Sprintf("%T", err))
+	}
+	vars, err := dbs.LocalEnv(r.ctx, r.projectID)
+	if err != nil {
+		s.log.Warn("the database variables of the session were not read", "session_id", r.id, "error_type", fmt.Sprintf("%T", err))
+	}
+	env := make([]string, 0, len(vars))
+	for name, value := range vars {
+		env = append(env, name+"="+value)
+	}
+	slices.Sort(env)
+	return env
 }
 
 // begin connects the service to the terminals, the hooks and its own events, once.
@@ -249,9 +298,14 @@ func (s *Service) release(r *run, closeTerminal bool) {
 		delete(s.runs, r.id)
 	}
 	attached := r.attachment
+	dbDone := r.dbDone
+	r.dbDone = nil
 	s.runMu.Unlock()
 	if attached != nil {
 		attached.Close()
+	}
+	if dbDone != nil {
+		dbDone()
 	}
 }
 
@@ -539,6 +593,8 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 	if len(cmd.Argv) == 0 {
 		return s.stepError(v.ID, errors.New("session: the adapter gave no command"), "The agent cannot be started with these settings.")
 	}
+	// The adapter's own variables come last, so that they win.
+	cmd.Env = append(s.databaseEnv(r), cmd.Env...)
 	return s.openTerminal(r, v, cmd)
 }
 

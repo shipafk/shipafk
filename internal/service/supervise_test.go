@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -616,6 +617,198 @@ func TestF23_argumentsStayApart(t *testing.T) {
 	}
 	if _, err := commandArgs("windows", terminal.Resolved{ID: "cmd"}, "run", []string{"a&b"}); !errors.Is(err, errArgs) {
 		t.Errorf("cmd with a special character = %v, want a refusal", err)
+	}
+}
+
+// testDatabases is a Databases that counts its uses. No failure message prints its values.
+type testDatabases struct {
+	mu               sync.Mutex
+	env              map[string]string
+	startErr, envErr error
+	used, released   int
+}
+
+func (d *testDatabases) Use(string) func() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.used++
+	return func() {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		d.released++
+	}
+}
+
+func (d *testDatabases) StartProject(context.Context, string) error { return d.startErr }
+
+func (d *testDatabases) LocalEnv(context.Context, string) (map[string]string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return maps.Clone(d.env), d.envErr
+}
+
+func (d *testDatabases) set(name, value string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.env[name] = value
+}
+
+func (d *testDatabases) counts() (used, released int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.used, d.released
+}
+
+func (d *testDatabases) want(t *testing.T, when string, used, released int) {
+	t.Helper()
+	if u, r := d.counts(); u != used || r != released {
+		t.Errorf("%s: %d uses and %d releases, want %d and %d", when, u, r, used, released)
+	}
+}
+
+func databaseRig(t *testing.T) (*rig, *testDatabases) {
+	t.Helper()
+	r := newRig(t)
+	d := &testDatabases{env: map[string]string{"DATABASE_URL": "postgres://" + testValue + "@127.0.0.1:5432/db"}}
+	r.svc.SetDatabases(d)
+	return r, d
+}
+
+// lastEnv is the value of name that counts: the last entry.
+func lastEnv(entries []string, name string) (value string) {
+	for _, kv := range entries {
+		if v, ok := strings.CutPrefix(kv, name+"="); ok {
+			value = v
+		}
+	}
+	return value
+}
+
+func TestF26_aServiceGetsTheDatabaseVariablesAndTheEnvFileWins(t *testing.T) {
+	r, d := databaseRig(t)
+	d.set("OTHER_URL", "from-the-database")
+	if err := os.WriteFile(filepath.Join(r.main, ".env"), []byte("OTHER_URL=from-the-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := devAction()
+	a.EnvFile = ".env"
+	r.actions["dev"] = a
+	r.start("main")
+	got := r.spawner.Spec(0).Env
+	if !strings.Contains(lastEnv(got, "DATABASE_URL"), testValue) {
+		t.Error("the database variable is missing")
+	}
+	if lastEnv(got, "OTHER_URL") != "from-the-file" {
+		t.Error("the env file did not win over the database variable")
+	}
+	if lastEnv(got, "PORT") != "3000" {
+		t.Error("PORT is not the declared port")
+	}
+}
+
+func TestF26_aServiceKeepsItsDatabaseThroughARestartAndReleasesItAtTheStop(t *testing.T) {
+	r, d := databaseRig(t)
+	r.start("main")
+	d.want(t, "running", 1, 0)
+
+	r.waitFor("the launch to be watched", func() bool { return r.view(r.main).watching })
+	r.spawner.Proc(0).Exit(1)
+	r.waitFor("the wait", func() bool { return r.view(r.main).waiting == time.Second })
+	d.want(t, "waiting for the restart", 1, 0)
+	d.set("DATABASE_URL", "postgres://127.0.0.1:5433/db")
+	r.clk.Advance(time.Second)
+	r.waitFor("the restart", func() bool { return r.spawner.Count() == 2 && r.view(r.main).watching })
+	if lastEnv(r.spawner.Spec(1).Env, "DATABASE_URL") != "postgres://127.0.0.1:5433/db" {
+		t.Error("the restart did not get the changed port")
+	}
+	d.want(t, "restarted", 1, 0)
+
+	proc := r.spawner.Proc(1)
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.svc.Stop(context.Background(), testCaller{}, testProject, "dev", "main")
+		done <- err
+	}()
+	r.waitFor("the interrupt", func() bool { return bytes.Contains(proc.Input(), []byte{3}) })
+	proc.Exit(130)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Stop did not return")
+	}
+	d.want(t, "stopped", 1, 1)
+}
+
+func TestF26_aCrashedServiceReleasesItsDatabaseOnce(t *testing.T) {
+	r, d := databaseRig(t)
+	r.start("main")
+	for i, wait := range backoffs {
+		r.waitFor("the launch to be watched", func() bool { return r.view(r.main).watching })
+		r.spawner.Proc(i).Exit(1)
+		r.waitFor("the wait", func() bool { return r.view(r.main).waiting == wait })
+		r.clk.Advance(wait)
+		r.waitFor("the restart", func() bool { return r.spawner.Count() == i+2 && r.view(r.main).watching })
+	}
+	d.want(t, "before the last crash", 1, 0)
+	r.spawner.Proc(len(backoffs)).Exit(1)
+	r.waitFor("the use to end", func() bool { _, released := d.counts(); return released > 0 })
+	d.want(t, "crashed", 1, 1)
+}
+
+func TestF26_aFailedLaunchReleasesTheDatabase(t *testing.T) {
+	r, d := databaseRig(t)
+	if err := os.WriteFile(filepath.Join(r.main, ".env"), []byte("A=\x00\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := devAction()
+	a.EnvFile = ".env"
+	if _, err := r.svc.Start(context.Background(), testCaller{}, a, testProject, "main"); !errors.Is(err, errEnvFile) {
+		t.Fatalf("Start = %v, want a refusal of the env file", err)
+	}
+	d.want(t, "failed launch", 1, 1)
+}
+
+func TestF26_aDatabaseThatDoesNotStartLeavesTheServiceRunning(t *testing.T) {
+	r, d := databaseRig(t)
+	d.startErr, d.envErr = errors.New(testValue), errors.New(testValue)
+	if v := r.start("main"); v.State != "running" || r.spawner.Count() != 1 {
+		t.Errorf("state %q with %d processes, want running with 1", v.State, r.spawner.Count())
+	}
+	if !strings.Contains(r.log.String(), "did not start") {
+		t.Error("there is no warning")
+	}
+	if strings.Contains(r.log.String(), testValue) {
+		t.Error("a value is in the log")
+	}
+}
+
+func TestF26_withoutDatabasesTheEnvironmentIsUnchanged(t *testing.T) {
+	r := newRig(t)
+	got, err := r.svc.sup.environment(context.Background(), testProject, terminal.Resolved{ID: "sh"}, devAction(),
+		r.svc.sup.databaseEnv(context.Background(), testProject))
+	if err != nil || !slices.Equal(got, []string{"PORT=3000"}) {
+		t.Errorf("the environment has %d entries (%v), want PORT alone", len(got), err)
+	}
+}
+
+func TestF26_databaseVariablesAreNamedOnceForWSL(t *testing.T) {
+	t.Setenv("WSLENV", "")
+	r := newRig(t)
+	if err := os.WriteFile(filepath.Join(r.main, ".env"), []byte("B_URL=file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := devAction()
+	a.EnvFile = ".env"
+	got, err := r.svc.sup.environment(context.Background(), testProject, terminal.Resolved{ID: "wsl:distro"}, a,
+		[]string{"A_URL=database", "B_URL=database"})
+	if err != nil {
+		t.Fatalf("environment: %v", err)
+	}
+	if lastEnv(got, "WSLENV") != "A_URL/u:B_URL/u:PORT/u" {
+		t.Error("WSLENV does not name each variable once")
 	}
 }
 

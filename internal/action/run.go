@@ -85,6 +85,48 @@ type Run struct {
 	FinishedAt                        *time.Time
 }
 
+// Databases gives a run the local databases of its project.
+type Databases interface {
+	// Use keeps them awake until done is called.
+	Use(projectID string) (done func())
+	StartProject(ctx context.Context, projectID string) error
+	// LocalEnv is the variables the project file names for them.
+	LocalEnv(ctx context.Context, projectID string) (map[string]string, error)
+	// Secrets is their passwords, for the masker.
+	Secrets(ctx context.Context, projectID string) []string
+}
+
+// databasesKey is where the Databases are kept in Service.runs.
+type databasesKey struct{}
+
+// SetDatabases sets where runs get their databases. The database service starts after this
+// one, so it cannot be part of Config.
+func (s *Service) SetDatabases(d Databases) { s.runs.Store(databasesKey{}, d) }
+
+// databaseEnv starts the databases of a project and returns their variables as "KEY=value"
+// entries, their passwords and the call that ends the run's use of them. A database that
+// cannot start does not stop the run.
+func (s *Service) databaseEnv(ctx context.Context, projectID string) (vars, secrets []string, done func()) {
+	v, ok := s.runs.Load(databasesKey{})
+	if !ok {
+		return nil, nil, func() {}
+	}
+	dbs := v.(Databases)
+	done = dbs.Use(projectID)
+	if err := dbs.StartProject(ctx, projectID); err != nil {
+		s.log.Warn("a database of a run did not start", "project_id", projectID, "error_type", fmt.Sprintf("%T", err))
+	}
+	values, err := dbs.LocalEnv(ctx, projectID)
+	if err != nil {
+		s.log.Warn("the database variables of a run were not read", "project_id", projectID, "error_type", fmt.Sprintf("%T", err))
+	}
+	for name, value := range values {
+		vars = append(vars, name+"="+value)
+	}
+	slices.Sort(vars)
+	return vars, dbs.Secrets(ctx, projectID), done
+}
+
 // hubKey is where the hub is kept in Service.runs.
 type hubKey struct{}
 
@@ -106,9 +148,10 @@ type hub struct {
 type liveRun struct {
 	id, projectID, memberID, label string
 
-	log  *runLog
-	exit chan terminal.Info // the end of the terminal, once
-	done chan struct{}      // closed when nothing more happens with the run
+	log    *runLog
+	exit   chan terminal.Info // the end of the terminal, once
+	done   chan struct{}      // closed when nothing more happens with the run
+	dbDone func()             // ends the run's use of the project's databases
 
 	// Guarded by hub.mu.
 	terminalID string
@@ -182,6 +225,17 @@ func (s *Service) Start(ctx context.Context, by rpc.Caller, r Resolved, projectI
 		}
 	}
 
+	// The env file's entries come after the databases', so that an environment's own value is
+	// never replaced by the address of a local database.
+	dbVars, dbSecrets, dbDone := s.databaseEnv(context.WithoutCancel(ctx), projectID)
+	handedOver := false // to the live run, whose end calls dbDone
+	defer func() {
+		if !handedOver {
+			dbDone()
+		}
+	}()
+	vars, secrets = append(dbVars, vars...), append(secrets, dbSecrets...)
+
 	shell, err := worktree.ResolveProjectShell(runtime.GOOS, r.Shell, terminal.Lookups{})
 	if err != nil {
 		return Run{}, errNoShell
@@ -204,7 +258,9 @@ func (s *Service) Start(ctx context.Context, by rpc.Caller, r Resolved, projectI
 		id: run.ID, projectID: projectID, memberID: run.MemberID, label: r.Label,
 		log:  s.newRunLog(file, projectID, run.MemberID, secrets),
 		exit: make(chan terminal.Info, 1), done: make(chan struct{}), readers: map[string]int{},
+		dbDone: dbDone,
 	}
+	handedOver = true
 	h := s.hub()
 	h.mu.Lock()
 	h.runs[run.ID] = lr
@@ -444,6 +500,9 @@ func (s *Service) drop(h *hub, r *liveRun, removeLog bool) {
 	delete(h.runs, r.id)
 	delete(h.terms, r.terminalID)
 	h.mu.Unlock()
+	if r.dbDone != nil {
+		r.dbDone()
+	}
 	close(r.done)
 }
 

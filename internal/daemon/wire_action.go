@@ -84,7 +84,9 @@ func initAction(d *Deps) error {
 	if err := actions.Recover(context.Background()); err != nil {
 		d.Log.Warn("action runs not recovered", "error_type", fmt.Sprintf("%T", err))
 	}
-	if features.On(feature.Actions) {
+	// With the db switch on the database module starts them again, once the services have
+	// their databases.
+	if features.On(feature.Actions) && !features.On(feature.DB) {
 		resumeServices(d, services)
 	}
 	return errors.Join(Provide(d, actions), Provide(d, services))
