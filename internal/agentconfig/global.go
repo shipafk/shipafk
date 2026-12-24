@@ -64,6 +64,7 @@ func newGlobalStore(cfg *Config) store { return &globalStore{cfg: cfg} }
 type area struct {
 	layout Layout
 	folder string
+	env    agent.Env // the caller's, which leads to folder
 }
 
 // area finds the folder of the caller, and of nobody else.
@@ -94,7 +95,7 @@ func (s *globalStore) area(ctx context.Context, t Target) (area, error) {
 			return area{}, errGlobalUnavailable
 		}
 	}
-	return area{layout: layout, folder: folder}, nil
+	return area{layout: layout, folder: folder, env: env}, nil
 }
 
 // inside reports whether folder lies below home, by name and, when it exists, also after its
@@ -228,7 +229,7 @@ func (s *globalStore) list(ctx context.Context, t Target) ([]File, error) {
 	}
 	defer closeRoot(root)
 	out := []File{}
-	for _, cf := range t.Agent.ConfigFiles(agent.ScopeGlobal, a.folder) {
+	for _, cf := range t.Agent.ConfigFiles(agent.ScopeGlobal, a.folder, a.env) {
 		// An absolute path is a managed file, which is not in the member's folder.
 		if path.IsAbs(cf.Path) || filepath.IsAbs(cf.Path) {
 			continue
