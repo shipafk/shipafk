@@ -108,6 +108,7 @@ var table = map[string]MethodInfo{
 	"db.local.status":            {Name: "db.local.status", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "connection_id"},
 	"db.local.stop":              {Name: "db.local.stop", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "connection_id"},
 	"db.query":                   {Name: "db.query", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "connection_id"},
+	"db.query.cancel":            {Name: "db.query.cancel", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "connection_id"},
 	"db.schema":                  {Name: "db.schema", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "connection_id"},
 	"db.table.rows":              {Name: "db.table.rows", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "connection_id"},
 	"db.unlock":                  {Name: "db.unlock", MinRole: RoleAdmin, Proof: ProofAlways, Scope: ScopeProject, ScopeKey: "connection_id"},
