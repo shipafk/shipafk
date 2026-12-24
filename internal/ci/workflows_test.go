@@ -2,7 +2,7 @@ package ci
 
 // S64 self-tests: the workflow files are checked for SYNTAX and policy only, because only
 // the hosting service can run them. No YAML parser is a dependency (SPEC 3.3),
-// so the checks are line based and rely on block style, which both workflows use. The
+// so the checks are line based and rely on block style, which all workflows use. The
 // product name, slug, organisation and module path are read from product/product.json at
 // run time; no test writes them as literals.
 
@@ -333,7 +333,7 @@ func TestF05_B_everyWorkflowFilePassesSyntaxAndPolicyChecks(t *testing.T) {
 			t.Errorf("%s: %s", e.Name(), b)
 		}
 	}
-	for _, want := range []string{"ci.yml", "cla.yml"} {
+	for _, want := range []string{"ci.yml", "cla.yml", "release.yml"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("%s is missing from .github/workflows (have %v)", want, names)
 		}
@@ -475,12 +475,102 @@ func TestF05_B_claWorkflowUsesTheCLAActionWithSignaturesInThisRepository(t *test
 
 // No workflow comment describes itself as switched off or the CLA as unfinished.
 func TestF05_B_workflowsDoNotCallThemselvesDisabled(t *testing.T) {
-	for _, name := range []string{"ci.yml", "cla.yml"} {
+	for _, name := range []string{"ci.yml", "cla.yml", "release.yml"} {
 		text := strings.ToLower(readWorkflow(t, name))
 		for _, stale := range []string{"not enabled", "no remote repository", "placeholder"} {
 			if strings.Contains(text, stale) {
 				t.Errorf("%s still says %q", name, stale)
 			}
+		}
+	}
+}
+
+// jobBlock returns the lines of one job of a workflow, without comments.
+func jobBlock(t *testing.T, text, name string) string {
+	t.Helper()
+	var out []string
+	in := false
+	for _, l := range strings.Split(text, "\n") {
+		if jobKey.MatchString(l) || (l != "" && !strings.HasPrefix(l, " ") && !strings.HasPrefix(l, "#")) {
+			in = l == "  "+name+":"
+		}
+		if in {
+			out = append(out, code(l))
+		}
+	}
+	if len(out) == 0 {
+		t.Fatalf("no job %q", name)
+	}
+	return strings.Join(out, "\n")
+}
+
+// F-37: a tag gives a draft only, after the CI of the same commit and two builds that agree.
+func TestF37_4_releaseWorkflowDraftsOnlyAfterCIAndTwoEqualBuilds(t *testing.T) {
+	text := readWorkflow(t, "release.yml")
+	all := strings.Join(trimmed(text), "\n")
+	for _, want := range []string{
+		`tags: ["v*"]`,
+		"needs: [ci, build-first, build-second]",
+		"go run ./product/check --release",
+		`if [ "$FIRST_SUMS" != "$SECOND_SUMS" ]; then`,
+		"gh release create",
+		"--draft --verify-tag",
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("release.yml lacks %q", want)
+		}
+	}
+	for _, banned := range []string{"secrets.", "--draft=false", "release sign", "always()", "continue-on-error", "upload-artifact"} {
+		if strings.Contains(all, banned) {
+			t.Errorf("release.yml holds %q", banned)
+		}
+	}
+	ciJob := jobBlock(t, text, "ci")
+	for _, want := range []string{"--workflow ci.yml", `--commit "$GITHUB_SHA"`, `"completed success"`, "exit 1"} {
+		if !strings.Contains(ciJob, want) {
+			t.Errorf("the ci job lacks %q", want)
+		}
+	}
+	for _, job := range []string{"build-first", "build-second"} {
+		block := jobBlock(t, text, job)
+		for _, want := range []string{"go run ./tools/release build", "cache: false", "go-version-file: go.mod", "submodules: recursive"} {
+			if !strings.Contains(block, want) {
+				t.Errorf("%s lacks %q", job, want)
+			}
+		}
+		if strings.Contains(block, "needs:") {
+			t.Errorf("%s does not build on its own", job)
+		}
+	}
+	// Least rights: read-only at the top, write in the draft job only.
+	if !strings.Contains(text, "\npermissions:\n  contents: read\n") {
+		t.Error("release.yml top-level permissions must be exactly contents: read")
+	}
+	if n := strings.Count(all, ": write"); n != 1 || !strings.Contains(jobBlock(t, text, "draft"), "contents: write") {
+		t.Errorf("only the draft job may write, and only contents (%d write rights)", n)
+	}
+}
+
+// The real release.yml, broken one way at a time, is refused.
+func TestF05_B_releaseWorkflowStillRefusesUnpinnedActionWriteAllAndSecret(t *testing.T) {
+	text := readWorkflow(t, "release.yml")
+	pol := policy{lits: literals(t)}
+	if bad := check(text, pol); len(bad) != 0 {
+		t.Fatalf("release.yml rejected before any change: %v", bad)
+	}
+	for _, c := range []struct{ name, text, want string }{
+		{"unpinned action", regexp.MustCompile(`@[0-9a-f]{40}`).ReplaceAllString(text, "@v7"), "40-hex"},
+		{"write-all token", strings.Replace(text, "\npermissions:\n  contents: read\n", "\npermissions: write-all\n", 1), "write-all"},
+		{"signing key as a secret", strings.Replace(text, "github.token", "secrets.RELEASE_KEY", 1), "RELEASE_KEY"},
+		{"no timeout", strings.Replace(text, "    timeout-minutes: 90\n", "", 1), "timeout-minutes"},
+	} {
+		if c.text == text {
+			t.Errorf("%s: the change did not apply to release.yml", c.name)
+			continue
+		}
+		bad := check(c.text, pol)
+		if !slices.ContainsFunc(bad, func(s string) bool { return strings.Contains(s, c.want) }) {
+			t.Errorf("%s: want a problem containing %q, got %v", c.name, c.want, bad)
 		}
 	}
 }
