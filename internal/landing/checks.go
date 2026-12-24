@@ -1,17 +1,400 @@
 // The project's check command on the rebased code.
 package landing
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/shipafk/shipafk/internal/agent"
+	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/git"
+	"github.com/shipafk/shipafk/internal/project"
+	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/terminal"
+	"github.com/shipafk/shipafk/internal/worktree"
+)
+
+const (
+	maxCheckLog   = 20 << 20 // of one log file
+	checkLogKept  = 30 * 24 * time.Hour
+	checkPipeWait = 2 * time.Second // how long the output pipe may stay open after the shell ended
+	checkTail     = 4096            // characters of the output that the detail keeps
+	// checkTailKept is what is held of the output for the tail. It is far more than the tail,
+	// so that a secret is masked whole before the tail is cut.
+	checkTailKept = 128 << 10
+)
+
+const (
+	logCutText        = "\nThe rest of the output was not kept.\n"
+	noChecksText      = "No checks configured"
+	checksChangedText = "The checks changed files."
+	noCheckShellText  = "The checks did not run, because the shell set in the project file is not available on this server."
+	noCheckStartText  = "The checks did not run, because the shell could not be started."
+)
+
+var errTreeNotClean = &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "The worktree is not clean."}
 
 // checkState is what the checks hold.
 type checkState struct{}
 
-// Kept until the callers of these exist.
-var _ = func(s *Service) []any {
-	return []any{&s.checkState, s.check}
+// The type holds nothing yet.
+var _ = func(s *Service) any { return &s.checkState }
+
+// checkResult is how the check command ended.
+type checkResult struct {
+	exitCode *int   // nil when there is none
+	tail     string // masked
+	failure  string // "" when the command passed
 }
 
-// check runs the project's check command in the worktree of l.
+// check runs the project's check command in the worktree of l. When it passes the entry goes
+// on. When it does not, the rebase is undone and the entry is checks_failed.
 func (s *Service) check(ctx context.Context, l Landing) (step, error) {
-	return stop, errNotBuilt
+	s.purgeCheckLogs()
+	sess, err := s.cfg.Sessions.Get(ctx, l.SessionID)
+	if err != nil {
+		return stop, err
+	}
+	// A missing worktree would read as a project without checks.
+	if info, err := os.Stat(sess.Workdir); err != nil || !info.IsDir() {
+		return stop, errors.New("landing: the worktree of the session is not there")
+	}
+	// Read after the rebase, so a session can change its own checks.
+	settings := project.LoadSettings(sess.Workdir, s.cfg.Logger)
+	if settings.Check == "" {
+		detail := l.Detail
+		detail.ExitCode, detail.LogTail, detail.Reason = nil, "", noChecksText
+		if err := s.move(ctx, l.ID, StateChecking, StateChecking, detail); err != nil {
+			return stop, err
+		}
+		return next, nil
+	}
+
+	runner, err := s.cfg.Git.Runner(ctx, sess.MemberID)
+	if err != nil {
+		return stop, err
+	}
+	head, changes, err := treeState(ctx, runner, sess.Workdir)
+	if err != nil {
+		return stop, err
+	}
+	// What is changed already is not the checks' to restore.
+	if changes {
+		return stop, errTreeNotClean
+	}
+	env, err := s.cfg.Env.MemberEnv(ctx, sess.MemberID)
+	if err != nil {
+		return stop, err
+	}
+
+	res, runErr := s.runCheck(ctx, l, sess.MemberID, sess.Workdir, settings, env)
+	// Also after a cancel, which has to leave the worktree clean.
+	changed, restoreErr := restoreTree(context.WithoutCancel(ctx), runner, sess.Workdir, head)
+	if err := errors.Join(runErr, restoreErr); err != nil {
+		return stop, err
+	}
+	if res.failure == "" && !changed {
+		return next, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return stop, err
+	}
+
+	detail := l.Detail
+	detail.ExitCode, detail.LogTail, detail.Reason = res.exitCode, res.tail, res.failure
+	if detail.Reason == "" {
+		detail.Reason = checksChangedText
+	}
+	// checks_failed holds no slot and keeps no saved commit, so the rebase is undone first.
+	s.undoRebase(ctx, l)
+	return stop, s.move(ctx, l.ID, StateChecking, StateChecksFailed, detail)
+}
+
+// treeState returns the commit that is checked out in dir and whether a tracked file is
+// changed. A submodule that is not checked out at its recorded commit does not count: a
+// rebase leaves it like that.
+func treeState(ctx context.Context, runner *git.Runner, dir string) (head string, changes bool, err error) {
+	head, err = runner.RevParse(ctx, dir, "HEAD")
+	if err != nil {
+		return "", false, fmt.Errorf("landing: read the commit of the worktree: %w", err)
+	}
+	res, err := runner.Run(ctx, git.Cmd{Dir: dir, Sub: "status", ReadOnly: true,
+		Args: []string{"--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=all"}})
+	if err != nil {
+		return "", false, fmt.Errorf("landing: read the state of the worktree: %w", err)
+	}
+	return head, len(res.Stdout) > 0, nil
+}
+
+// restoreTree puts the tracked files of dir back and reports whether the checks changed them
+// or made a commit. It moves no branch: a commit of the checks is dropped when the rebase is
+// undone.
+func restoreTree(ctx context.Context, runner *git.Runner, dir, head string) (changed bool, err error) {
+	now, changes, err := treeState(ctx, runner, dir)
+	if err != nil {
+		return false, err
+	}
+	if changes {
+		if _, err := runner.Run(ctx, git.Cmd{Dir: dir, Sub: "reset", Args: []string{"-q", "--hard", "HEAD"}}); err != nil {
+			return true, fmt.Errorf("landing: restore the files the checks changed: %w", err)
+		}
+	}
+	return changes || now != head, nil
+}
+
+// checkLogDir is the folder of the check logs.
+func (s *Service) checkLogDir() string { return filepath.Join(s.cfg.DataDir, "logs", "landing") }
+
+// openCheckLog makes the empty log file of a landing.
+func (s *Service) openCheckLog(landingID string) (*os.File, error) {
+	if s.cfg.DataDir == "" {
+		return nil, errors.New("landing: there is no data directory")
+	}
+	if err := os.MkdirAll(s.checkLogDir(), 0o700); err != nil {
+		return nil, fmt.Errorf("landing: make the log folder: %w", err)
+	}
+	f, err := os.OpenFile(filepath.Join(s.checkLogDir(), landingID+".log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("landing: make the log file: %w", err)
+	}
+	return f, nil
+}
+
+// purgeCheckLogs removes the logs that were last written more than 30 days ago.
+func (s *Service) purgeCheckLogs() {
+	if s.cfg.DataDir == "" {
+		return
+	}
+	entries, err := os.ReadDir(s.checkLogDir())
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.cfg.Logger.Warn("the check logs were not cleaned", "error", err)
+		}
+		return
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || filepath.Ext(e.Name()) != ".log" {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || s.cfg.Clock.Now().Sub(info.ModTime()) <= checkLogKept {
+			continue
+		}
+		err = os.Remove(filepath.Join(s.checkLogDir(), e.Name()))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			s.cfg.Logger.Warn("a check log was not removed", "error", err)
+		}
+	}
+}
+
+// runCheck runs the check command in dir without a terminal and writes its output to the log
+// of the landing. An error means that there is no log file or that ctx ended; a command that
+// failed is in the result. The output goes nowhere else but, masked, into the tail.
+func (s *Service) runCheck(ctx context.Context, l Landing, memberID, dir string, settings project.Settings, env agent.Env) (checkResult, error) {
+	file, err := s.openCheckLog(l.ID)
+	if err != nil {
+		return checkResult{}, err
+	}
+	defer file.Close()
+
+	// No other shell stands in for the project's one: the checks then count as failed.
+	shell, err := worktree.ResolveProjectShell(runtime.GOOS, settings.Shell, terminal.Lookups{})
+	if err != nil {
+		return checkResult{failure: noCheckShellText}, nil
+	}
+	cmd := exec.Command(shell.Path, checkArgs(runtime.GOOS, shell, settings.Check)...)
+	cmd.Dir = dir
+	cmd.Env = checkEnv(shell, env)
+	out := newCheckOutput(file, maxCheckLog)
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = checkPipeWait
+	setCommandLine(cmd, shell, settings.Check)
+
+	tr, err := startTree(cmd)
+	if err != nil {
+		return checkResult{failure: noCheckStartText}, nil
+	}
+	// Nothing the command started outlives this call.
+	defer tr.close()
+	defer tr.kill()
+	timer := s.cfg.Clock.NewTimer(settings.CheckTimeout)
+	defer timer.Stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = cmd.Wait() // the exit code is read from ProcessState
+	}()
+
+	timedOut := false
+	select {
+	case <-done:
+	case <-timer.C():
+		tr.kill()
+		<-done
+		timedOut = true
+	case <-ctx.Done():
+		tr.kill()
+		<-done
+		out.finish()
+		return checkResult{}, ctx.Err()
+	}
+	out.finish()
+
+	var res checkResult
+	code := -1
+	if cmd.ProcessState != nil {
+		code = cmd.ProcessState.ExitCode()
+	}
+	switch {
+	case timedOut:
+		res.failure = fmt.Sprintf("The checks were stopped, because they ran for more than %d seconds.",
+			int(settings.CheckTimeout/time.Second))
+	case code == 0:
+		res.exitCode = &code
+		// Shown only when the checks changed files.
+	case code < 0:
+		res.failure = "The checks were stopped before they ended."
+	default:
+		res.exitCode = &code
+		res.failure = fmt.Sprintf("The checks failed with exit code %d.", code)
+	}
+	res.tail = s.maskedTail(ctx, l.ProjectID, memberID, out.end)
+	return res, nil
+}
+
+// maskedTail is the last 4,096 characters of the output with the secrets masked. It is ""
+// when the output cannot be masked. It masks before it cuts, so no part of a secret stays at
+// the start of the tail.
+func (s *Service) maskedTail(ctx context.Context, projectID, memberID string, output []byte) string {
+	raw, err := json.Marshal(strings.ToValidUTF8(string(output), string(utf8.RuneError)))
+	if err != nil {
+		return ""
+	}
+	var text string
+	if json.Unmarshal(s.cfg.Masker.Mask(ctx, projectID, memberID, raw), &text) != nil {
+		return ""
+	}
+	start := len(text)
+	for n := 0; n < checkTail && start > 0; n++ {
+		_, size := utf8.DecodeLastRuneInString(text[:start])
+		start -= size
+	}
+	return text[start:]
+}
+
+// checkOutput writes the start of the output to the log, up to its limit, and keeps the end
+// in memory.
+type checkOutput struct {
+	log  io.Writer
+	room int // bytes of output the log still takes
+	cut  bool
+	end  []byte
+}
+
+func newCheckOutput(log io.Writer, limit int) *checkOutput {
+	return &checkOutput{log: log, room: limit - len(logCutText)}
+}
+
+// Write never fails: a full disk must not decide how the checks ended.
+func (o *checkOutput) Write(p []byte) (int, error) {
+	n := min(len(p), o.room)
+	if n > 0 {
+		_, _ = o.log.Write(p[:n])
+		o.room -= n
+	}
+	o.cut = o.cut || n < len(p)
+	o.end = append(o.end, p...)
+	if len(o.end) > 2*checkTailKept {
+		o.end = append(o.end[:0], o.end[len(o.end)-checkTailKept:]...)
+	}
+	return len(p), nil
+}
+
+// finish says in the log that output is missing.
+func (o *checkOutput) finish() {
+	if o.cut {
+		_, _ = io.WriteString(o.log, logCutText)
+	}
+}
+
+// checkArgs returns the arguments that make the shell run script without a terminal.
+func checkArgs(goos string, r terminal.Resolved, script string) []string {
+	switch {
+	case goos != "windows":
+		return []string{"-c", script}
+	case r.ID == "cmd":
+		return nil // setCommandLine writes the command line, which cmd reads in its own way
+	case r.ID == "git-bash":
+		return []string{"--login", "-c", script} // r.Args is for an interactive terminal
+	case r.ID == "pwsh":
+		// -Command ends with 1 for any failure; keep the code of the failed program.
+		script += "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }"
+		return []string{"-NoProfile", "-NonInteractive", "-Command", script}
+	}
+	return append(slices.Clone(r.Args), "--exec", "sh", "-c", script) // WSL
+}
+
+// checkEnv is the daemon's environment without the brand-prefixed variables, plus env.
+func checkEnv(r terminal.Resolved, env []string) []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, brand.EnvPrefix) {
+			out = append(out, kv)
+		}
+	}
+	out = append(out, env...) // the last entry of a name wins
+	switch {
+	case r.ID == "git-bash":
+		out = append(out, "CHERE_INVOKING=1") // a login shell stays in the worktree
+	case strings.HasPrefix(r.ID, "wsl:"):
+		// Only the variables named in WSLENV reach the Linux side.
+		var names []string
+		if v := os.Getenv("WSLENV"); v != "" {
+			names = append(names, v)
+		}
+		for _, kv := range env {
+			if k, _, ok := strings.Cut(kv, "="); ok && k != "" && k != "WSLENV" {
+				names = append(names, k+"/u")
+			}
+		}
+		out = append(out, "WSLENV="+strings.Join(names, ":"))
+	}
+	return out
+}
+
+// FixPrompt is the text that asks the agent of l's session to fix failed checks. It is only
+// returned: this package never sends it.
+func (s *Service) FixPrompt(l Landing) string {
+	var b strings.Builder
+	b.WriteString("The checks failed when this branch was rebased onto the default branch. " +
+		"Find the cause, fix it and commit the fix.\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if sess, err := s.cfg.Sessions.Get(ctx, l.SessionID); err == nil {
+		if command := project.LoadSettings(sess.Workdir, s.cfg.Logger).Check; command != "" {
+			fmt.Fprintf(&b, "\nCommand: %s\n", command)
+		}
+	}
+	if l.Detail.ExitCode != nil {
+		fmt.Fprintf(&b, "Exit code: %d\n", *l.Detail.ExitCode)
+	}
+	if l.Detail.Reason != "" {
+		fmt.Fprintf(&b, "Result: %s\n", l.Detail.Reason)
+	}
+	if l.Detail.LogTail != "" {
+		fmt.Fprintf(&b, "\nEnd of the output:\n%s\n", l.Detail.LogTail)
+	}
+	return b.String()
 }
