@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "id": "jev",
+  "name": "Jev",
+  "category": "ai",
+  "auth": {
+    "scope": ["member", "server"],
+    "methods": [
+      {"id": "key", "type": "secret", "fields": [
+        {"key": "JEV_API_KEY", "label": "API key", "secret": true}
+      ]}
+    ]
+  }
+}

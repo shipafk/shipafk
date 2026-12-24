@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "gcloud",
+  "name": "Google Cloud",
+  "category": "cloud",
+  "detect": {
+    "command": ["gcloud", "--version"],
+    "version_regex": "Google Cloud SDK (\\d+\\.\\d+\\.\\d+)"
+  },
+  "auth": {
+    "scope": ["member"],
+    "methods": [
+      {"id": "interactive", "type": "pty", "command": ["gcloud", "auth", "login", "--no-launch-browser"]}
+    ],
+    "status": {
+      "command": ["gcloud", "auth", "list", "--filter=status:ACTIVE", "--format=json"],
+      "ok_exit": 0,
+      "identity_regex": "\"account\":\\s*\"([^\"]+)\""
+    },
+    "logout": {"command": ["gcloud", "auth", "revoke"]}
+  },
+  "env": {"CLOUDSDK_CONFIG": "${member_dir}/gcloud"}
+}

@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "id": "digitalocean",
+  "name": "DigitalOcean",
+  "category": "cloud",
+  "detect": {
+    "command": ["doctl", "version"],
+    "version_regex": "doctl version (\\d+\\.\\d+\\.\\d+)"
+  },
+  "install": {
+    "darwin": {"command": ["brew", "install", "doctl"]},
+    "windows": {"command": ["winget", "install", "--id", "DigitalOcean.Doctl", "--exact"]}
+  },
+  "auth": {
+    "scope": ["member", "server"],
+    "methods": [
+      {"id": "token", "type": "secret", "fields": [
+        {"key": "DIGITALOCEAN_ACCESS_TOKEN", "label": "API token", "secret": true}
+      ]}
+    ],
+    "status": {
+      "command": ["doctl", "account", "get", "--format", "Email", "--no-header"],
+      "ok_exit": 0,
+      "identity_regex": "(?m)^([^\\s@]+@[^\\s@]+)\\r?$"
+    }
+  }
+}
