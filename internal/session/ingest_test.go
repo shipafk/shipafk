@@ -309,6 +309,74 @@ func TestF14_maskedBeforeItIsStoredOrSent(t *testing.T) {
 	}
 }
 
+// TestF14_theHookTokenIsMasked: a tool of the agent can print the token, which no source of
+// the shared masker knows. A resumed session has a new one.
+func TestF14_theHookTokenIsMasked(t *testing.T) {
+	approvals := &intakeApprovals{}
+	h := newRunHarness(t, approvals.use)
+	ctx := context.Background()
+	v := h.settled("token")
+	var input string
+	approvals.answer = func(_ context.Context, card *ApprovalCard, req agent.ApprovalRequest) (agent.Decision, error) {
+		input = string(req.Input)
+		card.State = approvalAllowed
+		return agent.Decision{Behavior: decisionAllow}, nil
+	}
+	var tokens []string
+	report := func() {
+		t.Helper()
+		_, spec := h.process(v.ID)
+		got := runTokens(spec.Env)
+		if len(got) != 1 {
+			t.Fatalf("the token variable is there %d times", len(got))
+		}
+		tokens = append(tokens, got[0])
+		h.hook(v.ID, oneEvent("tool_finished", `{"output":"printed `+got[0]+`"}`))
+		h.hook(v.ID, oneEvent(kindDelta, `{"message_id":"m","index":0,"final":false,"text":"`+got[0]+`"}`))
+		if reply := h.permission(ctx, v.ID, got[0]); reply != `{"behavior":"allow"}` {
+			t.Error("the request was not allowed")
+		}
+		if strings.Contains(input, got[0]) || !strings.Contains(input, "ls ") {
+			t.Error("the approval's input holds the token, or lost the rest of the command")
+		}
+	}
+	report()
+	if _, err := h.s.End(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.Resume(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	report()
+	if tokens[0] == tokens[1] {
+		t.Fatal("the resumed session has the old token")
+	}
+
+	list := h.events(v.ID, "tool_finished")
+	if len(list) != 2 {
+		t.Fatalf("%d tool_finished events, want 2", len(list))
+	}
+	for _, e := range list {
+		if !strings.Contains(string(e.Payload), "printed ") {
+			t.Error("the event lost the rest of the output")
+		}
+	}
+	var rows string
+	if err := h.s.cfg.DB.QueryRow(`SELECT group_concat(payload) FROM session_events WHERE session_id = ?`, v.ID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, token := range tokens {
+		if strings.Contains(rows, token) {
+			t.Error("a stored event holds a token")
+		}
+		for _, s := range h.sent() {
+			if strings.Contains(string(s.e.Payload), token) {
+				t.Error("a sent event holds a token")
+			}
+		}
+	}
+}
+
 func TestF14_2_promptWithAMaskedValueIsOneEvent(t *testing.T) {
 	h := newRunHarness(t, intakeMasker())
 	v := h.idle("masked prompt")
