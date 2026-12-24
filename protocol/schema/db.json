@@ -36,7 +36,8 @@
       ],
       "additionalProperties": false,
       "description": "A database connection; the password is never sent."
-    }
+    },
+    "query_id": {"type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$", "description": "An id the caller picks for one query, to cancel it: 1 to 64 letters, digits and dashes."}
   },
   "methods": {
     "db.connections.list": {
@@ -288,7 +289,7 @@
       "x-scope": "project",
       "params": {
         "type": "object",
-        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "sql": {"type": "string"}},
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "sql": {"type": "string"}, "query_id": {"$ref": "#/$defs/query_id"}},
         "required": ["connection_id", "sql"],
         "additionalProperties": false
       },
@@ -302,6 +303,23 @@
           "rows_affected": {"type": ["integer", "null"]}
         },
         "required": ["columns", "rows", "elapsed_ms", "truncated", "rows_affected"],
+        "additionalProperties": false
+      }
+    },
+    "db.query.cancel": {
+      "description": "Cancel a running query by the id given to db.query.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"connection_id": {"$ref": "common.json#/$defs/ulid"}, "query_id": {"$ref": "#/$defs/query_id"}},
+        "required": ["connection_id", "query_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     },

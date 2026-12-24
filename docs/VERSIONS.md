@@ -15,7 +15,19 @@ Every version below is exact. Nothing floats. A test (`test/versions_test.go`, t
 - golang.org/x/sys v0.51.0 (latest stable, published 2026-12-02). Raised from v0.50.0: govulncheck v1.11.0 requires it.
 - modernc.org/sqlite v1.64.0 (published 2026-12-01).
 - rsc.io/qr v0.2.0 (published 2018-06-05).
-- github.com/jackc/pgx/v5 and github.com/go-sql-driver/mysql are not pinned yet: they lock at M5.
+
+## Database drivers (SPEC 3.3), locked at M26 slice S1 on 2026-12-24 (newest stable)
+
+- github.com/jackc/pgx/v5 v5.13.0
+- github.com/go-sql-driver/mysql v1.11.0
+
+Modules the two drivers require, at the versions their own go.mod files name. `go get` adds to go.mod the ones it needs:
+
+- github.com/jackc/pgpassfile v1.0.0
+- github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761
+- github.com/jackc/puddle/v2 v2.2.3
+- filippo.io/edwards25519 v1.2.0
+- github.com/klauspost/compress v1.19.2
 
 ## Dev tools (`tool` directives in go.mod), locked at S01 on 2026-12-12
 
