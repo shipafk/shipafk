@@ -696,8 +696,8 @@ func (s *Service) fail(r *run, reason string) {
 	s.finish(r.id, StateFailed, reason, reason, nil)
 }
 
-// finish writes the session_ended event and moves the session to ended or failed. The
-// caller holds the life lock.
+// finish writes the session_ended event, moves the session to ended or failed and withdraws
+// the approvals it still waits for. The caller holds the life lock.
 func (s *Service) finish(id string, to State, endReason, eventReason string, code *int) {
 	ctx := context.WithValue(context.Background(), ownEvent{}, true)
 	payload, err := json.Marshal(map[string]any{"reason": eventReason, "exit_code": code})
@@ -709,6 +709,9 @@ func (s *Service) finish(id string, to State, endReason, eventReason string, cod
 	}
 	if err := s.SetState(ctx, id, to, endReason); err != nil {
 		s.log.Warn("a session was not moved to its end", "session_id", id, "error", err)
+	}
+	if s.cfg.Approvals != nil {
+		s.cfg.Approvals.Withdraw(ctx, id, eventReason)
 	}
 }
 

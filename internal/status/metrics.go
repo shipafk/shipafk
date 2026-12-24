@@ -133,18 +133,6 @@ func clone[T any](p *T) *T {
 	return &v
 }
 
-// pause waits for d or until ctx ends.
-func pause(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
 // percent is part as a percentage of whole, kept between 0 and 100.
 func percent(part, whole float64) *float64 {
 	p := math.Max(0, math.Min(100, 100*part/whole))
