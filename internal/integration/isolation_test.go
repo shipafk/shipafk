@@ -463,6 +463,8 @@ func TestF24_B_bundledManifestsHoldNoCredentialsOrUserPaths(t *testing.T) {
 		"token", "password", "api_key", "apikey", "credentials.json", "keychain",
 		"." + agentWord, "-----begin",
 	}
+	// A declared name is plain words only: no digits, paths or other characters.
+	plainName := regexp.MustCompile(`^[A-Za-z]+([ _-][A-Za-z]+)*$`)
 	for _, m := range ms {
 		raw, err := os.ReadFile(filepath.Join(root, "integrations", m.ID, integration.FileName))
 		if err != nil {
@@ -470,6 +472,25 @@ func TestF24_B_bundledManifestsHoldNoCredentialsOrUserPaths(t *testing.T) {
 			continue
 		}
 		low := strings.ToLower(string(raw))
+		// A secret method declares the names of the values it asks for, never a value. Only
+		// those names, in their own JSON members, are left out of the search.
+		drop := func(member, name string) {
+			if !plainName.MatchString(name) {
+				return
+			}
+			re := regexp.MustCompile(`"` + member + `"\s*:\s*"` + regexp.QuoteMeta(strings.ToLower(name)) + `"`)
+			low = re.ReplaceAllLiteralString(low, `"`+member+`": ""`)
+		}
+		for _, method := range m.Auth.Methods {
+			if method.Type != "secret" {
+				continue
+			}
+			drop("id", method.ID)
+			for _, f := range method.Fields {
+				drop("key", f.Key)
+				drop("label", f.Label)
+			}
+		}
 		for _, b := range banned {
 			if strings.Contains(low, b) {
 				t.Errorf("integrations/%s/%s contains %q: manifests hold no credential, token or user path", m.ID, integration.FileName, b)

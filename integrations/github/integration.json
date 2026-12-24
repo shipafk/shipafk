@@ -19,7 +19,7 @@
     "status": {
       "command": ["gh", "auth", "status", "--hostname", "github.com"],
       "ok_exit": 0,
-      "identity_regex": "Logged in to \\S+ account (\\S+)"
+      "identity_regex": "Logged in to \\S+ (?:account|as) (\\S+)"
     },
     "logout": {"command": ["gh", "auth", "logout", "--hostname", "github.com"]}
   },

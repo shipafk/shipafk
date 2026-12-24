@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": "firebase",
+  "name": "Firebase",
+  "category": "cloud",
+  "requires": ["runtime:node"],
+  "detect": {
+    "command": ["firebase", "--version"],
+    "version_regex": "(\\d+\\.\\d+\\.\\d+)"
+  },
+  "install": {
+    "linux": {"command": ["npm", "install", "-g", "firebase-tools"]},
+    "darwin": {"command": ["npm", "install", "-g", "firebase-tools"]},
+    "windows": {"command": ["npm", "install", "-g", "firebase-tools"]}
+  },
+  "auth": {
+    "scope": ["member"],
+    "methods": [
+      {"id": "interactive", "type": "pty", "command": ["firebase", "login", "--no-localhost"]}
+    ],
+    "status": {
+      "command": ["firebase", "login:list"],
+      "ok_exit": 0,
+      "identity_regex": "Logged in as (\\S+)"
+    },
+    "logout": {"command": ["firebase", "logout"]}
+  },
+  "env": {"XDG_CONFIG_HOME": "${member_dir}/config"},
+  "actions": [
+    {"id": "deploy", "label": "Deploy", "command": "firebase deploy", "params": [
+      {"key": "only", "flag": "--only", "label": "Only these targets"},
+      {"key": "project", "flag": "--project", "label": "Project"}
+    ]}
+  ]
+}
