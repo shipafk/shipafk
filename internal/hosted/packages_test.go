@@ -140,7 +140,7 @@ func TestF32_thePackageStatesAndRestartNeeded(t *testing.T) {
 		"no state":        {"jq\n", "", []hosted.Package{p("jq", hosted.PackagePending)}, true},
 		"removing":        {"", `{"packages":{"jq":"installed"}}`, []hosted.Package{p("jq", hosted.PackageRemoving)}, true},
 		"failed off list": {"", `{"packages":{"foo":"failed"}}`, []hosted.Package{}, false},
-		"three states":    {"c\nbb\naa\n", `{"packages":{"aa":"installed","bb":"failed","dd":"installed"}}`, []hosted.Package{
+		"three states": {"c\nbb\naa\n", `{"packages":{"aa":"installed","bb":"failed","dd":"installed"}}`, []hosted.Package{
 			p("aa", hosted.PackageInstalled), p("bb", hosted.PackageFailed), p("dd", hosted.PackageRemoving),
 		}, true},
 		"state is not JSON":       {"jq\n", `{"packages":`, []hosted.Package{p("jq", hosted.PackagePending)}, true},

@@ -21,7 +21,7 @@ const (
 	attemptWindow = time.Minute // the sliding window of attemptLimit
 	throttleBurst = 100 * time.Millisecond
 	usageEvery    = 5 * time.Minute // a changed number is told at most this often (PROTOCOL.md 10.2)
-	maxKeyServer  = 64 // a server_id in a limiter key is cut here; real ones are shorter
+	maxKeyServer  = 64              // a server_id in a limiter key is cut here; real ones are shorter
 
 	statusRateLimited = websocket.StatusCode(4429) // PROTOCOL.md 10.2; 4403 is reserved and never sent (RELAY-FAIRUSE)
 )
