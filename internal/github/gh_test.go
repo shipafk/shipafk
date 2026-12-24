@@ -389,8 +389,7 @@ func TestF20_ghArgumentsAndEnvironment(t *testing.T) {
 func TestF20_ghStdinAndAPI(t *testing.T) {
 	r := newGhRig(t, testRemote)
 	body := "- a \"body\"\nwith lines"
-	ctx := withStdin(context.Background(), []byte(body))
-	if _, err := r.s.run(ctx, memberA, r.repo, "pr", "review", "1", "--comment", "--body-file", "-"); err != nil {
+	if _, err := r.s.runInput(context.Background(), memberA, r.repo, []byte(body), "pr", "review", "1", "--comment", "--body-file", "-"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.s.api(context.Background(), memberA, r.repo, "repos/{owner}/{repo}"); err != nil {
