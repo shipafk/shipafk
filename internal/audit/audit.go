@@ -1,5 +1,8 @@
 // Package audit writes the audit log: who did which sensitive operation on what. Actions
 // are named noun.verb. A sensitive operation that cannot write its entry fails.
+//
+// The log is append only: no function of this package changes a stored row. This package
+// deletes entries only in the retention work, once they are older than 365 days.
 package audit
 
 import (
