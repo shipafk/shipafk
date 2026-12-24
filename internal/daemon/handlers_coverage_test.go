@@ -53,9 +53,7 @@ var methodRows = []methodRow{
 	{"S1-M15", "", []string{"session.end", "session.get", "session.interrupt", "session.list", "session.prompt", "session.rename", "session.resume", "session.start", "session.worktree.remove"}},
 	{"S1-M17", "", []string{"approval.decide", "session.attach.begin", "session.event.blob", "session.events"}},
 	{"S1-M18", "", []string{"landing.cancel", "landing.continue", "landing.enqueue", "landing.list", "landing.resolution.approve", "landing.retry"}},
-
-	// Deferred to M4 (core B: agent sign-in, sessions, approvals, git, landing, GitHub).
-	{"F-20", "M4", []string{"github.pr.create", "github.pr.get", "github.pr.list", "github.pr.merge", "github.pr.review", "github.runs.get", "github.runs.list", "github.runs.rerun"}},
+	{"S1-M19", "", []string{"github.pr.create", "github.pr.get", "github.pr.list", "github.pr.merge", "github.pr.review", "github.pr.update_branch", "github.runs.get", "github.runs.list", "github.runs.rerun"}},
 
 	// Deferred to M5 (core C: agent config, env, actions, remaining integrations, previews, databases).
 	{"F-21", "M5", []string{"agent.config.delete", "agent.config.list", "agent.config.read", "agent.config.write"}},
