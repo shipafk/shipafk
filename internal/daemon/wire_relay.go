@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/status"
@@ -29,7 +28,8 @@ func initRelay(d *Deps) error {
 	}
 	cfg, err := config.Load(d.Layout.Config)
 	if errors.Is(err, fs.ErrNotExist) {
-		cfg.RelayURL, err = brand.DefaultRelayURL, nil
+		cfg.SetRelays(config.DefaultRelays()...)
+		err = nil
 	}
 	if err != nil {
 		return err

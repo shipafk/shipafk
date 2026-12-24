@@ -588,7 +588,7 @@ func runMain(t *testing.T, started func(*daemon.Deps)) int {
 	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData"))
 	t.Setenv("USERNAME", fmt.Sprintf("main%d-%d", os.Getpid(), time.Now().UnixNano()%1_000_000))
 	cfg := config.Default(home)
-	cfg.RelayURL = "wss://relay.test.invalid"
+	cfg.SetRelays("wss://relay.test.invalid")
 	if err := config.Save(platform.Paths(runtime.GOOS, os.Getenv, home).Config, cfg); err != nil {
 		t.Fatal(err)
 	}

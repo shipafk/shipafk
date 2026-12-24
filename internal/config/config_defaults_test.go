@@ -3,6 +3,7 @@ package config_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/shipafk/shipafk/internal/brand"
@@ -35,12 +36,13 @@ func TestF05_B_configLoadAppliesDefaultsToOmittedKeys(t *testing.T) {
 	if err != nil || got != want {
 		t.Fatalf("Load of only hosted = %+v, %v; want %+v", got, err, want)
 	}
-	if !got.UpdateCheck || got.RelayURL != brand.DefaultRelayURL {
+	both := []string{brand.DefaultRelayURL, brand.SecondRelayURL}
+	if !got.UpdateCheck || !slices.Equal(got.Relays(), both) {
 		t.Errorf("omitted keys lost their defaults: %+v", got)
 	}
 
 	got, err = config.Load(write(`{"update_check": false, "workspace_root": "/srv/ws"}`))
-	if err != nil || got.UpdateCheck || got.WorkspaceRoot != "/srv/ws" || got.RelayURL != brand.DefaultRelayURL {
-		t.Fatalf("explicit values: Load = %+v, %v; want update_check false, workspace_root /srv/ws, default relay", got, err)
+	if err != nil || got.UpdateCheck || got.WorkspaceRoot != "/srv/ws" || !slices.Equal(got.Relays(), both) {
+		t.Fatalf("explicit values: Load = %+v, %v; want update_check false, workspace_root /srv/ws, default relays", got, err)
 	}
 }

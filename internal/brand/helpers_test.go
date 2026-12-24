@@ -309,6 +309,7 @@ func derive(p prod) map[string]string {
 		"HookPipe":                  pipe + "-hook",
 		"KeychainLabel":             p.Slug + "-master-key",
 		"DefaultRelayURL":           "wss://" + p.Hosts.Relay + "." + domain,
+		"SecondRelayURL":            "wss://" + p.Hosts.Relay + "2." + domain,
 		"PushGatewayURL":            "https://" + p.Hosts.Push + "." + domain,
 		"ReleaseAPIURL":             "https://api.github.com/repos/" + org + "/" + p.Slug + "/releases/latest",
 		"ReleaseDownloadURL":        "https://github.com/" + org + "/" + p.Slug + "/releases/download",

@@ -291,7 +291,7 @@ func writeConfig(path, home string, o Options) error {
 		cfg.WorkspaceRoot = o.WorkspaceRoot
 	}
 	if o.Relay != "" {
-		cfg.RelayURL = o.Relay
+		cfg.SetRelays(o.Relay) // the one relay given replaces the whole list
 	}
 	if o.DirectDomain != "" || o.TLSCert != "" || o.TLSKey != "" || o.BehindProxy {
 		// D-60: a direct flag replaces the whole direct configuration with what was given.

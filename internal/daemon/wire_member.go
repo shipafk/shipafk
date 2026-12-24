@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"github.com/shipafk/shipafk/internal/audit"
-	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/ctl"
@@ -181,12 +180,13 @@ func memberTerminals(ctx context.Context, db *sql.DB, memberID string) ([]string
 }
 
 // pairingURI is the PROTOCOL 2.5 pairing string of token for this server: its keys, its
-// name and the configured relay. The config is read at call time, so a changed relay_url
+// name and the configured relays. The config is read at call time, so a changed relay_url
 // applies to the next invite.
 func pairingURI(d *Deps, db *sql.DB, srv *identity.Server, token string) (string, error) {
 	cfg, err := config.Load(d.Layout.Config)
 	if errors.Is(err, fs.ErrNotExist) {
-		cfg.RelayURL, err = brand.DefaultRelayURL, nil
+		cfg.SetRelays(config.DefaultRelays()...)
+		err = nil
 	}
 	if err != nil {
 		return "", err
