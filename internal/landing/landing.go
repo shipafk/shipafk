@@ -53,6 +53,7 @@ type Detail struct {
 	Dirty    bool     `json:"dirty,omitempty"`
 	Diff     string   `json:"diff,omitempty"`     // the agent's resolution, while it awaits review
 	DiffCut  bool     `json:"diff_cut,omitempty"` // true when Diff was cut to fit
+	Commit   string   `json:"commit,omitempty"`   // the branch's commit before the rebase
 }
 
 // Mode lands an entry in one way; "queue" and "pr" register one.
