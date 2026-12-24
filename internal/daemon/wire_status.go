@@ -39,8 +39,9 @@ func initStatus(d *Deps) error {
 		}
 		return ""
 	}
-	router.Register("server.status", status.ServerStatus(time.Now(), available))
-	notices := status.NoticeConfig{DB: db, Notifier: reg, Clock: clock.Real{}, Logger: d.Log, Read: status.Read}
+	reader := status.NewReader(d.Layout.Data, d.Log)
+	router.Register("server.status", status.ServerStatus(time.Now(), available, reader.Read))
+	notices := status.NoticeConfig{DB: db, Notifier: reg, Clock: clock.Real{}, Logger: d.Log, Read: reader.Read}
 	// The push module starts before this one; a daemon without it sends no notification.
 	if sender, ok := Lookup[*push.Notifier](d); ok {
 		notices.Push = sender
