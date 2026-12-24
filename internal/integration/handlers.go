@@ -186,7 +186,7 @@ func (s *Service) checkRow(ctx context.Context, m Manifest, scope Scope, scopeID
 		}
 	} else {
 		var env []string
-		if env, err = s.env(m, scope, scopeID); err != nil {
+		if env, err = s.env(ctx, m, scope, scopeID); err != nil {
 			return State{}, err
 		}
 		next, err = s.chk.Check(ctx, m, scope, scopeID, env)
@@ -260,10 +260,37 @@ func (s *Service) MarkNotice(ctx context.Context, adapterID, memberID, date stri
 	return true, s.cfg.Store.setDetail(ctx, st, joinNotice(date, message))
 }
 
-// env is the environment the tool of a member-scope row runs with: the manifest env
-// expanded for that member. A server-scope row has no member, so it adds nothing.
-// ponytail: member values from the vault join this at M5 (connect.submit).
-func (s *Service) env(m Manifest, scope Scope, scopeID string) ([]string, error) {
+// env is the environment the tool of a row runs with: manifestEnv and, with the connect
+// switch on, the values the vault holds for this integration in the row's own scope,
+// whatever the row's status, so that a row in error can recover. A member who may not hold
+// values (a viewer) gets none added.
+func (s *Service) env(ctx context.Context, m Manifest, scope Scope, scopeID string) ([]string, error) {
+	out, err := s.manifestEnv(m, scope, scopeID)
+	if err != nil {
+		return nil, err
+	}
+	if s.cfg.Vault == nil || s.cfg.Features == nil || !s.cfg.Features.On(feature.Connect) {
+		return out, nil
+	}
+	if scope == ScopeMember {
+		if ok, err := s.cfg.Store.mayHoldValues(ctx, scopeID); err != nil || !ok {
+			return out, err
+		}
+	}
+	stored, err := s.cfg.Vault.Values(ctx, vault.Scope(scope), scopeID)
+	if err != nil {
+		return nil, err
+	}
+	own := fieldValues(stored, m)
+	for _, k := range slices.Sorted(maps.Keys(own)) {
+		out = append(out, k+"="+own[k])
+	}
+	return out, nil
+}
+
+// manifestEnv is the manifest env of a member-scope row, expanded for that member. A
+// server-scope row has no member, so it adds nothing.
+func (s *Service) manifestEnv(m Manifest, scope Scope, scopeID string) ([]string, error) {
 	if scope != ScopeMember {
 		return nil, nil
 	}
@@ -450,7 +477,7 @@ func (s *Service) disconnect(ctx context.Context, req *rpc.Request) (any, error)
 	argv, env := m.Auth.Logout, a.Env
 	if applies {
 		argv = atPath(argv, a.Path)
-	} else if env, err = s.env(m, p.Scope, scopeID); err != nil {
+	} else if env, err = s.env(ctx, m, p.Scope, scopeID); err != nil {
 		return nil, err
 	}
 	failed := false
@@ -461,6 +488,13 @@ func (s *Service) disconnect(ctx context.Context, req *rpc.Request) (any, error)
 		}
 		if failed = r.startErr != nil || r.timedOut || r.exit != 0; failed {
 			s.cfg.Logger.Warn("integration logout failed", "integration", m.ID, "scope", p.Scope, "timed_out", r.timedOut, "exit", r.exit)
+		}
+	}
+	// Whether or not the logout worked, and with the connect switch off too: a stored value
+	// must always be removable.
+	if s.cfg.Vault != nil {
+		if err := deleteValues(ctx, s.cfg.Vault, m.ID, p.Scope, scopeID); err != nil {
+			return nil, err
 		}
 	}
 	date, _ := splitNotice(prior.Detail)

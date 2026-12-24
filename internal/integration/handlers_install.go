@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/terminal"
 )
@@ -123,8 +124,8 @@ func (s *Service) install(ctx context.Context, req *rpc.Request) (any, error) {
 }
 
 // connectStart is integration.connect.start. A pty method opens a login terminal running
-// the method's command (a row in the error state may start again). A secret method needs
-// the vault of M5 and answers failed_precondition until then.
+// the method's command (a row in the error state may start again). A secret method answers
+// the fields to fill, or failed_precondition while the connect switch is off.
 func (s *Service) connectStart(ctx context.Context, req *rpc.Request) (any, error) {
 	c, err := callerOf(req)
 	if err != nil {
@@ -160,9 +161,25 @@ func (s *Service) connectStart(ctx context.Context, req *rpc.Request) (any, erro
 		}
 		return s.openLogin(ctx, c, m, "Sign in to "+m.Name, argv)
 	case "secret":
-		return nil, errSecretLater
+		if s.cfg.Features == nil || !s.cfg.Features.On(feature.Connect) {
+			return nil, errSecretLater
+		}
+		fields := make([]connectField, 0, len(meth.Fields))
+		for _, f := range meth.Fields {
+			fields = append(fields, connectField{Key: f.Key, Label: f.Label, Secret: f.Secret})
+		}
+		return struct {
+			Fields []connectField `json:"fields"`
+		}{fields}, nil
 	}
 	return nil, errNoMethod
+}
+
+// connectField is one field of a connect.start answer (integration.json).
+type connectField struct {
+	Key    string `json:"key"`
+	Label  string `json:"label"`
+	Secret bool   `json:"secret"`
 }
 
 // atPath replaces a first word that is the bare name of the program at path by path, so
