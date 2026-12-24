@@ -32,6 +32,18 @@
       ],
       "additionalProperties": false,
       "description": "One run of an action."
+    },
+    "confirm": {
+      "type": "object",
+      "properties": {
+        "command": {"type": "string"},
+        "environment": {"type": ["string", "null"]},
+        "branch": {"type": ["string", "null"]},
+        "commit_sha": {"type": ["string", "null"]}
+      },
+      "required": ["command", "environment", "branch", "commit_sha"],
+      "additionalProperties": false,
+      "description": "What the confirmation showed; the run is refused when it has changed."
     }
   },
   "methods": {
@@ -42,13 +54,15 @@
       "x-scope": "project",
       "params": {
         "type": "object",
-        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}, "root": {"$ref": "common.json#/$defs/root"}},
         "required": ["project_id"],
         "additionalProperties": false
       },
       "result": {
         "type": "object",
         "properties": {
+          "branch": {"type": ["string", "null"]},
+          "commit_sha": {"type": ["string", "null"]},
           "actions": {
             "type": "array",
             "items": {
@@ -62,7 +76,16 @@
                 "command": {"type": "string"},
                 "min_role": {"oneOf": [{"$ref": "common.json#/$defs/role"}, {"type": "null"}]},
                 "require_clean_main": {"type": "boolean"},
-                "port": {"type": ["integer", "null"]}
+                "port": {"type": ["integer", "null"]},
+                "params": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {"key": {"type": "string"}, "flag": {"type": "string"}, "label": {"type": "string"}},
+                    "required": ["key", "flag", "label"],
+                    "additionalProperties": false
+                  }
+                }
               },
               "required": [
                 "id",
@@ -93,7 +116,9 @@
         "properties": {
           "project_id": {"$ref": "common.json#/$defs/ulid"},
           "action_id": {"type": "string"},
-          "root": {"$ref": "common.json#/$defs/root"}
+          "root": {"$ref": "common.json#/$defs/root"},
+          "confirm": {"$ref": "#/$defs/confirm"},
+          "params": {"type": "object", "additionalProperties": {"type": "string"}}
         },
         "required": ["project_id", "action_id", "root"],
         "additionalProperties": false

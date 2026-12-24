@@ -1,0 +1,1 @@
+{"project_id":"01J0000000000000000000000E","action_id":"dev","root":"550e8400-e29b-41d4-a716-446655440000","confirm":{"command":"./scripts/deploy.sh","environment":"production","branch":"main","commit_sha":"4b825dc642cb6eb9a060e54bf8d69288fbee4904"}}
