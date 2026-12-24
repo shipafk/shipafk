@@ -2,6 +2,7 @@
 package landing
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -34,10 +35,13 @@ const (
 	// checkTailKept is what is held of the output for the tail. It is far more than the tail,
 	// so that a secret is masked whole before the tail is cut.
 	checkTailKept = 128 << 10
+	maxCheckLine  = 256 << 10 // a longer line is not logged, because it cannot be masked in parts
 )
 
 const (
 	logCutText        = "\nThe rest of the output was not kept.\n"
+	logLongLineText   = "[A line was too long and is not shown.]\n"
+	logUnmaskedText   = "[Some output could not be masked and is not shown.]\n"
 	noChecksText      = "No checks configured"
 	checksChangedText = "The checks changed files."
 	noCheckShellText  = "The checks did not run, because the shell set in the project file is not available on this server."
@@ -218,9 +222,10 @@ func (s *Service) purgeCheckLogs() {
 	}
 }
 
-// runCheck runs the check command in dir without a terminal and writes its output to the log
-// of the landing. An error means that there is no log file or that ctx ended; a command that
-// failed is in the result. The output goes nowhere else but, masked, into the tail.
+// runCheck runs the check command in dir without a terminal and writes its output, masked, to
+// the log of the landing. An error means that there is no log file or that ctx ended; a
+// command that failed is in the result. The output goes nowhere else but, masked too, into
+// the tail.
 func (s *Service) runCheck(ctx context.Context, l Landing, memberID, dir string, settings project.Settings, env agent.Env) (checkResult, error) {
 	file, err := s.openCheckLog(l.ID)
 	if err != nil {
@@ -236,7 +241,7 @@ func (s *Service) runCheck(ctx context.Context, l Landing, memberID, dir string,
 	cmd := exec.Command(shell.Path, checkArgs(runtime.GOOS, shell, settings.Check)...)
 	cmd.Dir = dir
 	cmd.Env = checkEnv(shell, env)
-	out := newCheckOutput(file, maxCheckLog)
+	out := newCheckOutput(file, maxCheckLog, s.checkMask(ctx, l.ProjectID, memberID))
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = checkPipeWait
 	setCommandLine(cmd, shell, settings.Check)
@@ -313,27 +318,44 @@ func (s *Service) maskedTail(ctx context.Context, projectID, memberID string, ou
 	return text[start:]
 }
 
-// checkOutput writes the start of the output to the log, up to its limit, and keeps the end
-// in memory.
-type checkOutput struct {
-	log  io.Writer
-	room int // bytes of output the log still takes
-	cut  bool
-	end  []byte
+// checkMask returns the function that masks what goes into a check log. What cannot be masked
+// becomes a note, never the text itself.
+func (s *Service) checkMask(ctx context.Context, projectID, memberID string) func([]byte) []byte {
+	mask := func(p []byte) []byte {
+		raw, err := json.Marshal(string(p))
+		if err != nil {
+			return []byte(logUnmaskedText)
+		}
+		var text *string
+		if json.Unmarshal(s.cfg.Masker.Mask(ctx, projectID, memberID, raw), &text) != nil || text == nil {
+			return []byte(logUnmaskedText)
+		}
+		return []byte(*text)
+	}
+	// Asks the sources now, so that their answer is there at the first line.
+	mask(nil)
+	return mask
 }
 
-func newCheckOutput(log io.Writer, limit int) *checkOutput {
-	return &checkOutput{log: log, room: limit - len(logCutText)}
+// checkOutput writes the start of the output to the log, masked line by line and up to its
+// limit, and keeps the end in memory as it came.
+type checkOutput struct {
+	log      io.Writer
+	mask     func([]byte) []byte
+	room     int    // bytes, masked text and notes, that the log still takes
+	partial  []byte // the line that has not ended yet, not masked
+	skipping bool   // inside a line that is too long
+	cut      bool
+	end      []byte // not masked
+}
+
+func newCheckOutput(log io.Writer, limit int, mask func([]byte) []byte) *checkOutput {
+	return &checkOutput{log: log, mask: mask, room: limit - len(logCutText)}
 }
 
 // Write never fails: a full disk must not decide how the checks ended.
 func (o *checkOutput) Write(p []byte) (int, error) {
-	n := min(len(p), o.room)
-	if n > 0 {
-		_, _ = o.log.Write(p[:n])
-		o.room -= n
-	}
-	o.cut = o.cut || n < len(p)
+	o.addLines(p)
 	o.end = append(o.end, p...)
 	if len(o.end) > 2*checkTailKept {
 		o.end = append(o.end[:0], o.end[len(o.end)-checkTailKept:]...)
@@ -341,8 +363,65 @@ func (o *checkOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// finish says in the log that output is missing.
+// addLines logs the lines that end in p and holds back the one that does not, so that a
+// secret split over two writes is masked whole. A carriage return ends a line too.
+func (o *checkOutput) addLines(p []byte) {
+	var lines []byte // ended, not logged yet
+	for len(p) > 0 && o.room > 0 {
+		part, ended := p, false
+		if i := bytes.IndexAny(p, "\r\n"); i >= 0 {
+			part, ended = p[:i+1], true
+		}
+		p = p[len(part):]
+		switch {
+		case o.skipping:
+		case len(o.partial)+len(part) > maxCheckLine:
+			o.logMasked(lines)
+			o.append([]byte(logLongLineText))
+			lines, o.partial, o.skipping = nil, nil, true
+		default:
+			o.partial = append(o.partial, part...)
+		}
+		if ended {
+			lines = append(lines, o.partial...)
+			o.partial, o.skipping = o.partial[:0], false
+		}
+	}
+	o.logMasked(lines)
+	if o.room <= 0 {
+		// Nothing more is masked or held for a full log.
+		o.cut = o.cut || len(p)+len(o.partial) > 0
+		o.partial = nil
+	}
+}
+
+// logMasked masks p, which holds whole lines, and logs it.
+func (o *checkOutput) logMasked(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	if o.room <= 0 {
+		o.cut = true
+		return
+	}
+	o.append(o.mask(p))
+}
+
+// append logs masked text or a note. The limit cuts after the masking, so no part of a secret
+// is left at the cut.
+func (o *checkOutput) append(p []byte) {
+	n := min(len(p), o.room)
+	if n > 0 {
+		_, _ = o.log.Write(p[:n])
+		o.room -= n
+	}
+	o.cut = o.cut || n < len(p)
+}
+
+// finish logs the last line, which has no end, and says in the log that output is missing.
 func (o *checkOutput) finish() {
+	o.logMasked(o.partial)
+	o.partial = nil
 	if o.cut {
 		_, _ = io.WriteString(o.log, logCutText)
 	}

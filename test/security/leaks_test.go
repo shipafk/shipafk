@@ -325,6 +325,20 @@ func (w *world) failCheck(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "work.txt"), "work\n")
 	git(t, dir, "add", "work.txt")
 	git(t, dir, "commit", "-m", "work")
+	// A main checkout with untracked files stops a landing with main_checkout_dirty. That is
+	// right, but not what this test is about, so git ignores the two files of the scenario.
+	exclude := filepath.Join(w.repo, ".git", "info", "exclude")
+	if err := os.MkdirAll(filepath.Dir(exclude), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(exclude, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteString("/kept.txt\n/data.sql\n")
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
 	var landed struct {
 		Landing struct {
 			ID string `json:"id"`
