@@ -42,7 +42,7 @@ func m32s12Exec(t *testing.T, db *sql.DB, query string, args ...any) {
 func m32s12Session(t *testing.T, db *sql.DB, id, state string, endReason any) {
 	t.Helper()
 	m32s12Exec(t, db, `INSERT INTO sessions (id, project_id, member_id, agent, name, state, workdir, isolated,
-		created_at, updated_at, end_reason) VALUES (?, 'p1', 'm1', 'claude-code', 'n', ?, '/tmp/one', 1, 0, 0, ?)`,
+		created_at, updated_at, end_reason) VALUES (?, 'p1', 'm1', 'stub-agent', 'n', ?, '/tmp/one', 1, 0, 0, ?)`,
 		id, state, endReason)
 }
 
