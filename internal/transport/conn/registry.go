@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -18,9 +19,29 @@ var errDeviceClosed = errors.New("conn: device connections closed")
 type Registry struct {
 	log *slog.Logger
 
-	mu       sync.Mutex
-	conns    map[*served]struct{}
-	handlers map[string]ChannelHandler // by channel kind, set by HandleChannel
+	mu        sync.Mutex
+	conns     map[*served]struct{}
+	handlers  map[string]ChannelHandler // by channel kind, set by HandleChannel
+	onConnect []func(deviceID string)   // set by OnConnect
+}
+
+// OnConnect adds fn, which runs each time a connection of a paired device is registered or
+// a pairing connection is promoted, never for a pairing connection or a revoked device. fn
+// runs outside the registry's lock, on the connection's goroutine, so it must not block.
+func (r *Registry) OnConnect(fn func(deviceID string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onConnect = append(r.onConnect, fn)
+}
+
+// connected runs the OnConnect functions for deviceID.
+func (r *Registry) connected(deviceID string) {
+	r.mu.Lock()
+	fns := slices.Clone(r.onConnect)
+	r.mu.Unlock()
+	for _, fn := range fns {
+		fn(deviceID)
+	}
 }
 
 // NewRegistry returns an empty registry. A nil logger means slog.Default().

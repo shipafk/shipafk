@@ -11,6 +11,7 @@ import (
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/push"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -46,6 +47,9 @@ func initStatus(d *Deps) error {
 	if sender, ok := Lookup[*push.Notifier](d); ok {
 		notices.Push = sender
 	}
+	// The notices stay off without the switches, which the core module provides.
+	notices.Features, _ = Lookup[*feature.Set](d)
+	notices.Connections = reg
 	ctx, cancel := context.WithCancel(context.Background())
 	wait := status.StartNotices(ctx, notices)
 	d.OnStop(func() error { cancel(); wait(); return nil })

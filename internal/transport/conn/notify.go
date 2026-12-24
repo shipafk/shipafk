@@ -23,29 +23,55 @@ type notification struct {
 // it and it is unregistered and closed (drop-and-close). An event that cannot be
 // encoded or does not fit one frame reaches nobody. Params are never logged.
 func (r *Registry) Notify(_ context.Context, event string, params any, to rpc.Audience) {
-	msg, err := json.Marshal(notification{JSONRPC: "2.0", Method: event, Params: params})
-	if err != nil {
-		r.log.Error("conn: event dropped", "event", event, "reason", "encode", "error_type", fmt.Sprintf("%T", err))
-		return
-	}
-	if len(msg) > frame.MaxPayload {
-		r.log.Error("conn: event dropped", "event", event, "reason", "over one frame")
+	msg, ok := r.encode(event, params)
+	if !ok {
 		return
 	}
 	for _, s := range r.snapshot() {
-		c, ok := s.current().(rpc.Caller)
-		if !ok || !to.Includes(c) {
-			continue
+		if c, ok := s.current().(rpc.Caller); ok && to.Includes(c) {
+			r.send(s, msg)
 		}
-		s.mu.Lock()
-		err := s.mux.Send(0, msg)
-		s.mu.Unlock()
-		if err != nil {
-			r.remove(s)
-			r.log.Warn("conn: closing connection", "phase", "event", "reason", err.Error())
-			s.cancel(err) // the connection's own goroutines close the socket; Notify never waits
-			continue
-		}
-		s.wake()
 	}
+}
+
+// NotifyDevice is Notify for the connections of one device only. Each must also be in the
+// audience to, so a device of a member outside it gets nothing.
+func (r *Registry) NotifyDevice(_ context.Context, deviceID, event string, params any, to rpc.Audience) {
+	msg, ok := r.encode(event, params)
+	if !ok {
+		return
+	}
+	for _, s := range r.snapshot() {
+		if c, ok := s.current().(rpc.Caller); ok && c.DeviceID() == deviceID && to.Includes(c) {
+			r.send(s, msg)
+		}
+	}
+}
+
+// encode is the notification of event; false, after logging why, when it reaches nobody.
+func (r *Registry) encode(event string, params any) ([]byte, bool) {
+	msg, err := json.Marshal(notification{JSONRPC: "2.0", Method: event, Params: params})
+	if err != nil {
+		r.log.Error("conn: event dropped", "event", event, "reason", "encode", "error_type", fmt.Sprintf("%T", err))
+		return nil, false
+	}
+	if len(msg) > frame.MaxPayload {
+		r.log.Error("conn: event dropped", "event", event, "reason", "over one frame")
+		return nil, false
+	}
+	return msg, true
+}
+
+// send queues msg on channel 0 of s, or drops and closes s when its queue is full.
+func (r *Registry) send(s *served, msg []byte) {
+	s.mu.Lock()
+	err := s.mux.Send(0, msg)
+	s.mu.Unlock()
+	if err != nil {
+		r.remove(s)
+		r.log.Warn("conn: closing connection", "phase", "event", "reason", err.Error())
+		s.cancel(err) // the connection's own goroutines close the socket; Notify never waits
+		return
+	}
+	s.wake()
 }
