@@ -108,7 +108,7 @@ func (s *Service) wantCommitted(ctx context.Context, v session.Session) error {
 // cancel ends an entry in cancelled. For an entry that holds the slot it stops the step, waits
 // for it, and undoes the rebase before the move, after which the commit to go back to is gone.
 // When the undo fails, cancel returns why, the entry keeps its state, and the worker ends it in
-// cancelled later.
+// cancelled later. Of a branch update only the update is cancelled: the entry is pr_open again.
 func (s *Service) cancel(ctx context.Context, landingID string) error {
 	// A caller that gives up must not leave half a cancel.
 	ctx = context.WithoutCancel(ctx)
@@ -117,7 +117,7 @@ func (s *Service) cancel(ctx context.Context, landingID string) error {
 		return err
 	}
 	defer unmark()
-	resolving := cur.State == StateResolving
+	resolving, update := cur.State == StateResolving, cur.Detail.Update
 	s.stopStep(landingID)
 	if resolving {
 		s.interruptAgent(ctx, cur.SessionID)
@@ -135,6 +135,8 @@ func (s *Service) cancel(ctx context.Context, landingID string) error {
 			if err := s.leave(ctx, cur, StateCancelled, cur.Detail); err != nil {
 				return err
 			}
+		case update: // undone, and the pull request stays open
+			return nil
 		default: // the step, or an undo that was due, has ended its rebase
 			err := s.move(ctx, cur.ID, cur.State, StateCancelled, cur.Detail)
 			if !errors.Is(err, errMoved) {
