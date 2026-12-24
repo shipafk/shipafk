@@ -170,7 +170,8 @@ func newHarness(t *testing.T, mods ...func(*approval.Config)) *harness {
 		role := map[string]string{"own": "member", "owner": "owner", "admin": "admin", "peer": "member"}[name]
 		h.exec(`INSERT INTO members (id, display_name, role, created_at) VALUES (?, ?, ?, 1)`, c.member, name, role)
 		h.exec(`INSERT INTO devices (id, member_id, name, platform, noise_pubkey, sign_pubkey, proof_pubkey, created_at)
-			VALUES (?, ?, ?, 'ios', zeroblob(32), x'00', x'00', 1)`, c.device, c.member, name+" phone")
+			VALUES (?, ?, ?, 'ios', ?, x'00', x'00', 1)`, c.device, c.member, name+" phone",
+			bytes.Repeat([]byte{c.device[len(c.device)-1]}, 32))
 	}
 	h.exec(`INSERT INTO projects (id, slug, name, path, default_branch, created_at) VALUES (?, 'p', 'P', '/p', 'main', 1)`, projectID)
 	for i, s := range []string{sessionID, otherSession} {
