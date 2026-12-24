@@ -216,6 +216,24 @@ func (r projectRepo) locate(ctx context.Context, file ID) (string, *projectBlob,
 			return name, &b, nil
 		}
 	}
+	// Nothing is there. A link or a file in the place of one of its folders is refused,
+	// and not reported as a file that can be made.
+	var above []string
+	for _, name := range paths {
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			above = append(above, dir)
+		}
+	}
+	// The tree holds files and links, never folders, so any entry of these names is one.
+	entries, err := r.tree(ctx, above)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, dir := range above {
+		if _, ok := entries[dir]; ok {
+			return "", nil, errProjectNotFile
+		}
+	}
 	return paths[0], nil, nil
 }
 

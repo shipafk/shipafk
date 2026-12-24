@@ -95,6 +95,19 @@ func (r *Root) Lstat(name string) (fs.FileInfo, error) {
 	return r.stat("lstat", name, r.root.Lstat)
 }
 
+// Readlink returns the target of the symlink name, as it is written. Nothing is followed
+// in the last element.
+func (r *Root) Readlink(name string) (string, error) {
+	if !valid(name) {
+		return "", ErrDenied
+	}
+	target, err := r.root.Readlink(name)
+	if err != nil {
+		return "", fail("readlink", name, err)
+	}
+	return target, nil
+}
+
 func (r *Root) stat(op, name string, st func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
 	if !valid(name) {
 		return nil, ErrDenied

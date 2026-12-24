@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -271,8 +274,20 @@ func (s *Service) diff(ctx context.Context, req *rpc.Request) (any, error) {
 	}
 
 	args := []string{"--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-z"}
+	dir := root.Dir
 	switch {
 	case untracked && !p.Staged: // the whole file as added
+		// git would open the path itself and follow a folder that has become a link, so
+		// it is given a copy that was read inside the root.
+		copied, remove, err := copyForDiff(root.Dir, p.Path)
+		if errors.Is(err, fs.ErrNotExist) {
+			return diffReport{Hunks: []diffHunk{}}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer remove()
+		dir = copied
 		args = append(args, "--no-index", "--", "/dev/null", p.Path)
 	default:
 		if p.Staged {
@@ -285,13 +300,68 @@ func (s *Service) diff(ctx context.Context, req *rpc.Request) (any, error) {
 		}
 		args = append(args, ":(literal)"+p.Path)
 	}
-	res, err := r.Run(ctx, git.Cmd{Dir: root.Dir, Sub: "diff", Args: args, ReadOnly: true})
+	res, err := r.Run(ctx, git.Cmd{Dir: dir, Sub: "diff", Args: args, ReadOnly: true})
 	// --no-index exits 1 when the two sides differ.
 	var failed *git.Error
 	if err != nil && !(untracked && !p.Staged && errors.As(err, &failed) && failed.ExitCode == 1) {
 		return nil, err
 	}
 	return parseDiff(res.Stdout, res.StdoutTruncated), nil
+}
+
+// copyForDiff copies the file or link name of the checkout in dir to the same name in a new
+// temporary folder, which remove deletes. Errors name no path.
+func copyForDiff(dir, name string) (copied string, remove func(), err error) {
+	root, err := confine.OpenRoot(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, confine.ErrDenied) {
+		return "", nil, errPath
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	tmp, err := os.MkdirTemp("", "diff-*")
+	if err != nil {
+		return "", nil, errors.New("gitops: no temporary folder for a diff")
+	}
+	remove = func() { _ = os.RemoveAll(tmp) }
+	if err := copyEntry(root, name, info.Mode(), filepath.Join(tmp, filepath.FromSlash(name))); err != nil {
+		remove()
+		if errors.Is(err, confine.ErrDenied) {
+			return "", nil, errPath
+		}
+		return "", nil, errors.New("gitops: a file was not copied for its diff")
+	}
+	return tmp, remove, nil
+}
+
+// copyEntry writes the entry name of root, a regular file or a link, to target.
+func copyEntry(root *confine.Root, name string, mode fs.FileMode, target string) error {
+	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+		return err
+	}
+	if mode&fs.ModeSymlink != 0 {
+		to, err := root.Readlink(name)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(to, target)
+	}
+	in, err := root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode.Perm()|0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
 }
 
 // parseDiff reads the patch text of one file. It stops at maxDiffLines lines or at what

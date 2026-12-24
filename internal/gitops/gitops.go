@@ -139,7 +139,13 @@ func (s *Service) Resolve(ctx context.Context, projectID, root string) (Root, er
 		return Root{}, err
 	}
 	// An empty workdir fails here as a missing folder.
-	info, err := os.Stat(dir)
+	// The daemon made the worktree of an isolated session as a real folder, so a link in
+	// its place is not followed.
+	stat := os.Stat
+	if isolated {
+		stat = os.Lstat
+	}
+	info, err := stat(dir)
 	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
 		return Root{}, errNotFound
 	}

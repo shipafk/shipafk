@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sync/atomic"
 
 	"github.com/shipafk/shipafk/internal/clock"
@@ -104,14 +105,23 @@ func initFS(d *Deps) error {
 func dbRoots(db *sql.DB) fs.RootResolver {
 	return func(ctx context.Context, projectID, root string) (string, error) {
 		var dir sql.NullString
+		var isolated bool
 		var err error
 		if root == "main" {
 			err = db.QueryRowContext(ctx, `SELECT path FROM projects WHERE id = ?`, projectID).Scan(&dir)
 		} else {
-			err = db.QueryRowContext(ctx, `SELECT workdir FROM sessions WHERE id = ? AND project_id = ?`, root, projectID).Scan(&dir)
+			err = db.QueryRowContext(ctx, `SELECT workdir, isolated FROM sessions WHERE id = ? AND project_id = ?`,
+				root, projectID).Scan(&dir, &isolated)
 		}
 		if err == nil && dir.String == "" {
 			err = errors.New("daemon: the root has no folder")
+		}
+		// The daemon made the worktree of an isolated session as a real folder, so a link
+		// in its place is not followed.
+		if err == nil && isolated {
+			if info, lerr := os.Lstat(dir.String); lerr != nil || !info.IsDir() {
+				err = errors.New("daemon: the worktree is not a folder")
+			}
 		}
 		return dir.String, err
 	}

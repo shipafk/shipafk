@@ -343,6 +343,14 @@ func (s *Service) openAttachments(sessionID string, create bool) (*confine.Root,
 	if err != nil {
 		return nil, "", err
 	}
+	// A link in place of the session's folder would take the attachments elsewhere.
+	switch info, err := os.Lstat(session); {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return nil, "", err
+	case !info.IsDir():
+		return nil, "", errors.New("session: the session folder is not a folder")
+	}
 	if create {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return nil, "", err

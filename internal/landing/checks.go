@@ -164,19 +164,36 @@ func (s *Service) openCheckLog(landingID string) (*os.File, error) {
 	if s.cfg.DataDir == "" {
 		return nil, errors.New("landing: there is no data directory")
 	}
+	// The folder and the file are the daemon's own. A link in the place of either is
+	// removed, never written through.
+	if isLink(s.checkLogDir()) {
+		if err := os.Remove(s.checkLogDir()); err != nil {
+			return nil, fmt.Errorf("landing: remove a link in place of the log folder: %w", err)
+		}
+	}
 	if err := os.MkdirAll(s.checkLogDir(), 0o700); err != nil {
 		return nil, fmt.Errorf("landing: make the log folder: %w", err)
 	}
-	f, err := os.OpenFile(filepath.Join(s.checkLogDir(), landingID+".log"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	name := filepath.Join(s.checkLogDir(), landingID+".log")
+	if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("landing: remove the old log file: %w", err)
+	}
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("landing: make the log file: %w", err)
 	}
 	return f, nil
 }
 
+// isLink reports a symlink, or on Windows a junction, at name.
+func isLink(name string) bool {
+	info, err := os.Lstat(name)
+	return err == nil && info.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0
+}
+
 // purgeCheckLogs removes the logs that were last written more than 30 days ago.
 func (s *Service) purgeCheckLogs() {
-	if s.cfg.DataDir == "" {
+	if s.cfg.DataDir == "" || isLink(s.checkLogDir()) {
 		return
 	}
 	entries, err := os.ReadDir(s.checkLogDir())
