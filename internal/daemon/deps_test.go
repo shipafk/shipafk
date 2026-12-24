@@ -36,7 +36,10 @@ var spec33 = []string{
 //     runtime and helpers of modernc.org/sqlite (this is what keeps sqlite free of cgo);
 //   - github.com/dustin/go-humanize, github.com/google/uuid, github.com/mattn/go-isatty,
 //     github.com/ncruces/go-strftime, github.com/remyoudompheng/bigfft: imported by
-//     modernc.org/sqlite or modernc.org/libc themselves.
+//     modernc.org/sqlite or modernc.org/libc themselves;
+//   - github.com/jackc/pgpassfile, github.com/jackc/pgservicefile: imported by
+//     github.com/jackc/pgx/v5/pgconn; filippo.io/edwards25519: imported by
+//     github.com/go-sql-driver/mysql (both drivers are first linked by internal/db).
 var transitive = []string{
 	"golang.org/x/net",
 	"golang.org/x/text",
@@ -48,6 +51,9 @@ var transitive = []string{
 	"github.com/mattn/go-isatty",
 	"github.com/ncruces/go-strftime",
 	"github.com/remyoudompheng/bigfft",
+	"github.com/jackc/pgpassfile",
+	"github.com/jackc/pgservicefile",
+	"filippo.io/edwards25519",
 }
 
 // toolOnly must never appear in a binary (they come from the tool directives).
