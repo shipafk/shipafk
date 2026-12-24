@@ -51,6 +51,8 @@ type Detail struct {
 	LogTail  string   `json:"log_tail,omitempty"`
 	Reason   string   `json:"reason,omitempty"`
 	Dirty    bool     `json:"dirty,omitempty"`
+	Diff     string   `json:"diff,omitempty"`     // the agent's resolution, while it awaits review
+	DiffCut  bool     `json:"diff_cut,omitempty"` // true when Diff was cut to fit
 }
 
 // Mode lands an entry in one way; "queue" and "pr" register one.
