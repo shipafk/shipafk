@@ -322,6 +322,7 @@ type row struct {
 	Scope     string  `json:"scope"`
 	Detail    *string `json:"detail"`
 	CheckedAt int64   `json:"checked_at"`
+	SharedBy  *string `json:"shared_by,omitempty"`
 }
 
 func opt(s string) *string {
@@ -414,6 +415,9 @@ func (s *Service) list(ctx context.Context, req *rpc.Request) (any, error) {
 			ID: sl.m.ID, Name: sl.m.Name, Status: string(sl.st.Status), Identity: opt(sl.st.Identity),
 			Installed: opt(sl.st.InstalledVer), Scope: string(sl.scope), Detail: opt(detail),
 			CheckedAt: sl.st.CheckedAt.UnixMilli(),
+		}
+		if r.SharedBy, err = s.sharedBy(ctx, sl.st); err != nil {
+			s.cfg.Logger.Warn("integration sharer lookup failed", "integration", sl.m.ID, "scope", sl.scope, "error", err)
 		}
 		b, err := json.Marshal(r)
 		if err != nil {

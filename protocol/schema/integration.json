@@ -15,11 +15,12 @@
         "installed": {"type": ["string", "null"]},
         "scope": {"$ref": "#/$defs/integration_scope"},
         "detail": {"type": ["string", "null"]},
-        "checked_at": {"$ref": "common.json#/$defs/time_ms"}
+        "checked_at": {"$ref": "common.json#/$defs/time_ms"},
+        "shared_by": {"$ref": "common.json#/$defs/display_name"}
       },
       "required": ["id", "name", "status", "identity", "installed", "scope", "detail", "checked_at"],
       "additionalProperties": false,
-      "description": "One integration for one scope."
+      "description": "One integration for one scope. shared_by is the member who shared a server connection, absent when not known."
     }
   },
   "methods": {

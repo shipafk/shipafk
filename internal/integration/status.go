@@ -76,6 +76,9 @@ func RunStatus(ctx context.Context, clk clock.Clock, s Status, env []string) (St
 type Checker struct {
 	st  *Store
 	clk clock.Clock
+	// offline reports a failure that says nothing about the sign-in; nil means every failure
+	// counts.
+	offline func(StatusResult) bool
 }
 
 // NewChecker returns a Checker that stores into st and reads time from clk.
@@ -84,7 +87,7 @@ func NewChecker(st *Store, clk clock.Clock) *Checker { return &Checker{st: st, c
 // Check runs detect (when the manifest has one) and status for (scope, scopeID) and stores
 // the new State: missing, installed, connected, or error (only when the row was connected
 // or error before). A manifest with no status command keeps a connected or error row as it
-// is, because nothing can tell otherwise.
+// is, because nothing can tell otherwise, and so does a failure that offline reports.
 func (c *Checker) Check(ctx context.Context, m Manifest, scope Scope, scopeID string, env []string) (State, error) {
 	prior, had, err := c.st.Get(ctx, m.ID, scope, scopeID)
 	if err != nil {
@@ -118,6 +121,9 @@ func (c *Checker) Check(ctx context.Context, m Manifest, scope Scope, scopeID st
 	switch {
 	case res.OK:
 		next.Status, next.Identity = StatusConnected, res.Identity
+	case wasConnected && c.offline != nil && c.offline(res):
+		next.Status, next.Identity = prior.Status, prior.Identity
+		_, next.Detail = splitNotice(prior.Detail)
 	case wasConnected:
 		next.Status, next.Detail = StatusError, res.Detail
 	default:
