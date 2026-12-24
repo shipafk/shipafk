@@ -72,6 +72,14 @@ type control struct {
 	pipes    map[*pipe]struct{} // waiting and joined pipes announced on this socket
 	pending  int                // how many of pipes are still waiting
 	pace     bucket             // the throttle shared by all pipes of the server
+	wake     chan struct{}      // makes tellUsage look before its next tick
+}
+
+// reporting is a Usage that reports to the control plane (report.go): it is told when a
+// server connects, and tells when an answer changed a server's numbers.
+type reporting interface {
+	connected(serverID string)
+	onAnswer(func(serverID string))
 }
 
 // pipe is one app connection, joined to a daemon accept socket once accepted. Fields other
@@ -107,6 +115,16 @@ func New(cfg Config) *Server {
 	if s.usage == nil {
 		s.usage = newMemUsage()
 	}
+	if r, ok := s.usage.(reporting); ok {
+		r.onAnswer(func(sid string) {
+			s.mu.Lock()
+			c := s.controls[sid]
+			s.mu.Unlock()
+			if c != nil {
+				c.wakeUp()
+			}
+		})
+	}
 	s.ids = id.NewGenerator(s.clk.Now)
 	s.mux = http.NewServeMux()
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
@@ -131,7 +149,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c := &control{serverID: sid, ws: ws, pipes: map[*pipe]struct{}{}}
+	c := &control{serverID: sid, ws: ws, pipes: map[*pipe]struct{}{}, wake: make(chan struct{}, 1)}
 	s.mu.Lock()
 	old := s.controls[sid]
 	s.controls[sid] = c
@@ -146,6 +164,15 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 	stop := make(chan struct{})
 	tick := s.clk.NewTicker(liveness / 2)
 	go s.keepalive(ws, tick, stop)
+	if r, ok := s.usage.(reporting); ok {
+		r.connected(sid)
+	}
+	usageTick := s.clk.NewTicker(liveness / 2)
+	told := make(chan struct{})
+	go func() {
+		defer close(told)
+		s.tellUsage(c, usageTick, stop)
+	}()
 	for { // the daemon sends nothing here; reading answers pings and sees the close
 		if _, _, err := ws.Read(context.Background()); err != nil {
 			break
@@ -153,6 +180,7 @@ func (s *Server) serveControl(w http.ResponseWriter, r *http.Request) {
 	}
 	close(stop)
 	_ = ws.CloseNow()
+	<-told
 
 	s.mu.Lock()
 	if s.controls[sid] == c {
@@ -446,12 +474,16 @@ func (s *Server) account(p *pipe, n int) bool {
 	now := s.clk.Now()
 	sid := p.ctl.serverID
 	total := s.usage.Add(sid, now, int64(n))
-	if !s.lim.enforced() {
+	allowance := s.allowance(sid)
+	if !s.lim.enforced(allowance) {
 		return true
 	}
+	if total > allowance {
+		p.ctl.wakeUp() // the daemon learns of a crossing at once
+	}
 	before := total - int64(n)
-	if before <= s.lim.AllowanceBytes {
-		if total > s.lim.AllowanceBytes {
+	if before <= allowance {
+		if total > allowance {
 			s.log.Info("relay: server over its allowance, throttling", "server", identity.Fingerprint(sid))
 		}
 		return true

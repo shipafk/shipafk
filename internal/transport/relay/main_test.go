@@ -5,8 +5,10 @@ package relay
 
 import (
 	"bytes"
+	"errors"
 	"net"
 	"net/http"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +54,39 @@ func TestF03_B_mainListensOnTheListenFlagAndServesHealthz(t *testing.T) {
 			t.Fatal("no 200 from /healthz on the --listen address within 5 s")
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// F-29: -control-url and the token come together, and the URL is https. Anything else
+// stops the start with a text that holds no token.
+func TestF29_mainStopsOnHalfOrBadReportingSettings(t *testing.T) {
+	const token = "test-relay-token-0123456789abcdef0123"
+	for name, c := range map[string]struct {
+		token string
+		args  []string
+		want  string
+	}{
+		"url without token": {"", []string{"-control-url", "https://control.example.invalid"}, envRelayToken},
+		"token without url": {token, nil, "-control-url"},
+		"url without https": {token, []string{"-control-url", "http://control.example.invalid"}, "https"},
+		"url with a user":   {token, []string{"-control-url", "https://u:" + token + "@control.example.invalid"}, "https"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cmd := testkit.HelperCommand(t, "relay", append([]string{"-listen", freeAddr(t)}, c.args...)...)
+			cmd.Env = append(cmd.Env, envRelayToken+"="+c.token)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			var exit *exec.ExitError
+			if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 2 {
+				t.Fatalf("run: %v, want exit 2", err)
+			}
+			if !strings.Contains(stderr.String(), c.want) {
+				t.Errorf("stderr does not say %q", c.want)
+			}
+			if strings.Contains(stderr.String(), token) {
+				t.Error("stderr holds the token")
+			}
+		})
 	}
 }
 

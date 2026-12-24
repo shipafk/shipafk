@@ -243,6 +243,9 @@ func (p *peer) sync(t *testing.T) {
 func (p *peer) clientEvent(t *testing.T) string {
 	t.Helper()
 	ev := p.text(t)
+	for ev["event"] == "usage" { // relay.usage may come at any time (PROTOCOL.md 10.2)
+		ev = p.text(t)
+	}
 	c, _ := ev["conn"].(string)
 	if ev["event"] != "client" || len(ev) != 2 || !connIDRe.MatchString(c) {
 		t.Fatalf("%s: got relay message with members %v, want {event:client, conn:c_<ULID>}", p.name, keys(ev))

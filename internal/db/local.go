@@ -913,6 +913,23 @@ func (s *Service) runtimeProgram(ctx context.Context) (string, error) {
 	return program, nil
 }
 
+// RunningContainers counts the running containers that carry this product's label. It is 0
+// when no container program answers, and an error when ctx ends or the program fails.
+func (s *Service) RunningContainers(ctx context.Context) (int, error) {
+	program, err := s.runtimeProgram(ctx)
+	if ctx.Err() != nil {
+		return 0, ctx.Err()
+	}
+	if err != nil {
+		return 0, nil
+	}
+	r, err := s.command(ctx, shortTimeout, program, "ps", "--quiet", "--filter", "label="+labelProduct+"="+brand.Slug)
+	if err != nil {
+		return 0, err
+	}
+	return len(strings.Fields(r.stdout)), nil
+}
+
 // inspected is what inspect says about a container or a volume.
 type inspected struct {
 	labels  map[string]string
