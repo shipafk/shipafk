@@ -5,6 +5,9 @@
 // A step may change the state of its entry itself, so the worker reads the row again after
 // each step and goes on from what it finds. An entry that waits for a resolution goes on to
 // the checks when something moves it to checking.
+//
+// An entry gives up its slot only after its rebase has been undone (leave). While that fails
+// it keeps its state, no step runs for it, and it is tried again later.
 package landing
 
 import (
@@ -12,9 +15,13 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/rpc"
 )
+
+// abortRetry is how long the worker waits before it tries a failed undo again.
+const abortRetry = time.Minute
 
 // The modes of a landing that the worker knows by name.
 const modeQueue = "queue"
@@ -23,7 +30,6 @@ const modeQueue = "queue"
 const (
 	reasonStepFailed    = "Landing failed. The server log has the details."
 	reasonRestarted     = "The server restarted while a conflict was being resolved, so the rebase was undone."
-	reasonNotUndone     = "The server restarted and the rebase of this session could not be undone."
 	reasonNoLandingMode = "This way of landing is not available on this server."
 )
 
@@ -48,11 +54,35 @@ type workerState struct {
 	stopQueue   context.CancelFunc
 	queueClosed bool
 	queueWG     sync.WaitGroup
-	workers     map[string]bool               // by project: true when it has to look again
-	parked      map[string]string             // by project: the entry that waits for a resolution
-	inflight    map[string]context.CancelFunc // by landing: stops the step that runs for it
+	workers     map[string]bool     // by project: true when it has to look again
+	parked      map[string]string   // by project: the entry that waits for a resolution
+	inflight    map[string]stepRun  // by landing: the step that runs for it
+	cancelling  map[string]int      // by landing: how many cancels are at work on it
+	leavings    map[string]*leaving // by landing
+	undoEvery   time.Duration       // zero: abortRetry
 	modes       map[string]Mode
 	onLanded    []func(ctx context.Context, l Landing)
+
+	// gate makes a cancel, and an approval, exclude the move of the pipeline to another state,
+	// so that a cancel never stops a push that has started. It is taken before queueMu.
+	gate sync.Mutex
+}
+
+// stepRun is the step that runs for an entry.
+type stepRun struct {
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the step and what follows it have returned
+}
+
+// leaving is the undo of one entry's rebase and where the entry goes after it.
+type leaving struct {
+	mu sync.Mutex // held while abort and the move after it run: one abort per entry at a time
+
+	// The rest is guarded by queueMu.
+	due      bool // the entry has not got to its target yet
+	from, to string
+	detail   Detail
+	retrying bool // a goroutine will try again
 }
 
 // RegisterMode sets how entries of the mode name are landed.
@@ -143,6 +173,12 @@ func (s *Service) Start() error {
 	s.queueWG.Add(1)
 	go func() {
 		defer s.queueWG.Done()
+		// A project without an interrupted entry does not wait for the others.
+		for _, projectID := range queued {
+			if !slices.ContainsFunc(left, func(l Landing) bool { return l.ProjectID == projectID }) {
+				s.wake(projectID)
+			}
+		}
 		s.restore(ctx, left)
 		for _, projectID := range queued {
 			s.wake(projectID)
@@ -183,23 +219,165 @@ func (s *Service) queuedProjects(ctx context.Context) ([]string, error) {
 
 // restore undoes the rebase of each entry an earlier run left. One that was being rebased,
 // checked or pushed goes back to the front of the queue. One that had a conflict needs its
-// member, because the resolution is lost.
+// member, because the resolution is lost. One whose rebase cannot be undone yet keeps its
+// state and is tried again, without holding up the others.
 func (s *Service) restore(ctx context.Context, left []Landing) {
-	for _, l := range left {
-		abortErr := s.stepsOf().abort(ctx, l)
-		if ctx.Err() != nil {
-			return // closing: the next start does this again
-		}
+	// Every target is remembered first, so that nothing runs for an entry before its undo.
+	planned := make([]*leaving, len(left))
+	for i, l := range left {
 		to, detail := StateQueued, Detail{}
-		switch {
-		case abortErr != nil:
-			s.cfg.Logger.Error("a rebase was not undone", "landing", l.ID, "error", abortErr)
-			to, detail = StateNeedsAttention, Detail{Files: l.Detail.Files, Reason: reasonNotUndone}
-		case l.State == StateConflict || l.State == StateResolving || l.State == StateAwaitingReview:
+		if l.State == StateConflict || l.State == StateResolving || l.State == StateAwaitingReview {
 			to, detail = StateNeedsAttention, Detail{Files: l.Detail.Files, Reason: reasonRestarted}
 		}
-		if err := s.move(ctx, l.ID, l.State, to, detail); err != nil {
-			s.cfg.Logger.Error("a landing was not taken up again", "landing", l.ID, "error", err)
+		planned[i] = s.plan(l, to, detail)
+	}
+	var wg sync.WaitGroup
+	for i, l := range left {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = s.arrive(ctx, l.ID, planned[i]) // logged and tried again there
+		}()
+	}
+	wg.Wait()
+}
+
+// leave is how an entry with a rebase of ours leaves its state: abort first, and the move to
+// the state to only after that has succeeded. When abort fails, the entry keeps its state and
+// its commit, the worker tries again later, and the error is returned.
+func (s *Service) leave(ctx context.Context, l Landing, to string, detail Detail) error {
+	return s.arrive(ctx, l.ID, s.plan(l, to, detail))
+}
+
+// plan remembers that l is to go to the state to once its rebase is undone. A target that is
+// remembered already stays, unless the new one is cancelled.
+func (s *Service) plan(l Landing, to string, detail Detail) *leaving {
+	u := s.leavingOf(l.ID)
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	if !u.due || to == StateCancelled {
+		u.due, u.from, u.to, u.detail = true, l.State, to, detail
+	}
+	return u
+}
+
+func (s *Service) leavingOf(landingID string) *leaving {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	if s.leavings == nil {
+		s.leavings = map[string]*leaving{}
+	}
+	u := s.leavings[landingID]
+	if u == nil {
+		u = &leaving{}
+		s.leavings[landingID] = u
+	}
+	return u
+}
+
+// arrive undoes the rebase of an entry and moves it to its remembered target, if it still has
+// one.
+func (s *Service) arrive(ctx context.Context, landingID string, u *leaving) error {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	s.queueMu.Lock()
+	due, from, to, detail := u.due, u.from, u.to, u.detail
+	s.queueMu.Unlock()
+	if !due {
+		return nil
+	}
+	// Forgotten before the move, which wakes a worker that may take the entry at once.
+	forget := func() {
+		s.queueMu.Lock()
+		defer s.queueMu.Unlock()
+		u.due = false
+	}
+
+	read := context.WithoutCancel(ctx)
+	cur, err := s.get(read, landingID)
+	if errors.Is(err, errNoLanding) || err == nil && cur.State != from {
+		forget() // something else has moved or removed it
+		return nil
+	}
+	if err == nil {
+		err = s.stepsOf().abort(ctx, cur)
+	}
+	if err == nil {
+		forget()
+		if err = s.move(read, landingID, from, to, detail); err == nil || errors.Is(err, errMoved) {
+			return nil
+		}
+	}
+	if ctx.Err() == nil {
+		s.cfg.Logger.Error("a rebase was not undone", "landing", landingID, "error", err)
+	}
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	u.due = true
+	s.retryLocked(landingID, u)
+	return err
+}
+
+// retryLocked starts the goroutine that tries an undo again, unless one waits already or the
+// service does not run. The caller holds queueMu.
+func (s *Service) retryLocked(landingID string, u *leaving) {
+	if u.retrying || s.queueCtx == nil || s.queueClosed {
+		return
+	}
+	u.retrying = true
+	ctx, every := s.queueCtx, s.undoEvery
+	if every == 0 {
+		every = abortRetry
+	}
+	s.queueWG.Add(1)
+	go func() {
+		defer s.queueWG.Done()
+		for {
+			timer := s.cfg.Clock.NewTimer(every)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C():
+			}
+			_ = s.arrive(ctx, landingID, u) // logged there
+			s.queueMu.Lock()
+			done := !u.due
+			u.retrying = !done
+			s.queueMu.Unlock()
+			if done {
+				return
+			}
+		}
+	}()
+}
+
+// held reports whether a cancel, or an undo that has not succeeded yet, has the entry. No step
+// runs for it then.
+func (s *Service) held(landingID string) bool {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	return s.heldLocked(landingID)
+}
+
+func (s *Service) heldLocked(landingID string) bool {
+	u := s.leavings[landingID]
+	return s.cancelling[landingID] > 0 || u != nil && u.due
+}
+
+// markCancelling keeps steps from starting for an entry until unmark is called.
+func (s *Service) markCancelling(landingID string) (unmark func()) {
+	s.queueMu.Lock()
+	defer s.queueMu.Unlock()
+	if s.cancelling == nil {
+		s.cancelling = map[string]int{}
+	}
+	s.cancelling[landingID]++
+	return func() {
+		s.queueMu.Lock()
+		defer s.queueMu.Unlock()
+		if s.cancelling[landingID]--; s.cancelling[landingID] == 0 {
+			delete(s.cancelling, landingID)
 		}
 	}
 }
@@ -238,12 +416,15 @@ func (s *Service) wake(projectID string) {
 	}()
 }
 
-// interrupt stops the step that runs for a landing, if one does.
-func (s *Service) interrupt(landingID string) {
+// stopStep stops the step that runs for a landing, if one does, and waits until it has
+// returned.
+func (s *Service) stopStep(landingID string) {
 	s.queueMu.Lock()
-	defer s.queueMu.Unlock()
-	if cancel := s.inflight[landingID]; cancel != nil {
-		cancel()
+	run, ok := s.inflight[landingID]
+	s.queueMu.Unlock()
+	if ok {
+		run.cancel()
+		<-run.done
 	}
 }
 
@@ -292,13 +473,10 @@ func (s *Service) turn(ctx context.Context, projectID string) bool {
 		if !s.unpark(projectID, l.ID) {
 			return false
 		}
-		switch l.State {
-		case StateChecking: // the resolution was approved
+		if l.State == StateChecking { // the resolution was approved
 			s.runTurn(ctx, l, func(ctx context.Context) (string, Detail, error) {
 				return "", Detail{}, s.pipeline(ctx, l, StateChecking)
 			})
-		case StateCancelled:
-			s.undoRebase(ctx, l)
 		}
 		return true
 	}
@@ -335,18 +513,30 @@ func (s *Service) turn(ctx context.Context, projectID string) bool {
 func (s *Service) runTurn(ctx context.Context, l Landing, land func(context.Context) (string, Detail, error)) {
 	stepCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	run := stepRun{cancel: cancel, done: make(chan struct{})}
 	s.queueMu.Lock()
-	if s.inflight == nil {
-		s.inflight = map[string]context.CancelFunc{}
+	if s.heldLocked(l.ID) {
+		s.queueMu.Unlock()
+		return
 	}
-	s.inflight[l.ID] = cancel
+	if s.inflight == nil {
+		s.inflight = map[string]stepRun{}
+	}
+	s.inflight[l.ID] = run
 	s.queueMu.Unlock()
+	// A cancel waits for all of this, what follows the step included.
+	defer func() {
+		s.queueMu.Lock()
+		delete(s.inflight, l.ID)
+		s.queueMu.Unlock()
+		close(run.done)
+	}()
 	to, detail, landErr := land(stepCtx)
-	s.queueMu.Lock()
-	delete(s.inflight, l.ID)
-	s.queueMu.Unlock()
 	if ctx.Err() != nil {
 		return // closing: the next Start takes the entry up
+	}
+	if s.held(l.ID) {
+		return // the cancel, or the next try of the undo, goes on from here
 	}
 
 	cur, err := s.get(ctx, l.ID)
@@ -357,7 +547,6 @@ func (s *Service) runTurn(ctx context.Context, l Landing, land func(context.Cont
 	switch {
 	case cur.State == StateCancelled:
 		s.unpark(cur.ProjectID, cur.ID)
-		s.undoRebase(ctx, cur)
 	case landErr != nil:
 		s.unpark(cur.ProjectID, cur.ID)
 		s.failTurn(ctx, cur, landErr)
@@ -368,22 +557,12 @@ func (s *Service) runTurn(ctx context.Context, l Landing, land func(context.Cont
 	}
 }
 
-// undoRebase ends the rebase of an entry.
-func (s *Service) undoRebase(ctx context.Context, l Landing) {
-	if err := s.stepsOf().abort(ctx, l); err != nil {
-		s.cfg.Logger.Error("a rebase was not undone", "landing", l.ID, "error", err)
-	}
-}
-
 // failTurn ends an entry whose step failed and that still holds the slot.
 func (s *Service) failTurn(ctx context.Context, l Landing, cause error) {
 	s.cfg.Logger.Error("a landing failed", "landing", l.ID, "state", l.State, "error", cause)
-	if !busy(l.State) {
+	// A cancel, or an undo that is still due, keeps its own target and reason.
+	if !busy(l.State) || s.held(l.ID) {
 		return
-	}
-	// After the rebase the branch is complete, so only an unfinished rebase is undone.
-	if l.State != StateChecking && l.State != StatePushing {
-		s.undoRebase(ctx, l)
 	}
 	detail := Detail{Files: l.Detail.Files, Reason: reasonStepFailed}
 	// Only an rpc.Error carries a message that is written for the member.
@@ -391,9 +570,7 @@ func (s *Service) failTurn(ctx context.Context, l Landing, cause error) {
 	if errors.As(cause, &told) {
 		detail.Reason = told.Message
 	}
-	if err := s.move(ctx, l.ID, l.State, StateNeedsAttention, detail); err != nil {
-		s.cfg.Logger.Error("a landing was not stopped", "landing", l.ID, "error", err)
-	}
+	_ = s.leave(ctx, l, StateNeedsAttention, detail) // logged and tried again there
 }
 
 // queueMode lands an entry by rebasing it, checking it and moving the default branch.
@@ -415,11 +592,13 @@ func (s *Service) pipeline(ctx context.Context, l Landing, at string) error {
 	// enter moves the entry to the state to, keeping its detail, and reports whether the
 	// steps of that state may run.
 	enter := func(to string) (bool, error) {
+		s.gate.Lock()
+		defer s.gate.Unlock()
 		cur, err := s.get(read, id)
 		if err != nil {
 			return false, err
 		}
-		if !busy(cur.State) || ctx.Err() != nil {
+		if !busy(cur.State) || ctx.Err() != nil || s.held(id) {
 			return false, nil
 		}
 		if cur.State != to {
@@ -450,7 +629,7 @@ func (s *Service) pipeline(ctx context.Context, l Landing, at string) error {
 		if err != nil {
 			return false, err
 		}
-		if busy(cur.State) {
+		if busy(cur.State) && !s.held(id) {
 			return false, errStopped
 		}
 		return false, nil

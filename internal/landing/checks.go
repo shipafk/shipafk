@@ -60,7 +60,8 @@ type checkResult struct {
 }
 
 // check runs the project's check command in the worktree of l. When it passes the entry goes
-// on. When it does not, the rebase is undone and the entry is checks_failed.
+// on. When it does not, the rebase is undone and the entry is checks_failed; while the undo
+// fails, the entry stays in checking.
 func (s *Service) check(ctx context.Context, l Landing) (step, error) {
 	s.purgeCheckLogs()
 	sess, err := s.cfg.Sessions.Get(ctx, l.SessionID)
@@ -118,8 +119,9 @@ func (s *Service) check(ctx context.Context, l Landing) (step, error) {
 		detail.Reason = checksChangedText
 	}
 	// checks_failed holds no slot and keeps no saved commit, so the rebase is undone first.
-	s.undoRebase(ctx, l)
-	return stop, s.move(ctx, l.ID, StateChecking, StateChecksFailed, detail)
+	l.State = StateChecking
+	_ = s.leave(context.WithoutCancel(ctx), l, StateChecksFailed, detail) // logged and tried again there
+	return stop, nil
 }
 
 // treeState returns the commit that is checked out in dir and whether a tracked file is

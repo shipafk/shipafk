@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -329,20 +330,227 @@ func TestF19_RestartEndsEveryStateAsWritten(t *testing.T) {
 	}
 }
 
-func TestF19_RestartWithFailedAbortNeedsAttention(t *testing.T) {
-	h := newWorkerRig(t)
-	h.s.steps.abort = func(context.Context, Landing) error { return errors.New("no") }
-	h.put("l1", "p1", StateChecking)
+// workerAbort is an abort that fails until works is set.
+type workerAbort struct {
+	works atomic.Bool
+	tries atomic.Int32
+	mu    sync.Mutex
+	seen  []Landing // the row at each call
+}
 
-	ctx := context.Background()
-	left, err := h.s.interrupted(ctx)
-	if err != nil {
+func (a *workerAbort) rows() []Landing {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.seen)
+}
+
+// flakyAbort replaces the abort step and makes the worker try again soon. It is called before
+// the first worker runs.
+func (h *workerRig) flakyAbort() *workerAbort {
+	a := &workerAbort{}
+	h.s.undoEvery = 5 * time.Millisecond
+	h.s.steps.abort = func(_ context.Context, l Landing) error {
+		row, err := h.s.get(context.Background(), l.ID)
+		if err != nil {
+			return err
+		}
+		a.mu.Lock()
+		a.seen = append(a.seen, row)
+		a.mu.Unlock()
+		a.tries.Add(1)
+		if !a.works.Load() {
+			return errors.New("no")
+		}
+		return nil
+	}
+	return a
+}
+
+// savedCommit gives an entry the commit that Rebase would have saved.
+func (h *workerRig) savedCommit(id string) {
+	h.t.Helper()
+	h.exec(`UPDATE landings SET detail = json_set(detail, '$.commit', 'abc') WHERE id = ?`, id)
+}
+
+// wantKeptThenMoved checks that the entry stays in from, with its commit, while the abort
+// fails and is tried again, and that it gets to to once the abort works.
+func (h *workerRig) wantKeptThenMoved(a *workerAbort, id, from, to string) Landing {
+	h.t.Helper()
+	h.until("another try", func() bool { return a.tries.Load() >= 3 })
+	if got := h.get(id); got.State != from || got.Detail.Commit != "abc" {
+		h.t.Fatalf("while the abort fails the entry is %s with commit %q, want %s", got.State, got.Detail.Commit, from)
+	}
+	a.works.Store(true)
+	h.waitState(id, to)
+	got := h.get(id)
+	if got.Detail.Commit != "" {
+		h.t.Errorf("the commit %q was kept in %s", got.Detail.Commit, to)
+	}
+	return got
+}
+
+func TestF19_RestartWithFailedAbortKeepsTheEntryAndTriesAgain(t *testing.T) {
+	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	h.put("l1", "p1", StateResolving)
+	h.savedCommit("l1")
+	h.put("l_behind", "p1", StateQueued)
+	// Neither another entry of the restart nor another project waits for it.
+	h.project("p2")
+	h.put("l_other", "p2", StateQueued)
+	h.start()
+
+	h.waitState("l_other", StateLanded)
+	if got := h.get("l_behind"); got.State != StateQueued {
+		t.Errorf("the entry behind is %s while the slot is held", got.State)
+	}
+	got := h.wantKeptThenMoved(undo, "l1", StateResolving, StateNeedsAttention)
+	if got.Detail.Reason != reasonRestarted {
+		t.Errorf("reason %q", got.Detail.Reason)
+	}
+	h.waitState("l_behind", StateLanded)
+}
+
+func TestF19_AFailedAbortInGiveUpKeepsTheEntryAndTriesAgain(t *testing.T) {
+	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	h.start()
+	h.put("l1", "p1", StateResolving)
+	h.savedCommit("l1")
+
+	res, err := h.s.giveUp(context.Background(), h.get("l1"), "why")
+	if err != nil || res != stop {
+		t.Fatalf("giveUp: %v, %v", res, err)
+	}
+	if got := h.wantKeptThenMoved(undo, "l1", StateResolving, StateNeedsAttention); got.Detail.Reason != "why" {
+		t.Errorf("reason %q", got.Detail.Reason)
+	}
+}
+
+func TestF19_AFailedAbortInHaltKeepsTheEntryAndTriesAgain(t *testing.T) {
+	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	h.start()
+	h.put("l1", "p1", StatePushing)
+	h.savedCommit("l1")
+
+	res, err := h.s.halt(context.Background(), h.get("l1"), Detail{Reason: "why"})
+	if err != nil || res != stop {
+		t.Fatalf("halt: %v, %v", res, err)
+	}
+	if got := h.wantKeptThenMoved(undo, "l1", StatePushing, StateNeedsAttention); got.Detail.Reason != "why" {
+		t.Errorf("reason %q", got.Detail.Reason)
+	}
+}
+
+// A pending undo is no failure of a step: its target and its reason stay.
+func TestF19_APendingUndoKeepsItsReason(t *testing.T) {
+	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	first := h.session("p1")
+	told := &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "The worktree is not clean."}
+	h.s.steps.rebase = func(ctx context.Context, l Landing, _ string) ([]string, error) {
+		if l.SessionID != first {
+			return nil, nil
+		}
+		if _, err := h.db.ExecContext(ctx, `UPDATE landings SET detail = json_set(detail, '$.commit', 'abc') WHERE id = ?`,
+			l.ID); err != nil {
+			return nil, err
+		}
+		return nil, told
+	}
+	a, b := h.insert("p1", first), h.enqueue("p1")
+	h.start()
+
+	if got := h.wantKeptThenMoved(undo, a.ID, StateRebasing, StateNeedsAttention); got.Detail.Reason != told.Message {
+		t.Errorf("reason %q", got.Detail.Reason)
+	}
+	h.waitState(b.ID, StateLanded)
+}
+
+func TestF19_ACancelWhoseAbortFailsEndsInCancelledLater(t *testing.T) {
+	for _, pending := range []bool{false, true} {
+		t.Run(fmt.Sprintf("an undo was pending: %t", pending), func(t *testing.T) {
+			h := newWorkerRig(t)
+			undo := h.flakyAbort()
+			h.start()
+			h.put("l1", "p1", StateResolving)
+			h.savedCommit("l1")
+			ctx := context.Background()
+			if pending { // towards needs_attention, which the cancel changes
+				if _, err := h.s.giveUp(ctx, h.get("l1"), "why"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := h.s.cancel(ctx, "l1"); err == nil {
+				t.Fatal("the cancel did not return the error of the abort")
+			}
+			h.wantKeptThenMoved(undo, "l1", StateResolving, StateCancelled)
+		})
+	}
+}
+
+func TestF19_CloseEndsAPendingUndo(t *testing.T) {
+	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	h.s.undoEvery = time.Hour
+	h.start()
+	h.put("l1", "p1", StatePushing)
+	h.savedCommit("l1")
+	if _, err := h.s.halt(context.Background(), h.get("l1"), Detail{Reason: "why"}); err != nil {
 		t.Fatal(err)
 	}
-	h.s.restore(ctx, left)
 
-	if got := h.get("l1"); got.State != StateNeedsAttention || got.Detail.Reason != reasonNotUndone {
-		t.Errorf("%s with %q", got.State, got.Detail.Reason)
+	closed := make(chan error, 1)
+	go func() { closed <- h.s.Close() }()
+	if err := workerReceive(t, closed); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.get("l1"); got.State != StatePushing || got.Detail.Commit != "abc" || undo.tries.Load() != 1 {
+		t.Errorf("%s with commit %q after %d tries", got.State, got.Detail.Commit, undo.tries.Load())
+	}
+}
+
+func TestF19_TheSavedCommitStaysOnlyWhileTheEntryHoldsTheSlot(t *testing.T) {
+	h := newWorkerRig(t)
+	ctx := context.Background()
+	move := func(id, from, to string, d Detail) Detail {
+		t.Helper()
+		if err := h.s.move(ctx, id, from, to, d); err != nil {
+			t.Fatal(err)
+		}
+		return h.get(id).Detail
+	}
+
+	l := h.enqueue("p1")
+	from := StateQueued
+	for _, to := range []string{StateRebasing, StateConflict, StateResolving, StateAwaitingReview, StateChecking, StatePushing} {
+		d := Detail{Diff: "d", DiffCut: true}
+		if to == StateRebasing {
+			d.Commit = "abc"
+		}
+		got := move(l.ID, from, to, d)
+		if got.Commit != "abc" {
+			t.Errorf("%s: commit %q", to, got.Commit)
+		}
+		if review := to == StateAwaitingReview; (got.Diff == "d") != review || got.DiffCut != review {
+			t.Errorf("%s: diff %q, cut %t", to, got.Diff, got.DiffCut)
+		}
+		from = to
+	}
+	move(l.ID, from, StateNeedsAttention, Detail{})
+
+	for _, to := range []string{StateQueued, StateChecksFailed, StateNeedsAttention, StatePROpen, StateLanded, StateCancelled} {
+		h.project("x" + to)
+		l := h.enqueue("x" + to)
+		move(l.ID, StateQueued, StateChecking, Detail{Commit: "abc"})
+		if got := move(l.ID, StateChecking, to, Detail{Commit: "abc", Diff: "d"}); got.Commit != "" || got.Diff != "" {
+			t.Errorf("%s: commit %q, diff %q", to, got.Commit, got.Diff)
+		}
+	}
+	if got := h.get(l.ID).Detail.Commit; got != "" {
+		t.Errorf("needs_attention after the walk kept %q", got)
 	}
 }
 
@@ -540,7 +748,7 @@ func TestF19_AStoppedEntryFreesTheSlot(t *testing.T) {
 				return nil, told
 			}
 		}},
-		{"a step fails", StateNeedsAttention, reasonStepFailed, false, func(h *workerRig, first string) {
+		{"a step fails", StateNeedsAttention, reasonStepFailed, true,func(h *workerRig, first string) {
 			h.s.steps.finish = func(_ context.Context, l Landing) (step, error) {
 				if l.SessionID != first {
 					return next, nil
@@ -579,6 +787,16 @@ func TestF19_AStoppedEntryFreesTheSlot(t *testing.T) {
 
 func TestF19_CancelStopsTheStepAndUndoesTheRebase(t *testing.T) {
 	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	undo.works.Store(true)
+	var returned atomic.Bool
+	abort := h.s.steps.abort
+	h.s.steps.abort = func(ctx context.Context, l Landing) error {
+		if !returned.Load() {
+			t.Error("abort ran beside the step")
+		}
+		return abort(ctx, l)
+	}
 	first := h.session("p1")
 	entered := make(chan struct{}, 1)
 	h.s.steps.check = func(ctx context.Context, l Landing) (step, error) {
@@ -587,26 +805,30 @@ func TestF19_CancelStopsTheStepAndUndoesTheRebase(t *testing.T) {
 		}
 		entered <- struct{}{}
 		<-ctx.Done()
+		time.Sleep(20 * time.Millisecond)
+		returned.Store(true)
 		return stop, ctx.Err()
 	}
 	h.start()
 	a, b := h.insert("p1", first), h.enqueue("p1")
 	workerReceive(t, entered)
 
-	if err := h.s.move(context.Background(), a.ID, StateChecking, StateCancelled, Detail{}); err != nil {
+	if err := h.s.cancel(context.Background(), a.ID); err != nil {
 		t.Fatal(err)
 	}
 	h.waitState(b.ID, StateLanded)
 	if got := h.get(a.ID); got.State != StateCancelled {
 		t.Errorf("the cancelled entry is %s", got.State)
 	}
-	if !slices.Equal(h.undone(), []string{a.ID}) {
-		t.Errorf("aborted %v", h.undone())
+	if rows := undo.rows(); len(rows) != 1 || rows[0].ID != a.ID || rows[0].State != StateChecking {
+		t.Errorf("abort saw %+v, want the entry once, before it was cancelled", rows)
 	}
 }
 
 func TestF19_CancelOfAWaitingEntryUndoesTheRebase(t *testing.T) {
 	h := newWorkerRig(t)
+	undo := h.flakyAbort()
+	undo.works.Store(true)
 	first := h.session("p1")
 	h.s.steps.rebase = func(_ context.Context, l Landing, _ string) ([]string, error) {
 		if l.SessionID == first {
@@ -619,11 +841,16 @@ func TestF19_CancelOfAWaitingEntryUndoesTheRebase(t *testing.T) {
 	// The resolve step of the rig waits and leaves the entry in conflict.
 	h.waitState(a.ID, StateConflict)
 
-	if err := h.s.move(context.Background(), a.ID, StateConflict, StateCancelled, Detail{}); err != nil {
+	if err := h.s.cancel(context.Background(), a.ID); err != nil {
 		t.Fatal(err)
 	}
+	if rows := undo.rows(); len(rows) != 1 || rows[0].ID != a.ID || rows[0].State != StateConflict {
+		t.Errorf("abort saw %+v, want the entry once, before it was cancelled", rows)
+	}
 	h.waitState(b.ID, StateLanded)
-	h.until("the abort", func() bool { return slices.Equal(h.undone(), []string{a.ID}) })
+	if got := h.get(a.ID); got.State != StateCancelled {
+		t.Errorf("the cancelled entry is %s", got.State)
+	}
 }
 
 func TestF19_ARejectedPushStartsAgain(t *testing.T) {

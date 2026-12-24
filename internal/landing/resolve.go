@@ -109,7 +109,11 @@ func (s *Service) resolve(ctx context.Context, l Landing) (step, error) {
 
 		if reason := s.askAgent(ctx, v.ID, files); reason != "" {
 			if ctx.Err() != nil {
-				// Whoever cancelled, or the next start, undoes the rebase.
+				// Whoever cancelled, or the next start, undoes the rebase. A cancel
+				// also has to leave the worktree clean.
+				if s.held(cur.ID) {
+					tidy()
+				}
 				return stop, ctx.Err()
 			}
 			tidy()
@@ -185,39 +189,40 @@ func (s *Service) approve(ctx context.Context, l Landing, memberID string, appro
 	if err != nil {
 		return stop, err
 	}
-	if cur.State != StateAwaitingReview || cur.SessionID != l.SessionID {
+	// An entry that is being cancelled or undone takes no answer any more.
+	if cur.State != StateAwaitingReview || cur.SessionID != l.SessionID || s.held(cur.ID) {
 		return stop, errNoReview
 	}
 	if !approve {
 		return s.giveUp(ctx, cur, "The resolution was rejected.")
 	}
-	detail := cur.Detail
-	detail.Diff, detail.DiffCut = "", false
-	if err := s.move(ctx, cur.ID, StateAwaitingReview, StateChecking, detail); err != nil {
+	// Not beside an abort of this entry, or a cancel that has begun.
+	u := s.leavingOf(cur.ID)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	if s.held(cur.ID) {
+		return stop, errNoReview
+	}
+	if err := s.move(ctx, cur.ID, StateAwaitingReview, StateChecking, cur.Detail); err != nil {
 		return stop, err
 	}
 	return next, nil
 }
 
 // giveUp undoes the rebase of l and moves it to needs_attention with reason, unless it has
-// left the state of l meanwhile.
+// left the state of l meanwhile. While the undo fails, the entry stays as it is.
 func (s *Service) giveUp(ctx context.Context, l Landing, reason string) (step, error) {
 	ctx = context.WithoutCancel(ctx)
 	cur, err := s.get(ctx, l.ID)
 	if err != nil || cur.State != l.State {
 		return stop, err
 	}
-	if err := s.abort(ctx, cur); err != nil {
-		s.cfg.Logger.Warn("a rebase was not undone", "landing_id", cur.ID, "error", err)
-		reason += " The rebase could not be undone."
-	}
-	// abort may have saved something.
-	if cur, err = s.get(ctx, l.ID); err != nil {
-		return stop, err
-	}
 	detail := cur.Detail
-	detail.Reason, detail.Diff, detail.DiffCut = reason, "", false
-	return stop, s.move(ctx, cur.ID, l.State, StateNeedsAttention, detail)
+	detail.Reason = reason
+	_ = s.leave(ctx, cur, StateNeedsAttention, detail) // logged and tried again there
+	return stop, nil
 }
 
 // askAgent sends the prompt and waits for the end of the agent's turn. It returns "" when

@@ -139,14 +139,13 @@ func (s *Service) inspect(ctx context.Context, r mergeRepo) (onMain, dirty bool,
 	return true, !clean, err
 }
 
-// halt moves l to needs_attention. An entry that something else has moved is left alone.
+// halt undoes the rebase of l and moves it to needs_attention. An entry that something else
+// has moved is left alone. It does not wait for a failed undo, because its callers hold the
+// project's git lock: the worker tries again.
 func (s *Service) halt(ctx context.Context, l Landing, d Detail) (step, error) {
 	s.forget(l.ID)
 	d.Files = l.Detail.Files
-	err := s.move(context.WithoutCancel(ctx), l.ID, l.State, StateNeedsAttention, d)
-	if err != nil && !errors.Is(err, errMoved) {
-		return stop, err
-	}
+	_ = s.leave(context.WithoutCancel(ctx), l, StateNeedsAttention, d) // logged and tried again there
 	return stop, nil
 }
 

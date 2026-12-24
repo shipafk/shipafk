@@ -201,6 +201,24 @@ func TestF19_3_FailingChecksLeaveTheDefaultBranch(t *testing.T) {
 	}
 }
 
+func TestF19_3_AFailedUndoKeepsTheEntryInChecking(t *testing.T) {
+	r := newCheckRig(t)
+	undo := r.flakyAbort()
+	r.projectFile("", "exit 3")
+	r.start()
+	r.put("l1", "p1", StateChecking)
+	r.savedCommit("l1")
+
+	res, err := r.s.check(context.Background(), r.get("l1"))
+	if err != nil || res != stop {
+		t.Fatalf("check = %v, %v; want stop", res, err)
+	}
+	got := r.wantKeptThenMoved(undo, "l1", StateChecking, StateChecksFailed)
+	if got.Detail.ExitCode == nil || *got.Detail.ExitCode != 3 {
+		t.Errorf("exit code %v, want 3", got.Detail.ExitCode)
+	}
+}
+
 func TestF19_PassingChecksGoOn(t *testing.T) {
 	r := newCheckRig(t)
 	// Passes only with the member's environment and in the worktree.
