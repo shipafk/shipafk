@@ -263,7 +263,7 @@ A side that has received no frame for 20 s sends PING and repeats after each fur
 | Frame payload; control message | 65,514 bytes (one frame) | 6.1, 8.2 |
 | Initial credit per data channel and direction | 262,144 bytes | 6.1 |
 | Event payload inline | 16 KiB; larger through a `blob` channel | 8.2 |
-| Pairing token; invite | 5 minutes; 24 hours; invalid after 5 failed attempts | 3.5, 8.2 |
+| Pairing token; invite | 5 minutes, or up to 1 hour for the owner code that a hosted server sends to its dashboard; 24 hours; invalid after 5 failed attempts | 3.5, 8.2 |
 | Proof validity | 60 s on the server clock, single use | 6.1, 8.2 |
 | Keepalive | PING after 20 s of silence; dead after 45 s | 6.1 |
 | Protocol versions | current and previous | F-02 |
@@ -606,6 +606,7 @@ D-23 delegated A-18, A-21 and A-22 to this document. "Owner approved 2026-12-05"
 - **Schema conventions:** only the three D-22 `x-` keys exist; `additionalProperties` is stated on every object schema as section 7 says.
 - **O4, proof and certificate vectors (owner approved 2026-12-05):** C4 also writes `proof.json` (signed bytes byte-exact, one verifying signature) and `certificate.json` (byte-exact, plus a tampered copy) (section 8).
 - **PAIR-URI (owner approved 2026-12-12, D-52; adds to SPEC 6.1 and F-06):** the section 2.5 pairing string carries the token, both server public keys, the name, the relay list and the direct URL; keys in base64url without padding, the only bytes outside JSON; the app derives `server_id` from `sign`; at most 1,024 bytes.
+- **PAIR-HOSTED (owner approved 2026-12-25; changes SPEC 3.5 and 8.2):** the owner pairing code that a hosted server sends to its dashboard is valid for up to 1 hour instead of 5 minutes, still single use and invalid after 5 failed attempts; a pairing reset on the dashboard revokes every device of the owner before the new code is made, and other members keep theirs (section 5).
 - **RELAY-AUTH (owner approved 2026-12-12, D-52; adds to SPEC 6.1):** the daemon signs `relay/1`, `0x00`, then a 32-byte relay nonce; the accept round repeats the control round; a failed round closes with 1008; the relay messages are WebSocket text messages whose schemas sit in `handshake.json`, so the schema file set and the method count are unchanged (sections 7, 10.1).
 - **RELAY-MULTI (owner approved 2026-12-12, D-52):** a daemon keeps a control socket to every configured relay URL, the pairing string lists them, and the app tries them in order; relay instances share no state (sections 2.5, 10).
 - **RELAY-FAIRUSE (owner approved 2026-12-12, D-52; changes SPEC 6.1):** over the fair-use allowance the relay throttles instead of closing; 4403 is reserved and never sent in version 1; `connected` carries the additive `throttled` member (section 10.2).
