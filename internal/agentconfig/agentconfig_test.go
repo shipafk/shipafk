@@ -21,6 +21,7 @@ func TestF21_B_parseIDAcceptsEachKind(t *testing.T) {
 		{"instructions", ID{Kind: KindInstructions}},
 		{"settings", ID{Kind: KindSettings}},
 		{"mcp", ID{Kind: KindMCP}},
+		{"managed", ID{Kind: KindManaged}},
 		{"rule:style", ID{Kind: KindRule, Name: "style"}},
 		{"skill:deploy", ID{Kind: KindSkill, Name: "deploy"}},
 		{"command:run-tests", ID{Kind: KindCommand, Name: "run-tests"}},
@@ -50,7 +51,7 @@ func TestF21_B_parseIDRefusesEverythingElse(t *testing.T) {
 		// Unknown kinds.
 		"hook:deploy", "skills:deploy", "memory", "credentials",
 		// A kind that exists once takes no name.
-		"instructions:", "settings:local", "mcp:server",
+		"instructions:", "settings:local", "mcp:server", "managed:x",
 		// Capitals.
 		"Instructions", "MCP", "Skill:deploy", "skill:Deploy", "skill:dePloy",
 		// Dots, slashes and other characters.

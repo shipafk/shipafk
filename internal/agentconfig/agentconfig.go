@@ -44,6 +44,7 @@ const (
 	KindAgent        Kind = "agent"
 	KindSettings     Kind = "settings"
 	KindMCP          Kind = "mcp"
+	KindManaged      Kind = "managed"
 )
 
 // ID names one configuration file of a scope.
@@ -62,13 +63,13 @@ func (i ID) String() string {
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
 
-// ParseID reads an id of the protocol: "instructions", "settings", "mcp", or "rule:",
-// "skill:", "command:" or "agent:" followed by a name. It is the only reader of ids, so a
+// ParseID reads an id of the protocol: "instructions", "settings", "mcp", "managed", or
+// "rule:", "skill:", "command:" or "agent:" followed by a name. It is the only reader of ids, so a
 // name it returns is safe to use as one path element.
 func ParseID(s string) (ID, error) {
 	kind, name, named := strings.Cut(s, ":")
 	switch k := Kind(kind); k {
-	case KindInstructions, KindSettings, KindMCP:
+	case KindInstructions, KindSettings, KindMCP, KindManaged:
 		if !named {
 			return ID{Kind: k}, nil
 		}
