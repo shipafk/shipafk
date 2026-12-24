@@ -299,22 +299,23 @@ func TestF19_5_abortRestoresTheFilesAKilledGitLeft(t *testing.T) {
 
 func TestF19_rebaseListsChangedDeletedAndRenamedConflicts(t *testing.T) {
 	r := newRebaseRig(t)
-	body := func(first string) string { return first + "\n2\n3\n4\n5\n6\n7\n8\n9\n10\n" }
+	// Each file has its own lines, so git can only pair moved.txt with renamed.txt.
+	body := func(file, first string) string { return first + "\n" + strings.Repeat("a line of "+file+"\n", 9) }
 	names := []string{"changed.txt", "deleted.txt", "renamed.txt"}
 	for _, n := range names {
-		r.write(r.repo, n, body("base "+n))
+		r.write(r.repo, n, body(n, "base"))
 	}
 	rebaseCommitAll(r, r.repo, "files")
 	r.git(r.wt, "reset", "-q", "--hard", "main")
 	for _, n := range names {
-		r.write(r.repo, n, body("main "+n))
+		r.write(r.repo, n, body(n, "main"))
 	}
 	rebaseCommitAll(r, r.repo, "main changes")
 
-	r.write(r.wt, "changed.txt", body("branch"))
+	r.write(r.wt, "changed.txt", body("changed.txt", "branch"))
 	r.git(r.wt, "rm", "-q", "deleted.txt")
 	r.git(r.wt, "mv", "renamed.txt", "moved.txt")
-	r.write(r.wt, "moved.txt", body("branch moved"))
+	r.write(r.wt, "moved.txt", body("renamed.txt", "branch moved"))
 	rebaseCommitAll(r, r.wt, "branch changes")
 
 	got, err := rebaseRun(r)
