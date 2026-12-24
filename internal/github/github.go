@@ -53,6 +53,7 @@ type Config struct {
 	Notifier rpc.Notifier
 	Features *feature.Set   // nil: every switch is off
 	Masker   *redact.Masker // nil: a masker of its own
+	Devices  func() int     // how many devices are connected; nil: none
 }
 
 // Service is the GitHub service.
