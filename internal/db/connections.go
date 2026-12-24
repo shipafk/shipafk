@@ -43,9 +43,9 @@ const (
 )
 
 const (
-	// connectTimeout is below the 10 seconds a test may take, so the answer is out in time.
-	connectTimeout = 9 * time.Second
-	lookupTimeout  = 5 * time.Second
+	// testTimeout is below the 10 seconds a test may take, so the answer is out in time.
+	testTimeout   = 9 * time.Second
+	lookupTimeout = 5 * time.Second
 
 	maxConnectionName = 64
 	maxHost           = 253
@@ -357,7 +357,7 @@ func (s *Service) testConnection(ctx context.Context, req *rpc.Request) (any, er
 	if err := decodeParams(req, &p); err != nil {
 		return nil, err
 	}
-	ctx, stop := context.WithTimeout(ctx, connectTimeout)
+	ctx, stop := context.WithTimeout(ctx, testTimeout)
 	defer stop()
 	r, err := s.connectionByID(ctx, p.ConnectionID)
 	if err != nil {

@@ -442,7 +442,7 @@ func (s *Service) stream(ctx context.Context, j *dumpJob, command []string, stdo
 	// The calls into the container also run when ctx has ended.
 	cleanup := context.WithoutCancel(ctx)
 	abort := func(cause error) (int, error) {
-		_, _ = s.command(cleanup, queryTimeout, j.program, "exec", j.container, "sh", "-c", dumpStopScript, pidFile)
+		_, _ = s.command(cleanup, shortTimeout, j.program, "exec", j.container, "sh", "-c", dumpStopScript, pidFile)
 		proc.kill()
 		<-exited
 		if fed != nil {
@@ -467,7 +467,7 @@ func (s *Service) stream(ctx context.Context, j *dumpJob, command []string, stdo
 			if fed != nil {
 				feedErr = <-fed
 			}
-			_, _ = s.command(cleanup, queryTimeout, j.program, "exec", j.container, "rm", "-f", pidFile)
+			_, _ = s.command(cleanup, shortTimeout, j.program, "exec", j.container, "rm", "-f", pidFile)
 			return code, feedErr
 		}
 	}

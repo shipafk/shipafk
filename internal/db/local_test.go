@@ -734,7 +734,7 @@ func TestF26_edge_aFailedRunIsStoppedAndSaysNoPassword(t *testing.T) {
 	r.secrets.AssertAbsent(t, "the log", []byte(r.capture.Text()))
 }
 
-func TestF26_switchOff(t *testing.T) {
+func TestF26_local_switchOff(t *testing.T) {
 	r := m26s4New(t, nil, m26s4Entry("main", "postgres", "", 5432))
 	if _, err := r.s.StartLocal(t.Context(), "x"); m26s4Code(err) != "unavailable" {
 		t.Errorf("start: %v", err)
