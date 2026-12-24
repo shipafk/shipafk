@@ -1,0 +1,122 @@
+# Hosted workspaces
+
+A hosted workspace is a server that we run for you, with the coding agent and the common tools already installed.
+
+Plans and sizes are on the [pricing page](/pricing).
+
+## Get started
+
+1. Choose a plan on the [pricing page](/pricing), sign in, pick a name and a region, and pay.
+2. The workspace page shows the setup progress.
+3. Scan the pairing code with the app, or choose **Open in app** on your phone. The code works once, for one hour.
+4. In the app, sign in to the coding agent with your own account and add a project.
+
+To invite others, see [Teams and roles](teams.md).
+
+## Sleep and wake
+
+A workspace stops after 15 minutes in which nothing needs it. It stays up while:
+
+- a device is connected;
+- a session is working, or has asked for an approval in the last 15 minutes;
+- an action is running, a landing is running or an upload is being received.
+
+**A command you start in a shell terminal does not keep the workspace up, and neither does a service.** When you disconnect, they can be stopped. A session's background tasks keep it up for at most 4 hours. Scheduled prompts do not.
+
+Before it stops, the running sessions are parked. When you come back they show **Continue**.
+
+To wake it, open the app. You can also choose **Wake workspace** on the workspace page. The app may show:
+
+| Message | What to do |
+|---|---|
+| `Your workspace did not start in time.` | Try again. |
+| `This workspace is paused.` | Check your email and the billing page. |
+
+## No root access
+
+You work as a normal user. There is no `sudo`. Outgoing mail on ports 25, 465 and 587 is blocked.
+
+Keep your work in your home folder, which is on the workspace's disk. Do not rely on files you put anywhere else.
+
+Tools for one user can be installed without root, for example with `mise`. Containers run with Podman.
+
+## System packages
+
+System packages come from a list that is installed when the workspace starts. These are always there: `bash-completion`, `build-essential`, `file`, `less`, `nano`, `openssh-client`, `pkg-config`, `procps`, `python3`, `ripgrep`, `rsync`, `unzip`, `wget`, `xz-utils` and `zip`. Git, the GitHub CLI, `curl`, `jq`, `mise` and Podman are installed too.
+
+To add a Debian package:
+
+1. As the Owner, open the [status screen](server-status.md#in-the-app) and find **System packages**.
+2. Type the name under **Add a package** and choose **Add**.
+3. Restart the workspace from the same card. Running sessions are parked and show **Continue** afterwards.
+
+A package shows `Installs at next boot`, `Installed`, `Install failed` or `Removed at next boot`. Removing one from the list removes it at the next start, unless something else needs it or it is one of those above.
+
+| Message | What it means |
+|---|---|
+| `Use 2 to 63 characters: lowercase letters, digits, dots, plus or minus. Start with a letter or digit.` | This is not a package name. |
+| `This package is already on the list.` | Nothing to do. |
+| `A workspace holds up to 50 packages.` | Remove one first. |
+| `Install failed` | Check the exact Debian package name. The workspace starts anyway. |
+
+## Updates
+
+A new server version reaches your workspace the next time it starts after being stopped. For a security update we email you, and a workspace that has not stopped is restarted after 7 days. The coding agent updates itself.
+
+## Lost devices
+
+If you lose every paired device, choose **Reset pairing** on the workspace page. All the Owner's devices lose access, the workspace restarts and shows a new code. Other members keep their devices.
+
+## Snapshots and restore
+
+The whole disk is copied once a day. Copies are kept for 7 days, and the workspace page lists the latest three under **Backups**.
+
+A snapshot is a copy of the disk as if the power had been cut at that moment. A database or a Git operation that was writing may need repair. **Keep your code pushed to a remote.**
+
+To ask for a restore:
+
+1. Write from your account's email address to the support address shown on the workspace page.
+2. Name the workspace and the moment you want to go back to.
+
+Everything written after that snapshot is lost. We do the restore; you cannot start it yourself. Devices that were paired before connect again without a new code. A device you revoked after the snapshot is on the list again, so revoke it once more.
+
+## What we can see
+
+We run the machine. **We could technically access everything on it, including your code, files and sessions.** End-to-end encryption protects you from the relay and the network, not from whoever runs the machine. See [Security and trust](security.md#who-can-see-what).
+
+The workspace also tells our service which of its devices are revoked, by id, so that they cannot wake it. It gets back your plan and the state of your subscription.
+
+The [privacy policy](/privacy) says what our services store and how access is limited.
+
+## Payment problems
+
+When a payment is past due, you are emailed at each step. After 7 days unpaid the workspace is stopped and locked. After 30 more days it is deleted. Copy your data before the lock.
+
+## Leave with your data
+
+Do this while the workspace still runs.
+
+1. Push every branch of every project to a remote, including branches of sessions that have not landed. Run this in each project and in each session's worktree.
+
+```sh
+git push --all origin
+```
+
+It prints the branches that were pushed.
+
+2. For files that are not in Git, pack a project folder. Run this inside the folder.
+
+```sh
+tar --exclude=backup.tar.gz -czf backup.tar.gz .
+```
+
+It prints nothing when it works. The archive includes your `.env` files, so keep it safe.
+
+3. Download the archive in the app's file screen. One file can be up to 2 GiB. Uncommitted work in a session's worktree is not in the project folder, so commit and push it first.
+4. Export any database you need from the app. See [Databases](databases.md).
+5. To keep the audit log, [export it](audit-log.md#export-it).
+6. On the workspace page, choose **Delete workspace**. This cancels the subscription. The workspace stops at the end of the paid period and is deleted 30 days later. A final snapshot is kept for 30 days after that.
+
+You can delete your account on the account page once no workspace is left.
+
+To move to your own machine, [install the server](install-linux.md) there, clone your projects and pair your devices with it.
