@@ -109,6 +109,59 @@ func TestF06_A3_ttlBoundaryPerKind(t *testing.T) {
 	}
 }
 
+// F-32: an owner or device invite may ask for one hour. It ends then, and not before.
+func TestF32_requestTTLOfOneHourForOwnerAndDeviceInvites(t *testing.T) {
+	for _, kind := range []Kind{KindOwner, KindDevice} {
+		t.Run(string(kind), func(t *testing.T) {
+			newInvite := func() (*env, Created) {
+				e := newEnv(t)
+				req := Request{Kind: kind, TTL: time.Hour}
+				if kind == KindDevice {
+					req.MemberID = e.addMember("owner", false)
+				}
+				return e, e.create(req)
+			}
+			e, c := newInvite()
+			want := start.Add(time.Hour).UnixMilli()
+			if c.ExpiresAt.UnixMilli() != want || e.row(c.ID).expiresAt != want {
+				t.Fatalf("expires_at = %d (row %d), want %d", c.ExpiresAt.UnixMilli(), e.row(c.ID).expiresAt, want)
+			}
+			e.clk.Advance(time.Hour - time.Millisecond)
+			if got := e.handshake(c.Token); got != "" {
+				t.Fatalf("1 ms before expiry: code %q, want accept", got)
+			}
+			late, out := newInvite()
+			late.clk.Advance(time.Hour + time.Millisecond)
+			if got := late.handshake(out.Token); got != noise.CodePairTokenExpired {
+				t.Fatalf("1 ms after expiry: code %q, want %q", got, noise.CodePairTokenExpired)
+			}
+		})
+	}
+}
+
+// F-32: a lifetime below zero or over one hour is refused, and a member invite takes none.
+// Nothing is stored.
+func TestF32_requestTTLRefused(t *testing.T) {
+	e := newEnv(t)
+	m := e.addMember("owner", false)
+	for name, r := range map[string]Request{
+		"negative owner":    {Kind: KindOwner, TTL: -time.Second},
+		"negative device":   {Kind: KindDevice, MemberID: m, TTL: -time.Second},
+		"long owner":        {Kind: KindOwner, TTL: time.Hour + time.Millisecond},
+		"long device":       {Kind: KindDevice, MemberID: m, TTL: time.Hour + time.Millisecond},
+		"member one minute": {Kind: KindMember, Role: "member", CreatedBy: m, TTL: time.Minute},
+		"member 24 hours":   {Kind: KindMember, Role: "member", CreatedBy: m, TTL: 24 * time.Hour},
+		"member below zero": {Kind: KindMember, Role: "member", CreatedBy: m, TTL: -time.Second},
+	} {
+		if _, err := e.svc.Create(context.Background(), r); err == nil {
+			t.Errorf("%s: Create accepted the request", name)
+		}
+	}
+	if n := e.count("invites"); n != 0 {
+		t.Errorf("invites rows = %d, want 0", n)
+	}
+}
+
 // PROTOCOL 3.7 order: the secret is checked before expiry and use, so a wrong secret on an
 // expired or used invite is pair_token_invalid and counts as a failure.
 func TestF06_A3_wrongSecretOnExpiredOrUsedInviteIsInvalid(t *testing.T) {

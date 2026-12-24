@@ -39,6 +39,7 @@ const (
 const (
 	shortTTL    = 5 * time.Minute // owner and device invites (SPEC 3.5, PAIR-EDGES)
 	memberTTL   = 24 * time.Hour  // member invites (PAIR-EDGES)
+	maxTTL      = time.Hour       // the longest Request.TTL
 	maxFailed   = 5               // SPEC 3.5: invalidated after 5 failed attempts
 	maxMembers  = 25              // SPEC 8.2, active members per server
 	maxDevices  = 10              // SPEC 8.2, active devices per member
@@ -72,6 +73,10 @@ type Request struct {
 	MemberID   string   // kind device: the member the device joins
 	ProjectIDs []string // kind member
 	CreatedBy  string   // inviting member; empty for the owner invite
+
+	// TTL is optional, for kinds owner and device only: zero keeps the normal time,
+	// otherwise it is positive and at most one hour.
+	TTL time.Duration
 }
 
 // Created is the result of Create. Token is the only copy of the plaintext pairing token.
@@ -117,16 +122,28 @@ func validate(r Request) (time.Duration, error) {
 	switch r.Kind {
 	case KindOwner:
 		if r.Role == "" && r.MemberID == "" && len(r.ProjectIDs) == 0 {
-			return shortTTL, nil
+			return shortOr(r.TTL)
 		}
 	case KindDevice:
 		if r.Role == "" && r.MemberID != "" && len(r.ProjectIDs) == 0 {
-			return shortTTL, nil
+			return shortOr(r.TTL)
 		}
 	case KindMember:
-		if (r.Role == "admin" || r.Role == "member" || r.Role == "viewer") && r.MemberID == "" {
+		if (r.Role == "admin" || r.Role == "member" || r.Role == "viewer") && r.MemberID == "" && r.TTL == 0 {
 			return memberTTL, nil
 		}
+	}
+	return 0, errRequest
+}
+
+// shortOr is the lifetime of an owner or device invite that asks for ttl. A wrong value is
+// refused, never shortened.
+func shortOr(ttl time.Duration) (time.Duration, error) {
+	switch {
+	case ttl == 0:
+		return shortTTL, nil
+	case ttl > 0 && ttl <= maxTTL:
+		return ttl, nil
 	}
 	return 0, errRequest
 }
