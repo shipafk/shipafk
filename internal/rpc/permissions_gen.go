@@ -156,6 +156,7 @@ var table = map[string]MethodInfo{
 	"github.runs.list":           {Name: "github.runs.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"github.runs.rerun":          {Name: "github.runs.rerun", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"hello":                      {Name: "hello", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeServer},
+	"integration.check":          {Name: "integration.check", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
 	"integration.connect.start":  {Name: "integration.connect.start", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
 	"integration.connect.submit": {Name: "integration.connect.submit", MinRole: RoleMember, Proof: ProofAlways, Scope: ScopeServer},
 	"integration.disconnect":     {Name: "integration.disconnect", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
