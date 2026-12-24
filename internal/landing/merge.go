@@ -34,7 +34,6 @@ const (
 
 var (
 	errNoDefaultBranch = &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "This project has no default branch."}
-	errNothingToLand   = &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "This session has no changes to land."}
 	errDefaultInUse    = &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "A session's worktree is using the default branch."}
 	errNotStopped      = &rpc.Error{Code: -32000, DataCode: "failed_precondition", Message: "This landing is not waiting for the main checkout."}
 )
