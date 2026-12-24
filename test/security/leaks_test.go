@@ -604,7 +604,7 @@ func TestLeaks_oneLongScenarioLeavesNoSecretWhereItDoesNotBelong(t *testing.T) {
 const (
 	panicHome     = "SECURITY_TEST_PANIC_HOME"
 	panicMethod   = "SECURITY_TEST_PANIC_METHOD"
-	panicMessage = "security test: the handler panics"
+	panicMessage  = "security test: the handler panics"
 	panicSurvived = "security test: the daemon answered after the panic"
 )
 
