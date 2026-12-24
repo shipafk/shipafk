@@ -34,6 +34,7 @@ func (h *runHarness) restart() {
 	if h.s, err = New(cfg); err != nil {
 		h.t.Fatal(err)
 	}
+	h.connect()
 }
 
 // boot does what the daemon does at its start.

@@ -9,15 +9,20 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/shipafk/shipafk/internal/agent"
 	"github.com/shipafk/shipafk/internal/agentauth"
+	"github.com/shipafk/shipafk/internal/approval"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/hook"
 	"github.com/shipafk/shipafk/internal/id"
+	"github.com/shipafk/shipafk/internal/push"
+	"github.com/shipafk/shipafk/internal/redact"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/terminal"
+	"github.com/shipafk/shipafk/internal/transport/conn"
 	"github.com/shipafk/shipafk/internal/worktree"
 )
 
@@ -26,11 +31,11 @@ func init() { Register(Module{Name: "session", Order: OrderSession, Init: initSe
 // sweepTimeout bounds the repair of the worktree records at the start.
 const sweepTimeout = 30 * time.Second
 
-// initSession builds the worktree and session services, registers the session methods on
-// the core router behind the sessions switch and provides both services. With the switch on
-// it also starts the overlap watcher and, in the background, the sweep of worktree records.
-// It starts and resumes no session. The session_id scope resolver is the one the terminal
-// module sets.
+// initSession builds the masker and the worktree and session services, registers the
+// session methods on the core router behind the sessions switch and provides all three. With
+// the switch on it also makes the session service the handler of the hook calls, starts the
+// overlap watcher and, in the background, the sweep of worktree records. It starts and
+// resumes no session. The session_id scope resolver is the one the terminal module sets.
 func initSession(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
@@ -59,9 +64,12 @@ func initSession(d *Deps) error {
 	if err != nil {
 		return err
 	}
+	// The services that hold secrets register their values here when they start.
+	masker := redact.New()
 	svc, err := session.New(session.Config{
 		DB: db, Clock: clk, IDs: id.NewGenerator(clk.Now), Logger: d.Log, Notifier: notifier, Features: features,
 		Terminals: terminals, Auth: auth, Hooks: hooks, Worktrees: trees, DataDir: d.Layout.Data,
+		Masker: masker, Approvals: lazyApprovals{d}, Push: lazyPush{d}, Grant: conn.Grant,
 	})
 	if err != nil {
 		return err
@@ -69,12 +77,54 @@ func initSession(d *Deps) error {
 	// Stops run in reverse, so the sessions end before the terminals they run in.
 	d.OnStop(svc.Close)
 	svc.Register(router, baseCheck(runner))
+	svc.RegisterEventMethods(router)
 	if features.On(feature.Sessions) {
+		hooks.SetHandler(svc)
 		if err := startWorktreeWork(d, svc, trees, features, clk); err != nil {
 			return err
 		}
 	}
-	return errors.Join(Provide(d, svc), Provide(d, trees))
+	return errors.Join(Provide(d, svc), Provide(d, trees), Provide(d, masker))
+}
+
+// lazyApprovals is the approval service, which starts after the sessions and so is looked
+// up when it is needed. Without it a request is left to the agent's own prompt.
+type lazyApprovals struct{ d *Deps }
+
+func (l lazyApprovals) Ask(ctx context.Context, sess session.Session, req agent.ApprovalRequest) (agent.Decision, error) {
+	svc, ok := Lookup[*approval.Service](l.d)
+	if !ok {
+		return agent.Decision{Behavior: "terminal"}, errors.New("daemon: there is no approval service")
+	}
+	return svc.Ask(ctx, sess, req)
+}
+
+func (l lazyApprovals) Withdraw(ctx context.Context, sessionID, reason string) {
+	if svc, ok := Lookup[*approval.Service](l.d); ok {
+		svc.Withdraw(ctx, sessionID, reason)
+	}
+}
+
+// lazyPush is the push sender, which starts after the sessions and so is looked up when a
+// push is due.
+type lazyPush struct{ d *Deps }
+
+var errNoPush = errors.New("daemon: there is no push sender")
+
+func (l lazyPush) Notify(ctx context.Context, deviceIDs []string, category string, c push.Content) error {
+	n, ok := Lookup[*push.Notifier](l.d)
+	if !ok {
+		return errNoPush
+	}
+	return n.Notify(ctx, deviceIDs, category, c)
+}
+
+func (l lazyPush) Withdraw(ctx context.Context, deviceID, collapse string) error {
+	n, ok := Lookup[*push.Notifier](l.d)
+	if !ok {
+		return errNoPush
+	}
+	return n.Withdraw(ctx, deviceID, collapse)
 }
 
 // startWorktreeWork connects the overlap watcher to the sessions and sweeps the worktree

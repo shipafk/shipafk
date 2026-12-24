@@ -312,7 +312,15 @@ func newRunHarness(t *testing.T, mods ...func(*Config)) *runHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = h.s.Close() })
+	h.connect()
 	return h
+}
+
+// connect makes the service the handler of the hook calls, as the daemon does.
+func (h *runHarness) connect() {
+	if h.s.cfg.Features.On(feature.Sessions) {
+		h.hooks.SetHandler(h.s)
+	}
 }
 
 func runRequest(projectID, name, prompt string) StartRequest {
