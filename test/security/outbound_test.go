@@ -81,13 +81,13 @@ var outboundTable = map[string]outboundRow{
 		why: "the databases that the server runs in containers on the loopback address"},
 
 	"internal/hosted/bootstrap.go": {to: outboundControl, program: outboundDaemon,
-		why:    "the first contact of a hosted workspace",
+		why: "the first contact of a hosted workspace",
 		proofs: []string{
 			"internal/hosted/bootstrap_test.go:TestF32_notHostedMakesNoRequest",
 			"test/security/outbound_test.go:TestOutbound_aHostedServerWithoutACredentialMakesNoRequest",
 		}},
 	"internal/hosted/report.go": {to: outboundControl, program: outboundDaemon,
-		why:    "the reports of a hosted workspace, to the address the first contact stored",
+		why: "the reports of a hosted workspace, to the address the first contact stored",
 		proofs: []string{
 			"internal/hosted/packages_test.go:TestF32_aServerThatIsNotHostedReadsNoFileAndReportsNothing",
 			"internal/hosted/report_test.go:TestF32_noRequestWithoutAnHTTPSControlAddress",
@@ -104,7 +104,7 @@ var outboundTable = map[string]outboundRow{
 		why: "notifications and the removal of registrations"},
 
 	"internal/transport/direct/direct.go": {to: outboundCA, program: outboundDaemon,
-		why:    "the automatic certificate of direct mode",
+		why: "the automatic certificate of direct mode",
 		proofs: []string{
 			"internal/transport/direct/direct_test.go:TestF04_A1_autocertEmptyDirectoryMeansLetsEncrypt",
 			"internal/transport/direct/modes_test.go:TestF04_A1_domainWithCertFilesUsesFilesNotACME",

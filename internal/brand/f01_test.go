@@ -496,7 +496,7 @@ func TestF01_C1_coreNameAndEndpointConstantsFollowProductJSON(t *testing.T) {
 	_, got := parseBrand(t, dir)
 	for k, want := range map[string]string{
 		"DefaultRelayURL": "wss://rly.example.test", "PushGatewayURL": "https://psh.example.test",
-		"SecondRelayURL": "wss://rly2.example.test",
+		"SecondRelayURL":           "wss://rly2.example.test",
 		"SelfHostRelayFreeGBMonth": "7", "SelfHostRelayThrottleKbps": "128",
 	} {
 		if got[k] != want {
