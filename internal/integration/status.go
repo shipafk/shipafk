@@ -30,7 +30,7 @@ const (
 
 // StatusResult is the outcome of one status command run.
 type StatusResult struct {
-	OK       bool   // the exit code is ok_exit
+	OK       bool   // the exit code is ok_exit and, when there is an identity_regex, the output matches it
 	TimedOut bool   // the tree was killed after StatusTimeout
 	Identity string // first group of identity_regex, "" if none
 	Detail   string // the tool's message: scrubbed first, then capped at DetailMax bytes
@@ -58,11 +58,15 @@ func RunStatus(ctx context.Context, clk clock.Clock, s Status, env []string) (St
 		return StatusResult{Detail: scrub(r.startErr.Error(), env)}, nil
 	case r.timedOut:
 		return StatusResult{TimedOut: true, Detail: fmt.Sprintf("the status command timed out after %s", StatusTimeout)}, nil
-	case r.exit == s.OKExit:
+	case r.exit == s.OKExit && (idRe == nil || idRe.MatchString(r.out)):
 		return StatusResult{OK: true, Identity: capUTF8(redactValues(firstGroup(idRe, r.out), env), DetailMax)}, nil
 	}
 	detail := scrub(r.out, env)
-	if detail == "" {
+	switch {
+	case detail != "":
+	case r.exit == s.OKExit:
+		detail = "the status command did not report a signed-in account"
+	default:
 		detail = fmt.Sprintf("the status command exited with code %d", r.exit)
 	}
 	return StatusResult{Detail: detail}, nil

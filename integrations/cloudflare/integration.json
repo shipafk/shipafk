@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "cloudflare",
+  "name": "Cloudflare",
+  "category": "cloud",
+  "requires": ["runtime:node"],
+  "detect": {
+    "command": ["wrangler", "--version"],
+    "version_regex": "(\\d+\\.\\d+\\.\\d+)",
+    "min_version": "4.0.0"
+  },
+  "install": {
+    "linux": {"command": ["npm", "install", "-g", "wrangler"]},
+    "darwin": {"command": ["npm", "install", "-g", "wrangler"]},
+    "windows": {"command": ["npm", "install", "-g", "wrangler"]}
+  },
+  "auth": {
+    "scope": ["member", "server"],
+    "methods": [
+      {"id": "interactive", "type": "pty", "command": ["wrangler", "login"]},
+      {"id": "token", "type": "secret", "fields": [
+        {"key": "CLOUDFLARE_API_TOKEN", "label": "API token", "secret": true},
+        {"key": "CLOUDFLARE_ACCOUNT_ID", "label": "Account ID", "secret": false}
+      ]}
+    ],
+    "status": {
+      "command": ["wrangler", "whoami"],
+      "ok_exit": 0,
+      "identity_regex": "(?m)associated with the (?:email|account) (.+?)\\.?\\r?$|Unable to retrieve email for this user"
+    },
+    "logout": {"command": ["wrangler", "logout"]}
+  },
+  "env": {"XDG_CONFIG_HOME": "${member_dir}/config"},
+  "actions": [
+    {"id": "deploy", "label": "Deploy", "command": "wrangler deploy", "params": [
+      {"key": "env", "flag": "--env", "label": "Environment"}
+    ]}
+  ]
+}
