@@ -101,6 +101,8 @@ type ApprovalRequest struct {
 	Tool        string
 	Input       json.RawMessage
 	Suggestions []Suggestion
+	ID          string // the approval id, set by the session intake
+	Seq         int64  // the number of its approval_requested event
 }
 
 // Decision is the member's answer to an ApprovalRequest.
