@@ -124,6 +124,24 @@
         "additionalProperties": false
       }
     },
+    "integration.check": {
+      "description": "Check an integration's sign-in again for one scope.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {"id": {"type": "string"}, "scope": {"$ref": "#/$defs/integration_scope"}},
+        "required": ["id", "scope"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"status": {"$ref": "#/$defs/integration_status"}},
+        "required": ["status"],
+        "additionalProperties": false
+      }
+    },
     "integration.disconnect": {
       "description": "Disconnect an integration for one scope.",
       "x-min-role": "member",

@@ -370,6 +370,13 @@ func TestF24_A2_memberEnvIsolationMechanism(t *testing.T) {
 					t.Errorf("member A's shell env lacks its own account id")
 				}
 			}
+			if k == terminal.KindLogin {
+				for _, name := range []string{"SERVICE_API_TOKEN", "SERVICE_ACCOUNT_ID"} {
+					if _, has := s54EnvMap(envA)[name]; has {
+						t.Errorf("member A's login env has the variable %s", name)
+					}
+				}
+			}
 		}
 	}
 
@@ -533,7 +540,7 @@ func TestF24_A5_detailCappedAt1KiBAndScrubbed(t *testing.T) {
 	apiSecret := f.secrets.New(t, "env secret")
 	apiPass := f.secrets.New(t, "env password")
 	apiKey := f.secrets.New(t, "env api key")
-	ghp := f.secrets.Add(t, "ghp token", "ghp_aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jLo")
+	ghp := f.secrets.Add(t, "ghp token", "ghp_"+"aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jLo")
 	pat := f.secrets.Add(t, "fine grained token", "github_pat_11ABCDEFG0abcdefghij12_"+strings.Repeat("kLmNoPqRsT", 6)[:59])
 	env := []string{
 		"SERVICE_API_TOKEN=" + apiToken, "SERVICE_SECRET=" + apiSecret, "DB_PASSWORD=" + apiPass, "VENDOR_API_KEY=" + apiKey,

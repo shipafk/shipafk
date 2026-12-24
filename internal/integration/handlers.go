@@ -14,8 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/audit"
 	"github.com/shipafk/shipafk/internal/clock"
+	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/vault"
 )
 
 const (
@@ -59,6 +62,13 @@ type ServiceConfig struct {
 	// means the member's environment cannot be built: nothing runs and the row is kept.
 	// nil: no row is answered this way.
 	Agent func(ctx context.Context, adapterID, memberID string) (member AgentMember, applies bool, err error)
+	// Vault keeps the values of secret sign-ins; nil: the server has none.
+	Vault *vault.Vault
+	// Features holds the switches; nil: every switch is off.
+	Features *feature.Set
+	// Audit records what must be audited; nil: there is no recorder, and an operation that
+	// must be audited then fails.
+	Audit audit.Recorder
 }
 
 // AgentMember is what ServiceConfig.Agent reports about one member.
@@ -97,9 +107,16 @@ func NewService(cfg ServiceConfig) *Service {
 	return s
 }
 
-// Register registers integration.list, integration.disconnect, integration.install and
-// integration.connect.start on r through rpc.Router.Register only. connect.submit is M5.
+// Register registers integration.list, integration.disconnect, integration.install,
+// integration.connect.start and, behind the connect switch, integration.connect.submit and
+// integration.check on r through rpc.Router.Register only.
 func (s *Service) Register(r *rpc.Router) {
+	features := s.cfg.Features
+	if features == nil {
+		features = feature.New(nil, nil)
+	}
+	r.Register("integration.check", features.Wrap(feature.Connect, s.check))
+	r.Register("integration.connect.submit", features.Wrap(feature.Connect, s.connectSubmit))
 	r.Register("integration.list", s.list)
 	r.Register("integration.disconnect", s.disconnect)
 	r.Register("integration.install", s.install)
@@ -146,13 +163,13 @@ func (s *Service) refresh(ctx context.Context, m Manifest, scope Scope, scopeID 
 	if cached && had && s.cfg.Clock.Now().Sub(prior.CheckedAt) <= staleAfter {
 		return prior, nil
 	}
-	return s.check(ctx, m, scope, scopeID, prior, had)
+	return s.checkRow(ctx, m, scope, scopeID, prior, had)
 }
 
-// check runs the checker and sends integration.updated when the status or identity differs
+// checkRow runs the checker and sends integration.updated when the status or identity differs
 // from prior. A row that did not exist counts as changed only when it is now connected: a
 // first look at an installed or missing tool is not news. The caller holds the row lock.
-func (s *Service) check(ctx context.Context, m Manifest, scope Scope, scopeID string, prior State, had bool) (State, error) {
+func (s *Service) checkRow(ctx context.Context, m Manifest, scope Scope, scopeID string, prior State, had bool) (State, error) {
 	a, applies, err := s.agentMember(ctx, m, scope, scopeID)
 	if err != nil {
 		return State{}, err
@@ -232,7 +249,7 @@ func (s *Service) MarkNotice(ctx context.Context, adapterID, memberID, date stri
 		return false, err
 	}
 	if !had {
-		if st, err = s.check(ctx, m, ScopeMember, memberID, st, false); err != nil {
+		if st, err = s.checkRow(ctx, m, ScopeMember, memberID, st, false); err != nil {
 			return false, err
 		}
 	}
@@ -450,7 +467,7 @@ func (s *Service) disconnect(ctx context.Context, req *rpc.Request) (any, error)
 	if err := s.cfg.Store.Set(ctx, State{IntegrationID: m.ID, Scope: p.Scope, ScopeID: scopeID, Status: StatusInstalled, Detail: joinNotice(date, "")}); err != nil {
 		return nil, err
 	}
-	next, err := s.check(ctx, m, p.Scope, scopeID, prior, had)
+	next, err := s.checkRow(ctx, m, p.Scope, scopeID, prior, had)
 	if err != nil {
 		return nil, err
 	}
