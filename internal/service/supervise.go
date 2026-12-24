@@ -407,14 +407,74 @@ func (s *Service) StopWorkdir(ctx context.Context, projectID, workdir string) er
 	return errors.Join(failed...)
 }
 
+// StopMember stops the services that a member who is removed has started. They are stopped
+// all at once, because each may take its grace period.
+func (s *Service) StopMember(ctx context.Context, memberID string) error {
+	if !s.sup.cfg.Features.On(feature.Actions) {
+		return nil
+	}
+	rows, err := s.sup.cfg.DB.QueryContext(ctx, `SELECT s.project_id, s.action_id, s.workdir
+		FROM services s JOIN terminals t ON t.id = s.terminal_id WHERE t.member_id = ?`, memberID)
+	if err != nil {
+		return fmt.Errorf("service: stop a member: %w", err)
+	}
+	var places []place
+	for rows.Next() {
+		var p place
+		if err := rows.Scan(&p.projectID, &p.actionID, &p.workdir); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("service: stop a member: %w", err)
+		}
+		places = append(places, p)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return fmt.Errorf("service: stop a member: %w", err)
+	}
+	t := s.sup.table()
+	failed := make([]error, len(places))
+	var wg sync.WaitGroup
+	for i, p := range places {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer t.lock(p)()
+			// Another member may have started it again meanwhile.
+			theirs, err := t.startedBy(ctx, p, memberID)
+			if err == nil && theirs {
+				_, err = t.halt(ctx, p)
+			}
+			failed[i] = err
+		}()
+	}
+	wg.Wait()
+	return errors.Join(failed...)
+}
+
+// startedBy says whether the service of a place is the member's. The caller holds the lock
+// of the place.
+func (t *table) startedBy(ctx context.Context, p place, memberID string) (bool, error) {
+	if u := t.active(p); u != nil {
+		return u.caller.MemberID == memberID, nil
+	}
+	var n int
+	err := t.sup.cfg.DB.QueryRowContext(ctx, `SELECT count(*) FROM services s JOIN terminals t ON t.id = s.terminal_id
+		WHERE s.project_id = ? AND s.action_id = ? AND s.workdir = ? AND t.member_id = ?`,
+		p.projectID, p.actionID, p.workdir, memberID).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("service: stop a member: %w", err)
+	}
+	return n > 0, nil
+}
+
 // Resume starts again the services that were running when the server stopped. One that
-// cannot be started is marked crashed.
+// cannot be started is marked crashed. Those of a removed member are left to StopMember.
 func (s *Service) Resume(ctx context.Context) error {
 	if !s.sup.cfg.Features.On(feature.Actions) {
 		return nil
 	}
 	rows, err := s.sup.cfg.DB.QueryContext(ctx, `SELECT s.id, s.project_id, s.action_id, s.workdir, t.member_id
-		FROM services s LEFT JOIN terminals t ON t.id = s.terminal_id WHERE s.state = 'running'`)
+		FROM services s LEFT JOIN terminals t ON t.id = s.terminal_id LEFT JOIN members m ON m.id = t.member_id
+		WHERE s.state = 'running' AND m.removed_at IS NULL`)
 	if err != nil {
 		return fmt.Errorf("service: resume: %w", err)
 	}

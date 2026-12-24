@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/shipafk/shipafk/internal/audit"
@@ -56,7 +57,9 @@ type txRecorder interface {
 // finds the push registrar at call time (false while none is provided), Link builds the
 // PROTOCOL 2.5 pairing string of a pairing token. Audit records pairing, member invites and
 // device revocation; without it those operations fail. Pairing and revocation also need it
-// to have the RecordTx method of *audit.Log.
+// to have the RecordTx method of *audit.Log. DataDir is the data folder, which holds each
+// member's folder; without it the folder of a removed member is not deleted and the removal
+// stays unfinished.
 type Config struct {
 	DB       *sql.DB
 	Server   *identity.Server
@@ -68,6 +71,7 @@ type Config struct {
 	Push     func() (PushRegistrar, bool)
 	Link     func(token string) (string, error)
 	Audit    audit.Recorder
+	DataDir  string
 }
 
 // Service serves pair.complete and the device and member methods, and reads device keys.
@@ -83,6 +87,11 @@ type Service struct {
 	push  func() (PushRegistrar, bool)
 	link  func(token string) (string, error)
 	audit audit.Recorder
+
+	dataDir string
+
+	removedMu sync.Mutex // guards removed
+	removed   []func(ctx context.Context, memberID string)
 }
 
 // New returns a Service.
@@ -92,7 +101,7 @@ func New(cfg Config) *Service {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Service{db: cfg.DB, srv: cfg.Server, n: cfg.Notifier, clk: cfg.Clock, ids: id.NewGenerator(cfg.Clock.Now), log: log,
-		inv: cfg.Invites, conns: cfg.Conns, push: cfg.Push, link: cfg.Link, audit: cfg.Audit}
+		inv: cfg.Invites, conns: cfg.Conns, push: cfg.Push, link: cfg.Link, audit: cfg.Audit, dataDir: cfg.DataDir}
 }
 
 // record writes e on its own, for an operation that has no transaction here.
