@@ -30,10 +30,53 @@ type serverStatus struct {
 	Update    struct {
 		Available *string `json:"available"`
 	} `json:"update"`
-	Link string `json:"link"`
+	Link    string    `json:"link"`
+	Running *Running  `json:"running,omitempty"`
+	Relay   *RelayUse `json:"relay,omitempty"`
+	Hosted  *Hosted   `json:"hosted,omitempty"`
 }
 
 var errNoLink = errors.New("status: the request did not arrive on a served connection")
+
+// Running is what runs on the server now. A nil Containers encodes as null: containers
+// cannot be counted.
+type Running struct {
+	Sessions   int  `json:"sessions"`
+	Terminals  int  `json:"terminals"`
+	Services   int  `json:"services"`
+	Containers *int `json:"containers"`
+}
+
+// RelayUse is the relay traffic of the current month. A nil AllowanceBytes means no limit.
+type RelayUse struct {
+	UsedBytes      int64  `json:"used_bytes"`
+	AllowanceBytes *int64 `json:"allowance_bytes"`
+}
+
+// Hosted is the plan of a hosted server; Subscription is active or past_due.
+type Hosted struct {
+	Plan         string `json:"plan"`
+	Subscription string `json:"subscription"`
+}
+
+// RunningSource counts what runs; false when it is not known.
+type RunningSource interface {
+	Running(ctx context.Context) (Running, bool)
+}
+
+// RelaySource is the relay traffic the relay last reported; false when it is not known.
+type RelaySource interface{ RelayUse() (RelayUse, bool) }
+
+// HostedSource is the plan the control plane last reported; false when it is not known.
+type HostedSource interface{ Hosted() (Hosted, bool) }
+
+// Sources are the optional members of server.status, each asked on every request. A nil
+// func or a false answer leaves the member out.
+type Sources struct {
+	Running func(context.Context) (Running, bool)
+	Relay   func() (RelayUse, bool)
+	Hosted  func() (Hosted, bool)
+}
 
 // UpdateSource is the newer version the update module found, "" when none.
 type UpdateSource interface{ Available() string }
@@ -43,8 +86,8 @@ type UpdateSource interface{ Available() string }
 // is the one of the connection that asked. available is asked on every request for
 // update.available; a nil func or an empty answer gives null. read gives the metrics; a nil
 // func gives none. uptime_s is the system's, or the daemon's when the system's is missing,
-// because the schema does not allow null there.
-func ServerStatus(start time.Time, available func() string, read func(context.Context) Metrics) rpc.Handler {
+// because the schema does not allow null there. sources fill running, relay and hosted.
+func ServerStatus(start time.Time, available func() string, read func(context.Context) Metrics, sources Sources) rpc.Handler {
 	return func(ctx context.Context, _ *rpc.Request) (any, error) {
 		link, ok := conn.LinkOf(ctx)
 		if !ok {
@@ -73,6 +116,21 @@ func ServerStatus(start time.Time, available func() string, read func(context.Co
 		if available != nil {
 			if v := available(); v != "" {
 				res.Update.Available = &v
+			}
+		}
+		if sources.Running != nil {
+			if v, ok := sources.Running(ctx); ok {
+				res.Running = &v
+			}
+		}
+		if sources.Relay != nil {
+			if v, ok := sources.Relay(); ok {
+				res.Relay = &v
+			}
+		}
+		if sources.Hosted != nil {
+			if v, ok := sources.Hosted(); ok {
+				res.Hosted = &v
 			}
 		}
 		return res, nil

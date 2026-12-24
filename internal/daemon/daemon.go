@@ -30,8 +30,15 @@ type Options struct {
 	Geteuid func() int
 }
 
-// Run checks the user, opens the log, starts mods in order, waits for ctx to end and stops
-// them in reverse. A failing Init stops the modules started so far and returns its error.
+// ExitError is what Run returns when a module asked with Deps.Exit for a code other than 0
+// and everything stopped cleanly.
+type ExitError struct{ Code int }
+
+func (e *ExitError) Error() string { return fmt.Sprintf("daemon: exit with code %d", e.Code) }
+
+// Run checks the user, opens the log, starts mods in order, waits for ctx to end or for
+// Deps.Exit and stops them in reverse. A failing Init stops the modules started so far and
+// returns its error.
 func Run(ctx context.Context, opts Options, mods []Module) (err error) {
 	geteuid := opts.Geteuid
 	if geteuid == nil {
@@ -51,7 +58,14 @@ func Run(ctx context.Context, opts Options, mods []Module) (err error) {
 	if err != nil {
 		return fmt.Errorf("daemon: open log: %w", err)
 	}
-	defer func() { err = errors.Join(err, closer.Close()) }()
+	defer func() {
+		cerr := closer.Close()
+		// A failure wins over the code a module asked for.
+		if ex := (*ExitError)(nil); cerr != nil && errors.As(err, &ex) {
+			err = nil
+		}
+		err = errors.Join(err, cerr)
+	}()
 
 	d := NewDeps()
 	d.Log, d.Layout = log, opts.Layout
@@ -63,10 +77,23 @@ func Run(ctx context.Context, opts Options, mods []Module) (err error) {
 		}
 		log.Info("module started", "module", m.Name)
 	}
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-d.exiting:
+	}
+	// Only an Exit from before the shutdown counts: a stop from outside stays 0.
+	code := 0
+	select {
+	case <-d.exiting:
+		code = d.exitCode
+	default:
+	}
 	log.Info("daemon stopping")
 	err = d.stopAll()
 	log.Info("daemon stopped")
+	if err == nil && code != 0 {
+		return &ExitError{Code: code}
+	}
 	return err
 }
 
@@ -112,7 +139,12 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	opts.Layout = platform.Paths(runtime.GOOS, os.Getenv, home)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := Run(ctx, opts, Registered()); err != nil {
+	err = Run(ctx, opts, Registered())
+	var exit *ExitError
+	switch {
+	case errors.As(err, &exit):
+		return exit.Code
+	case err != nil:
 		fmt.Fprintf(stderr, "%s: %v\n", brand.DaemonBinary, err)
 		return 1
 	}

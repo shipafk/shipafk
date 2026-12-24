@@ -643,6 +643,8 @@ On `GET /v1/client/{server_id}` the relay sends `relay.status` `{"status":"waiti
 | 4429 | Rate limited: more than 20 connection attempts in one minute to one `server_id` from one IP address. |
 | 4403 | Fair-use limit: reserved, never sent in version 1; over the allowance the relay throttles instead. |
 
+On the control socket the relay may send `relay.usage` `{"event":"usage","used":…,"allowance":…}`: `used` is the server's relay traffic of the current month and `allowance` its limit, both in bytes; a message without `allowance` means there is no limit. The relay sends it once when the control socket is up, then at most every 5 minutes when the number changed, and at once when the allowance is crossed. A daemon that does not know the event ignores it (section 7).
+
 ## 11. Push gateway
 
 Additions to SPEC 6.5 (PUSH-WIRE). Every request carries one JSON object (section 1) as its body, `DELETE /v1/registrations/{id}` included, with `ts` (Unix milliseconds) and `sig` (Base64). Vector: `push.json` (section 8).
@@ -687,3 +689,38 @@ The Go implementation is the standard library's `crypto/hpke` (Go 1.27); CryptoK
 ### 11.3 Withdraw
 
 `kind` is an additive member of `POST /v1/push`: `alert` or `withdraw`; a request without it is an `alert`, and the signed bytes always carry the value in effect. `collapse` is the notification's collapse key, at most 64 ASCII characters; for category `approval` it is the approval id. The gateway uses `collapse` as the FCM collapse key, so a newer message replaces an undelivered one. A `withdraw` has no `sealed`; the app removes the shown notification whose collapse key equals `collapse`. When an approval is resolved, the daemon sends a `withdraw` with `collapse` = the approval id to every push registration of the member's devices (F-08 AC2). `ttl` (seconds) bounds delivery for both kinds, and every `POST /v1/push`, withdraws included, counts against the 120 per hour per device limit (`429`).
+
+## 12. Control plane requests
+
+Two requests to the hosted control plane (SPEC 6.5) are signed, in the form of section 11.1. Each carries one JSON object (section 1) as its body, with `ts` (Unix milliseconds) and `sig` (Base64). Vector: `control.json`.
+
+Signed bytes: ASCII `control/1` (`636f6e74726f6c2f31`), one `0x00` byte, then the fields below in order, each as a 4-byte big-endian length followed by its bytes. The first field is the request line: the method, one space and the path, so a signature never serves two endpoints. Strings are their UTF-8 bytes, `ts` an 8-byte big-endian unsigned integer, `device_cert` its raw 305 bytes (the Base64 decoded).
+
+| Endpoint | Signed by | Fields after the request line | Body |
+|---|---|---|---|
+| `POST /v1/wake` | the device signing key (ECDSA P-256, SHA-256, DER) | `server_id`, `device_cert` (305 bytes), `ts` | `{"server_id":"srv_…","device_cert":"…","ts":…,"sig":"…"}` |
+| `POST /v1/server/report` | the server signing key (Ed25519) | `server_id`, `revoked`, `ts` | `{"server_id":"srv_…","revoked":[…],"ts":…,"sig":"…"}` |
+
+The signed field `revoked` is the device ids of the body's `revoked` array, joined with `,` in the order of the body; for an empty array it is empty (length 0). A report answers `200 {"plan":"…","subscription":"…"}`, where `subscription` is `active` or `past_due`.
+
+The prefix `control/1` differs from `device-cert/1`, `relay/1`, `push/1` and `proof/1`, and each ends at its `0x00` byte, so `control/1` bytes are never bytes of another kind.
+
+The rules for `ts` and replay are those of section 11.1: `ts` is within 5 minutes (300,000 ms) of the control plane's clock; the control plane keeps SHA-256 of the signed bytes of every request it accepted for 10 minutes and refuses a request whose signed bytes it already accepted; senders sign every attempt afresh with a new `ts`. Unlike section 11.1, every failed check gets the same `403` with the same body and changes nothing: `ts` outside the window, a replay, an unknown `server_id`, a certificate that does not verify under that server's key, a signature that does not verify. The answer does not say which check failed. A malformed body (not one JSON object of the form above, a missing or unknown member, a wrong type, bad Base64) gets `400`.
+
+`control.json` has the form below. The server signing key comes from label `<case>/server_sign` and `server_id` derives from it (section 2.2); `ts` is the `server_time` constant of section 8. `signed` is the bytes above, `sig` the signature over them and `request` the JSON body.
+
+```
+{"vectors":[{"name": …, "endpoint": string, "server_sign_public": hex, "server_id": "srv_…",
+  "sign_public": hex, "device_cert": hex, "revoked": [string],
+  "ts": integer, "signed": hex, "sig": hex, "request": string}]}
+```
+
+A case has only the members its endpoint uses; `revoked` is present in every report, also when empty. Cases, in file order:
+
+| `name` | `endpoint` | `sig` by | Other members |
+|---|---|---|---|
+| `wake` | `POST /v1/wake` | `wake/sign` (P-256) | `sign_public`; `device_cert`, the section 2.4 certificate of the device id constant with the keys of labels `wake/server_sign`, `wake/noise`, `wake/sign`, `wake/proof` |
+| `report` | `POST /v1/server/report` | `report/server_sign` (Ed25519) | `revoked` empty |
+| `report_revoked` | `POST /v1/server/report` | `report_revoked/server_sign` (Ed25519) | `revoked`: `01J0000000000000000000000A`, `01J0000000000000000000000B` |
+
+As for `push.json`, Ed25519 cases are reproduced byte-exact; for the P-256 case implementations rebuild `signed` byte-exact and verify `sig` against `sign_public`.

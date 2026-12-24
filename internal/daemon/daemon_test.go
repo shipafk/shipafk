@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"go/parser"
 	"go/token"
 	"io"
@@ -13,14 +14,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/platform"
 	"github.com/shipafk/shipafk/internal/store"
@@ -546,6 +550,107 @@ func TestF05_B_failingModuleStopsDaemonCleanly(t *testing.T) {
 	}
 	if got, want := r.get(), []string{"init:m1", "init:m2", "init:m3", "stop:m3", "stop:m2", "stop:m1"}; !slices.Equal(got, want) {
 		t.Errorf("events = %v, want %v", got, want)
+	}
+}
+
+// mainHook is what the module of registerMainHook does in the current test; nil, as in
+// every other test, does nothing.
+var mainHook atomic.Pointer[func(*daemon.Deps)]
+
+// registerMainHook adds, once per test process, a last module to the registered ones, which
+// is how a test reaches the Deps of a daemon that Main runs.
+var registerMainHook = sync.OnceFunc(func() {
+	daemon.Register(daemon.Module{Name: "zz-main-hook", Order: 1 << 28, Init: func(d *daemon.Deps) error {
+		if f := mainHook.Load(); f != nil {
+			(*f)(d)
+		}
+		return nil
+	}})
+})
+
+// runMain runs Main with every registered module in a temporary home and returns its code.
+// started gets the Deps once every module is up.
+func runMain(t *testing.T, started func(*daemon.Deps)) int {
+	t.Helper()
+	useMasterKey(t, newMasterKey(t))
+	root := "/tmp" // macOS holds only 103 bytes of socket path
+	if runtime.GOOS == "windows" {
+		root = ""
+	}
+	home, err := os.MkdirTemp(root, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(home) })
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData"))
+	t.Setenv("USERNAME", fmt.Sprintf("main%d-%d", os.Getpid(), time.Now().UnixNano()%1_000_000))
+	cfg := config.Default(home)
+	cfg.RelayURL = "wss://relay.test.invalid"
+	if err := config.Save(platform.Paths(runtime.GOOS, os.Getenv, home).Config, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	registerMainHook()
+	ready := make(chan *daemon.Deps, 1)
+	hook := func(d *daemon.Deps) { ready <- d }
+	mainHook.Store(&hook)
+	t.Cleanup(func() { mainHook.Store(nil) })
+
+	var out, errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- daemon.Main([]string{"--force-root"}, &out, &errOut) }()
+	select {
+	case d := <-ready:
+		started(d)
+	case code := <-done:
+		t.Fatalf("Main returned %d before every module started: %s", code, errOut.String())
+	case <-time.After(wait):
+		t.Fatal("Main did not start every module in time")
+	}
+	select {
+	case code := <-done:
+		return code
+	case <-time.After(wait):
+		t.Fatal("Main did not return")
+		return -1
+	}
+}
+
+func TestF32_mainReturnsTheExitCode(t *testing.T) {
+	var r rec
+	code := runMain(t, func(d *daemon.Deps) {
+		d.OnStop(func() error { r.add("stop"); return nil })
+		d.Exit(91)
+		d.Exit(12)
+	})
+	if code != 91 {
+		t.Errorf("Main = %d, want 91", code)
+	}
+	if got := r.get(); !slices.Equal(got, []string{"stop"}) {
+		t.Errorf("stop function ran %v, want once", got)
+	}
+}
+
+func TestF32_mainReturnsZeroAfterASignal(t *testing.T) {
+	code := runMain(t, func(d *daemon.Deps) {
+		self, err := os.FindProcess(os.Getpid())
+		if err == nil {
+			err = self.Signal(os.Interrupt)
+		}
+		if err == nil {
+			return
+		}
+		if runtime.GOOS != "windows" {
+			t.Fatalf("signalling this process: %v", err)
+		}
+		// Windows cannot send a process an interrupt, so only the code 0 is checked there.
+		d.Exit(0)
+	})
+	if code != 0 {
+		t.Errorf("Main after a signal = %d, want 0", code)
 	}
 }
 

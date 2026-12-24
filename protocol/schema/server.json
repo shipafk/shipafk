@@ -1,4 +1,27 @@
 {
+  "$defs": {
+    "package_name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.+-]{1,62}$"},
+    "packages": {
+      "type": "object",
+      "properties": {
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {"$ref": "#/$defs/package_name"},
+              "state": {"enum": ["installed", "failed", "pending", "removing"]}
+            },
+            "required": ["name", "state"],
+            "additionalProperties": false
+          }
+        },
+        "restart_needed": {"type": "boolean"}
+      },
+      "required": ["packages", "restart_needed"],
+      "additionalProperties": false
+    }
+  },
   "methods": {
     "hello": {
       "description": "First call on every device connection: identifies the server and the calling member, and lists capabilities.",
@@ -60,7 +83,39 @@
             "required": ["available"],
             "additionalProperties": false
           },
-          "link": {"enum": ["relay", "direct"]}
+          "link": {"enum": ["relay", "direct"]},
+          "running": {
+            "type": "object",
+            "description": "What runs now; absent when not known. containers is null when containers cannot be counted.",
+            "properties": {
+              "sessions": {"type": "integer", "minimum": 0},
+              "terminals": {"type": "integer", "minimum": 0},
+              "services": {"type": "integer", "minimum": 0},
+              "containers": {"type": ["integer", "null"], "minimum": 0}
+            },
+            "required": ["sessions", "terminals", "services", "containers"],
+            "additionalProperties": false
+          },
+          "relay": {
+            "type": "object",
+            "description": "Relay traffic of the current month in bytes; absent when not known. allowance_bytes is null without a limit.",
+            "properties": {
+              "used_bytes": {"type": "integer", "minimum": 0},
+              "allowance_bytes": {"type": ["integer", "null"], "minimum": 0}
+            },
+            "required": ["used_bytes", "allowance_bytes"],
+            "additionalProperties": false
+          },
+          "hosted": {
+            "type": "object",
+            "description": "The plan of a hosted server; absent when not known.",
+            "properties": {
+              "plan": {"type": "string"},
+              "subscription": {"enum": ["active", "past_due"]}
+            },
+            "required": ["plan", "subscription"],
+            "additionalProperties": false
+          }
         },
         "required": [
           "cpu_pct", "mem_used", "mem_total", "disk_used", "disk_total", "uptime_s", "version", "update",
@@ -79,6 +134,42 @@
         "type": "object",
         "properties": {"from": {"type": "string"}, "to": {"type": "string"}, "sessions_to_park": {"type": "integer"}},
         "required": ["from", "to", "sessions_to_park"],
+        "additionalProperties": false
+      }
+    },
+    "server.packages.get": {
+      "description": "The system packages of a hosted server with the state of each.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {"$ref": "#/$defs/packages"}
+    },
+    "server.packages.set": {
+      "description": "Replace the list of system packages of a hosted server; they are installed at the next start.",
+      "x-min-role": "owner",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {
+        "type": "object",
+        "properties": {
+          "packages": {"type": "array", "maxItems": 50, "items": {"$ref": "#/$defs/package_name"}}
+        },
+        "required": ["packages"],
+        "additionalProperties": false
+      },
+      "result": {"$ref": "#/$defs/packages"}
+    },
+    "server.restart": {
+      "description": "Restart a hosted server; running sessions are parked first.",
+      "x-min-role": "owner",
+      "x-proof": "never",
+      "x-scope": "server",
+      "params": {"type": "object", "additionalProperties": false},
+      "result": {
+        "type": "object",
+        "properties": {"sessions_to_park": {"type": "integer", "minimum": 0}},
+        "required": ["sessions_to_park"],
         "additionalProperties": false
       }
     }
