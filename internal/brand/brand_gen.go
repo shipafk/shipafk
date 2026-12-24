@@ -41,8 +41,10 @@ const (
 	HookPipe = "\\\\.\\pipe\\shipafk-hook"
 	// KeychainLabel is the macOS Keychain item label of the master key.
 	KeychainLabel = "shipafk-master-key"
-	// DefaultRelayURL is the relay used when none is configured.
+	// DefaultRelayURL is the first relay used when none is configured.
 	DefaultRelayURL = "wss://relay.example.invalid"
+	// SecondRelayURL is the second relay used when none is configured.
+	SecondRelayURL = "wss://relay2.example.invalid"
 	// PushGatewayURL is the push gateway.
 	PushGatewayURL = "https://push.example.invalid"
 	// ReleaseAPIURL is the GitHub API URL of the latest release of the core repo.
