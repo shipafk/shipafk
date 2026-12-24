@@ -69,6 +69,9 @@ func initCore(d *Deps) error {
 		return err
 	}
 	d.OnStop(db.Close)
+	if err := storeServerID(db, srv.ID()); err != nil {
+		return err
+	}
 
 	clk := clock.Real{}
 	devices := &deviceStore{db: db, clk: clk}
@@ -121,6 +124,16 @@ func noiseKeypair(srv *identity.Server) (noise.Keypair, error) {
 		return noise.Keypair{}, err
 	}
 	return noise.Keypair{Private: tap.noise, Public: srv.NoisePublic()}, nil
+}
+
+// storeServerID keeps meta.server_id equal to the id of the server's keys, for the services
+// that know the server only through the database.
+func storeServerID(db *sql.DB, serverID string) error {
+	if _, err := db.Exec(`INSERT INTO meta (key, value) VALUES ('server_id', ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, serverID); err != nil {
+		return fmt.Errorf("daemon: store the server id: %w", err)
+	}
+	return nil
 }
 
 // serverName is meta.server_name, else the host name, else the product name.
