@@ -150,6 +150,7 @@ var table = map[string]MethodInfo{
 	"github.pr.list":             {Name: "github.pr.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"github.pr.merge":            {Name: "github.pr.merge", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"github.pr.review":           {Name: "github.pr.review", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
+	"github.pr.update_branch":    {Name: "github.pr.update_branch", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"github.repos.list":          {Name: "github.repos.list", MinRole: RoleMember, Proof: ProofNever, Scope: ScopeServer},
 	"github.runs.get":            {Name: "github.runs.get", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"github.runs.list":           {Name: "github.runs.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
