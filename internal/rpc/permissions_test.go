@@ -131,8 +131,8 @@ func TestF27_B_tableEqualsRawSchemaParse(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if len(names) != 120 {
-		t.Fatalf("raw parse found %d methods, want 120", len(names))
+	if len(names) != 121 {
+		t.Fatalf("raw parse found %d methods, want 121", len(names))
 	}
 
 	got := slices.Clone(Names())
