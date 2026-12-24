@@ -23,6 +23,14 @@ func (r *Router) SetProofChecker(pc ProofChecker) {
 	r.proof = pc
 }
 
+// ProofChecker returns the checker SetProofChecker set, nil when none is. A handler of a
+// when_protected method checks the proof with it.
+func (r *Router) ProofChecker() ProofChecker {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.proof
+}
+
 // Register serves name with h behind PROTOCOL 6.2 steps 5 and 6 and then the
 // guards in order. It panics for a name outside the generated table, a nil
 // handler or a nil guard.
