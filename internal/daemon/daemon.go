@@ -106,10 +106,15 @@ func newFlags(opts *Options, out io.Writer) *flag.FlagSet {
 }
 
 // ParseFlags reads the daemon command line (--force-root, --version). It prints nothing;
-// the error names the offending flag.
+// the error names the offending flag or argument. An argument is refused so that a command
+// meant for the command-line program never starts a second daemon.
 func ParseFlags(args []string) (Options, error) {
 	var opts Options
-	err := newFlags(&opts, io.Discard).Parse(args)
+	fs := newFlags(&opts, io.Discard)
+	err := fs.Parse(args)
+	if err == nil && fs.NArg() > 0 {
+		err = fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
 	return opts, err
 }
 

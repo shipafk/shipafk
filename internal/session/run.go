@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -590,9 +591,13 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 	}
 	s.knowToken(r, token)
 	const noSettings = "The agent's settings could not be written."
-	executable, err := os.Executable()
+	program, err := hookProgram()
 	if err != nil {
 		return s.stepError(v.ID, err, noSettings)
+	}
+	if _, err := os.Stat(program); err != nil {
+		// The session still runs, but nothing it does would reach the member's devices.
+		s.log.Warn("the program that the agent's hooks call is missing", "session_id", v.ID, "error", err)
 	}
 	dir, err := s.sessionDir(v.ID)
 	if err != nil {
@@ -600,7 +605,7 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 	}
 	spec := agent.SessionSpec{
 		SessionID: v.ID, Name: v.Name, Dir: v.Workdir, SettingsPath: filepath.Join(dir, "settings.json"),
-		Executable: executable, PermissionMode: v.PermissionMode, Model: v.Model,
+		Executable: program, PermissionMode: v.PermissionMode, Model: v.Model,
 		// The terminal manager adds the member's environment itself.
 		Env:          agent.Env{brand.EnvPrefix + "HOOK_TOKEN=" + token},
 		AgentVersion: installed.Version,
@@ -628,6 +633,20 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 	// The adapter's own variables come last, so that they win.
 	cmd.Env = append(s.databaseEnv(r), cmd.Env...)
 	return s.openTerminal(r, v, cmd)
+}
+
+// hookProgram is the path of the command-line program, which every install puts beside the
+// daemon. The daemon itself has no hook command.
+func hookProgram() (string, error) {
+	daemon, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	name := brand.CLIBinary
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(filepath.Dir(daemon), name), nil
 }
 
 func (s *Service) openTerminal(r *run, v Session, cmd agent.Command) error {

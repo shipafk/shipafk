@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -164,12 +165,13 @@ func (a *runAdapter) Detect(context.Context) (agent.Installation, error) {
 	return agent.Installation{Path: "stub-agent", Version: "1.0.0"}, a.detectErr
 }
 
+// HookConfig puts the program that the hooks are to call in the file.
 func (a *runAdapter) HookConfig(spec agent.SessionSpec) []agent.File {
 	path := spec.SettingsPath
 	if a.settings != "" {
 		path = a.settings
 	}
-	return []agent.File{{Path: path, Data: []byte("{}"), Mode: 0o600}}
+	return []agent.File{{Path: path, Data: []byte(spec.Executable), Mode: 0o600}}
 }
 
 func (a *runAdapter) command(flag string, spec agent.SessionSpec) agent.Command {
@@ -716,6 +718,35 @@ func TestF13_hookTokenReachesOnlyTheAgentProcess(t *testing.T) {
 		if len(runTokens(env)) != 0 {
 			t.Error("the setup command got a token")
 		}
+	}
+}
+
+// The daemon has no hook command: a hook that called it would start a second daemon.
+func TestF13_hooksCallTheCommandLineProgramBesideTheDaemon(t *testing.T) {
+	h := newRunHarness(t)
+	v := h.idle("limiter")
+	dir, err := h.s.sessionDir(v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := brand.CLIBinary
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if want := filepath.Join(filepath.Dir(daemon), name); string(got) != want {
+		t.Errorf("the hooks call %s, want %s", got, want)
+	}
+	// There is no such program beside a test binary, and the log has to say so.
+	if !strings.Contains(h.log.String(), "the program that the agent's hooks call is missing") {
+		t.Error("the missing program is not in the log")
 	}
 }
 

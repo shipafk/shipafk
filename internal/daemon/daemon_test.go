@@ -179,6 +179,9 @@ func TestF05_B_daemonFlagsAndVersion(t *testing.T) {
 	if _, err = daemon.ParseFlags([]string{"--no-such-flag"}); err == nil {
 		t.Error("ParseFlags accepted an unknown flag")
 	}
+	if _, err = daemon.ParseFlags([]string{"--force-root", "hook", "agent", "session"}); err == nil || !strings.Contains(err.Error(), `"hook"`) {
+		t.Errorf("ParseFlags with a command = %v, want an error that names it", err)
+	}
 	var out, errOut bytes.Buffer
 	if code := daemon.Main([]string{"--version"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), version.Version) || version.Version == "" {
 		t.Errorf("Main(--version) = %d, stdout %q, stderr %q; want 0 and %q", code, out.String(), errOut.String(), version.Version)
