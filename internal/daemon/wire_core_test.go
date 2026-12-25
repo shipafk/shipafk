@@ -745,8 +745,17 @@ func TestF02_B_wiredDaemonHelloReturnsServerTimeAndVersion(t *testing.T) {
 }
 
 // hello.capabilities is the switches config.json turns on: sorted, without duplicates or
-// unknown names, and [] (never null) when none is on.
+// unknown names, and [] (never null) when none is on. A hosted server without a list has
+// all of them on.
 func TestF05_B_wiredHelloListsTheSwitchesThatAreOn(t *testing.T) {
+	var known []string
+	for _, k := range feature.Known() {
+		known = append(known, string(k))
+	}
+	every, err := json.Marshal(feature.New(known, nil).Names())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		name, config, want string
 	}{
@@ -754,6 +763,9 @@ func TestF05_B_wiredHelloListsTheSwitchesThatAreOn(t *testing.T) {
 		{"no features key", `{}`, `[]`},
 		{"only an unknown name", `{"features":["no-such-switch"]}`, `[]`},
 		{"some on", `{"features":["sessions","git","no-such-switch","git"]}`, `["git","sessions"]`},
+		{"hosted without a list", `{"hosted":true}`, string(every)},
+		{"hosted with an empty list", `{"hosted":true,"features":[]}`, string(every)},
+		{"hosted with a list", `{"hosted":true,"features":["git"]}`, `["git"]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useMasterKey(t, newMasterKey(t))

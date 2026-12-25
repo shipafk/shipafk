@@ -85,7 +85,7 @@ func initCore(d *Deps) error {
 	if err != nil {
 		return err
 	}
-	features := feature.New(cfg.FeatureNames(), d.Log)
+	features := feature.New(featureNames(cfg), d.Log)
 	router := rpc.NewRouter(d.Log)
 	conn.RegisterHello(router, helloInfo{db: db, serverID: srv.ID(), name: serverName(db), hosted: cfg.Hosted, features: features}, clk)
 	reg := conn.NewRegistry(d.Log)
@@ -101,6 +101,18 @@ func initCore(d *Deps) error {
 		Provide[rpc.Notifier](d, reg),
 		Provide(d, conn.ServeConfig{Responder: resp, Router: router, Callers: devices, Logger: d.Log}),
 	)
+}
+
+// featureNames is the features list of cfg. A hosted server without a list has every feature
+// on: nobody edits its config.json before the first use, and a new image may bring new ones.
+func featureNames(cfg config.Config) []string {
+	names := cfg.FeatureNames()
+	if cfg.Hosted && len(names) == 0 {
+		for _, k := range feature.Known() {
+			names = append(names, string(k))
+		}
+	}
+	return names
 }
 
 // keyTap is the KeyWrapper that keeps the Noise private key: identity.Server hands its
