@@ -203,9 +203,13 @@ func (n *notices) event(ctx context.Context, v Session, _ int64, ev agent.Event)
 		if tool == "" {
 			tool = "A tool"
 		}
+		what := tool + " needs your approval"
+		if ev.Question {
+			what = "The agent has a question"
+		}
 		ctx, cancel := context.WithTimeout(ctx, noticeTimeout)
 		defer cancel()
-		n.send(ctx, v, categoryApproval, tool+" needs your approval", p.ApprovalID,
+		n.send(ctx, v, categoryApproval, what, p.ApprovalID,
 			map[string]string{"session_id": v.ID, "approval_id": p.ApprovalID})
 	case "approval_resolved":
 		if json.Unmarshal(ev.Payload, &p) != nil || !n.forget(v.ID, p.ApprovalID) {

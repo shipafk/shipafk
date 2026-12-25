@@ -60,4 +60,12 @@ Every waiting approval becomes `deferred`. The restart also stops the agent, so 
 
 ## Questions from the agent
 
-When the agent asks you a question rather than for permission, the card says `The agent is asking`. Choose **Answer in terminal**.
+Claude Code can ask up to four multiple-choice questions at once. You get a notification such as `The agent has a question`, and the session shows **Answer needed**.
+
+1. Open it and pick an option for each question. Where several are allowed, pick as many as fit.
+2. To answer in your own words, choose **Other** and type up to 2,000 characters.
+3. Choose **Send answer**. The agent goes on with it.
+
+**Deny**, **Deny and stop** and **Answer in terminal** work as for any approval. If the app cannot read the questions, answer them in the terminal.
+
+When the card says `The agent is asking` and offers no answers, choose **Answer in terminal**.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -43,7 +44,7 @@ const (
 
 const (
 	editableTool = "Bash" // the only tool whose input a member may edit
-	maxMessage   = 2000   // characters of a deny message
+	maxMessage   = 2000   // characters of a deny message, and of an answer in own words
 	lifetime     = 24 * time.Hour
 	endTimeout   = 5 * time.Second // for the writes of an ending that no caller waits for
 )
@@ -56,6 +57,8 @@ var (
 	errSuggestion  = invalid("There is no suggestion with that number.")
 	errInput       = invalid("Only the input of a shell command can be edited.")
 	errMessage     = invalid("The message is longer than 2,000 characters.")
+	errAnswers     = invalid("Answer every question first.")
+	errOther       = invalid("The answer is longer than 2,000 characters.")
 	errDecision    = invalid("The parameters are not valid for this method.")
 
 	errRequest = errors.New("approval: the request has no id or no event of its own")
@@ -237,6 +240,13 @@ func decisionOf(p decideParams, req agent.ApprovalRequest) (agent.Decision, stri
 	switch p.Decision {
 	case "allow":
 		d := agent.Decision{Behavior: behaviorAllow}
+		if len(req.Questions) > 0 {
+			var err error
+			if d.Answers, err = answersOf(p.Input, req.Questions); err != nil {
+				return agent.Decision{}, "", err
+			}
+			return d, stateAllowed, nil
+		}
 		if len(p.Input) > 0 {
 			if req.Tool != editableTool {
 				return agent.Decision{}, "", errInput
@@ -245,6 +255,9 @@ func decisionOf(p decideParams, req agent.ApprovalRequest) (agent.Decision, stri
 		}
 		return d, stateAllowed, nil
 	case "allow_always":
+		if len(req.Questions) > 0 {
+			return agent.Decision{}, "", errAnswers
+		}
 		// The list may have gaps, so the number is matched, not the position.
 		if p.Suggestion == nil || !slices.ContainsFunc(req.Suggestions, func(g agent.Suggestion) bool { return g.Index == *p.Suggestion }) {
 			return agent.Decision{}, "", errSuggestion
@@ -259,6 +272,42 @@ func decisionOf(p decideParams, req agent.ApprovalRequest) (agent.Decision, stri
 		return agent.Decision{Behavior: behaviorTerminal}, stateDeferred, nil
 	}
 	return agent.Decision{}, "", errDecision
+}
+
+// answersOf reads {"answers":[{"options":[0],"other":"..."}]}, one entry for each question
+// in their order. An option is named by its position, because the texts that a client was
+// shown may be masked. A question takes one option or the member's own words; one that
+// allows several takes any number of options, with own words or without.
+func answersOf(input json.RawMessage, questions []agent.Question) ([]agent.Answer, error) {
+	var in struct {
+		Answers []struct {
+			Options []int  `json:"options"`
+			Other   string `json:"other"`
+		} `json:"answers"`
+	}
+	if json.Unmarshal(input, &in) != nil || len(in.Answers) != len(questions) {
+		return nil, errAnswers
+	}
+	out := make([]agent.Answer, len(questions))
+	for i, q := range questions {
+		picked := slices.Clone(in.Answers[i].Options)
+		slices.Sort(picked)
+		other := strings.TrimSpace(in.Answers[i].Other)
+		if utf8.RuneCountInString(other) > maxMessage {
+			return nil, errOther
+		}
+		n := len(picked)
+		if other != "" {
+			n++
+		}
+		if n == 0 || n > 1 && !q.Multiple ||
+			len(slices.Compact(slices.Clone(picked))) != len(picked) ||
+			len(picked) > 0 && (picked[0] < 0 || picked[len(picked)-1] >= len(q.Options)) {
+			return nil, errAnswers
+		}
+		out[i] = agent.Answer{Options: picked, Other: other}
+	}
+	return out, nil
 }
 
 // store writes the decision and its audit entry in one transaction. changed is false when

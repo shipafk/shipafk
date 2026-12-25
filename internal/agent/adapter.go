@@ -48,7 +48,7 @@ type SessionSpec struct {
 	Name           string
 	Dir            string // the session's working directory
 	SettingsPath   string // the generated hook settings file
-	Executable     string // absolute path of this program, for the hook command
+	Executable     string // absolute path of the command-line program, for the hook command
 	PermissionMode string
 	Model          string
 	Env            Env
@@ -93,6 +93,9 @@ type Event struct {
 	// Background is the number of background tasks the agent reported with this event; nil
 	// means it reported none of this. It stays inside the daemon.
 	Background *int `json:"-"`
+	// Question marks an approval_requested event that asks questions instead of a
+	// permission. It stays inside the daemon.
+	Question bool `json:"-"`
 }
 
 // Suggestion is a permission rule the member may pick with "always allow".
@@ -102,13 +105,28 @@ type Suggestion struct {
 	Raw   json.RawMessage `json:"-"` // the agent's own object, sent back unchanged when picked; never sent to a client
 }
 
+// Question is one multiple-choice question that the agent asks the member.
+type Question struct {
+	Text     string
+	Options  []string // the labels, in the order the agent gave them
+	Multiple bool     // more than one option may be picked
+}
+
+// Answer is the member's answer to the Question at the same position.
+type Answer struct {
+	Options []int  // positions in Question.Options, ascending
+	Other   string // the member's own words, if any
+}
+
 // ApprovalRequest is a tool call waiting for a member's decision.
 type ApprovalRequest struct {
 	Tool        string
 	Input       json.RawMessage
 	Suggestions []Suggestion
-	ID          string // the approval id, set by the session intake
-	Seq         int64  // the number of its approval_requested event
+	// Questions is set when the call asks questions. Allowing it then takes Decision.Answers.
+	Questions []Question
+	ID        string // the approval id, set by the session intake
+	Seq       int64  // the number of its approval_requested event
 }
 
 // Decision is the member's answer to an ApprovalRequest.
@@ -118,6 +136,7 @@ type Decision struct {
 	Interrupt    bool            // deny and stop
 	Suggestion   *int            // index of the picked Suggestion, if any
 	UpdatedInput json.RawMessage // the member's edited input, if any
+	Answers      []Answer        // one for each of ApprovalRequest.Questions, in their order
 }
 
 // AgentAdapter is the only place that knows about a specific agent (SPEC 3.8).

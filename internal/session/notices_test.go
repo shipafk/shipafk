@@ -231,6 +231,21 @@ func TestF15_anApprovalSendsOnePushToTheSessionsMember(t *testing.T) {
 	}
 }
 
+func TestF15_aQuestionIsAnnouncedAsOne(t *testing.T) {
+	h := newNoticeRig(t)
+	v := h.session("limiter")
+	if _, err := h.s.Append(context.Background(), v.ID, agent.Event{
+		Kind: "approval_requested", Question: true,
+		Payload: json.RawMessage(`{"approval_id":"` + noticeFirst + `","tool":"Ask","input":{"questions":[{"question":"` + noticeCommand + `"}]}}`),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := h.one()
+	if got.category != "approval" || got.c.Body != "The agent has a question in Demo." || got.c.IDs["approval_id"] != noticeFirst {
+		t.Errorf("category %q, body %q, ids %v", got.category, got.c.Body, got.c.IDs)
+	}
+}
+
 func TestF08_nothingIsSentWhileADeviceIsViewing(t *testing.T) {
 	h := newNoticeRig(t)
 	v := h.session("watched")

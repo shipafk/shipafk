@@ -24,6 +24,10 @@ const editableTool = "Bash"
 // planTool asks to leave plan mode. Its allow has to carry the input back.
 const planTool = "ExitPlanMode"
 
+// questionTool asks the member multiple-choice questions. Its allow has to carry the input
+// back with the answers added.
+const questionTool = "AskUserQuestion"
+
 // defaultDenyMessage is what the agent reads when a member denies without a message.
 const defaultDenyMessage = "Denied from the app."
 
@@ -41,6 +45,8 @@ var (
 	errEditedInput     = errors.New("claudecode: edited input is not a JSON object")
 	errSuggestionRaw   = errors.New("claudecode: the suggestion is not a JSON object")
 	errPlanInput       = errors.New("claudecode: plan input is not a JSON object")
+	errQuestionInput   = errors.New("claudecode: question input is not a JSON object")
+	errAnswers         = errors.New("claudecode: the answers do not fit the questions")
 )
 
 type hookReply struct {
@@ -62,8 +68,8 @@ type permissionDecision struct {
 
 // EncodeDecision turns a member's decision into the reply to a PermissionRequest hook.
 // The terminal behavior gives an empty object, so the agent shows its own prompt. An
-// allow sends back the picked suggestion's own object, and for a plan approval the input
-// as it was asked. With an error there are no bytes.
+// allow sends back the picked suggestion's own object, for a plan approval the input as it
+// was asked, and for questions the input with the answers. With an error there are no bytes.
 func (a *Adapter) EncodeDecision(d agent.Decision, req agent.ApprovalRequest) ([]byte, error) {
 	var out permissionDecision
 	switch d.Behavior {
@@ -101,6 +107,12 @@ func (a *Adapter) EncodeDecision(d agent.Decision, req agent.ApprovalRequest) ([
 				return nil, errPlanInput
 			}
 			out.UpdatedInput = req.Input
+		} else if req.Tool == questionTool {
+			input, err := answeredInput(d.Answers, req)
+			if err != nil {
+				return nil, err
+			}
+			out.UpdatedInput = input
 		}
 	default:
 		return nil, errUnknownBehavior
@@ -109,6 +121,42 @@ func (a *Adapter) EncodeDecision(d agent.Decision, req agent.ApprovalRequest) ([
 		HookEventName: "PermissionRequest",
 		Decision:      out,
 	}})
+}
+
+// answeredInput is the input of the question tool with "answers" added: an object from the
+// text of each question to the picked label or the member's own words. Several picks are
+// joined with commas, as the agent's documentation asks.
+func answeredInput(answers []agent.Answer, req agent.ApprovalRequest) (json.RawMessage, error) {
+	if len(req.Questions) == 0 || len(answers) != len(req.Questions) {
+		return nil, errAnswers
+	}
+	var input map[string]json.RawMessage
+	if json.Unmarshal(req.Input, &input) != nil || input == nil {
+		return nil, errQuestionInput
+	}
+	texts := make(map[string]string, len(answers))
+	for i, q := range req.Questions {
+		var picked []string
+		for _, n := range answers[i].Options {
+			if n < 0 || n >= len(q.Options) {
+				return nil, errAnswers
+			}
+			picked = append(picked, q.Options[n])
+		}
+		if answers[i].Other != "" {
+			picked = append(picked, answers[i].Other)
+		}
+		if len(picked) == 0 || len(picked) > 1 && !q.Multiple {
+			return nil, errAnswers
+		}
+		texts[q.Text] = strings.Join(picked, ", ")
+	}
+	encoded, err := json.Marshal(texts)
+	if err != nil {
+		return nil, errAnswers
+	}
+	input["answers"] = encoded
+	return json.Marshal(input)
 }
 
 func isJSONObject(raw []byte) bool {

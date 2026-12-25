@@ -423,6 +423,90 @@ func TestF15_editedInputOnlyForBash(t *testing.T) {
 	}
 }
 
+// asked asks two questions: one color, and any number of sizes.
+func (h *harness) asked() (agent.ApprovalRequest, <-chan outcome) {
+	h.t.Helper()
+	req, _ := h.request(sessionID, "Ask")
+	req.Questions = []agent.Question{
+		{Text: "Which color?", Options: []string{"Amber", "Teal"}},
+		{Text: "Which sizes?", Options: []string{"S", "M", "L"}, Multiple: true},
+	}
+	out := h.start(context.Background(), sessionID, req)
+	h.announced()
+	return req, out
+}
+
+func picks(options ...int) map[string]any {
+	return map[string]any{"options": append([]int{}, options...)}
+}
+
+func answers(list ...map[string]any) map[string]any { return map[string]any{"answers": list} }
+
+func TestF15_answersReachTheAgent(t *testing.T) {
+	h := newHarness(t)
+	for _, tt := range []struct {
+		name  string
+		input map[string]any
+		want  []agent.Answer
+	}{
+		{"options", answers(picks(1), picks(2, 0)), []agent.Answer{{Options: []int{1}}, {Options: []int{0, 2}}}},
+		{
+			"own words", answers(map[string]any{"options": []int{}, "other": " violet \n"}, map[string]any{"options": []int{1}, "other": "XXL"}),
+			[]agent.Answer{{Options: []int{}, Other: "violet"}, {Options: []int{1}, Other: "XXL"}},
+		},
+		{
+			"longest own words", answers(map[string]any{"options": []int{}, "other": strings.Repeat("é", 2000)}, picks(0)),
+			[]agent.Answer{{Options: []int{}, Other: strings.Repeat("é", 2000)}, {Options: []int{0}}},
+		},
+	} {
+		req, out := h.asked()
+		h.decided(params(req.ID, "allow", "input", tt.input), "allowed")
+		o := h.released(out)
+		if want := (agent.Decision{Behavior: "allow", Answers: tt.want}); o.err != nil || !reflect.DeepEqual(o.d, want) {
+			t.Errorf("%s: Ask = %+v, %v, want %+v", tt.name, o.d, o.err, want)
+		}
+	}
+}
+
+func TestF15_aQuestionIsNotAllowedWithoutItsAnswers(t *testing.T) {
+	h := newHarness(t)
+	req, out := h.asked()
+	for name, input := range map[string]any{
+		"an edited input":         map[string]any{"command": "ls"},
+		"no answers":              answers(),
+		"one answer is missing":   answers(picks(0)),
+		"one answer too many":     answers(picks(0), picks(0), picks(0)),
+		"one answer is empty":     answers(picks(0), picks()),
+		"blank own words":         answers(map[string]any{"options": []int{}, "other": "  "}, picks(0)),
+		"option past the end":     answers(picks(2), picks(0)),
+		"negative option":         answers(picks(-1), picks(0)),
+		"two for a single choice": answers(picks(0, 1), picks(0)),
+		"option and own words":    answers(map[string]any{"options": []int{0}, "other": "x"}, picks(0)),
+		"the same option twice":   answers(picks(0), picks(1, 1)),
+		"a label for an option":   answers(map[string]any{"options": []string{"Amber"}}, picks(0)),
+		"own words too long":      answers(map[string]any{"options": []int{}, "other": strings.Repeat("é", 2001)}, picks(0)),
+	} {
+		if code := h.send("own", params(req.ID, "allow", "input", input)).code(); code != "invalid_argument" {
+			t.Errorf("%s: code %q, want invalid_argument", name, code)
+		}
+	}
+	h.refused("own", params(req.ID, "allow"), "invalid_argument")
+	h.refused("own", params(req.ID, "allow_always", "suggestion", 0), "invalid_argument")
+	h.stillWaiting(out)
+	if st := h.state(req.ID); st != "pending" {
+		t.Fatalf("state = %s", st)
+	}
+
+	// Refusing it and leaving it to the terminal need no answers.
+	h.decided(params(req.ID, "deny", "message", "Decide yourself", "stop", false), "denied")
+	h.released(out)
+	later, laterOut := h.asked()
+	h.decided(params(later.ID, "defer_to_terminal"), "deferred")
+	if o := h.released(laterOut); o.d.Behavior != "terminal" {
+		t.Errorf("Ask = %+v", o.d)
+	}
+}
+
 func TestF15_2_allowAlwaysPassesTheSuggestion(t *testing.T) {
 	h := newHarness(t)
 	req, out := h.pending(context.Background(), sessionID, "Bash")

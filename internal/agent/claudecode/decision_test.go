@@ -116,6 +116,84 @@ func TestF15_B_allowPlanSendsTheInputBack(t *testing.T) {
 	}
 }
 
+// questionRequest asks for one color and any number of sizes.
+func questionRequest() agent.ApprovalRequest {
+	return agent.ApprovalRequest{
+		Tool: "AskUserQuestion",
+		Input: json.RawMessage(`{"questions":[{"question":"Which color?","options":[{"label":"Amber"},{"label":"Teal"}]},` +
+			`{"question":"Which sizes?","options":[{"label":"S"},{"label":"M"},{"label":"L"}],"multiSelect":true}]}`),
+		Questions: []agent.Question{
+			{Text: "Which color?", Options: []string{"Amber", "Teal"}},
+			{Text: "Which sizes?", Options: []string{"S", "M", "L"}, Multiple: true},
+		},
+	}
+}
+
+func TestF15_B_answersGoBackWithTheQuestions(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		answers []agent.Answer
+		want    string
+	}{
+		{
+			"one option each", []agent.Answer{{Options: []int{1}}, {Options: []int{0}}},
+			`{"Which color?":"Teal","Which sizes?":"S"}`,
+		},
+		{
+			"several options", []agent.Answer{{Options: []int{0}}, {Options: []int{0, 2}}},
+			`{"Which color?":"Amber","Which sizes?":"S, L"}`,
+		},
+		{
+			"own words", []agent.Answer{{Other: "Deep violet"}, {Options: []int{1}, Other: "XXL"}},
+			`{"Which color?":"Deep violet","Which sizes?":"M, XXL"}`,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := questionRequest()
+			questions, _ := bytes.CutPrefix(req.Input, []byte(`{`))
+			want := `{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"answers":` +
+				tt.want + `,` + string(questions) + `}}}`
+			got, err := New(Options{}).EncodeDecision(agent.Decision{Behavior: "allow", Answers: tt.answers}, req)
+			if err != nil {
+				t.Fatalf("EncodeDecision: %v", err)
+			}
+			if string(got) != want {
+				t.Errorf("reply %s, want %s", got, want)
+			}
+		})
+	}
+}
+
+func TestF15_B_answersThatDoNotFitGiveNoBytes(t *testing.T) {
+	good := []agent.Answer{{Options: []int{0}}, {Options: []int{0}}}
+	for name, tt := range map[string]struct {
+		answers []agent.Answer
+		spoil   func(*agent.ApprovalRequest)
+	}{
+		"no answers":              {nil, nil},
+		"one answer is missing":   {good[:1], nil},
+		"one answer is empty":     {[]agent.Answer{{Options: []int{0}}, {}}, nil},
+		"option past the end":     {[]agent.Answer{{Options: []int{2}}, {Options: []int{0}}}, nil},
+		"negative option":         {[]agent.Answer{{Options: []int{-1}}, {Options: []int{0}}}, nil},
+		"two for a single choice": {[]agent.Answer{{Options: []int{0, 1}}, {Options: []int{0}}}, nil},
+		"option and own words":    {[]agent.Answer{{Options: []int{0}, Other: "x"}, {Options: []int{0}}}, nil},
+		"unread questions":        {good, func(r *agent.ApprovalRequest) { r.Questions = nil }},
+		"input is null":           {good, func(r *agent.ApprovalRequest) { r.Input = json.RawMessage(`null`) }},
+		"input is an array":       {good, func(r *agent.ApprovalRequest) { r.Input = json.RawMessage(`[]`) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := questionRequest()
+			if tt.spoil != nil {
+				tt.spoil(&req)
+			}
+			got, err := New(Options{}).EncodeDecision(agent.Decision{Behavior: "allow", Answers: tt.answers}, req)
+			if err == nil || got != nil {
+				t.Errorf("reply %s, error %v, want only an error", got, err)
+			}
+		})
+	}
+}
+
 func TestF15_B_unsafeRequestsGiveNoBytes(t *testing.T) {
 	pickRaw := func(raw string) agent.ApprovalRequest {
 		return agent.ApprovalRequest{

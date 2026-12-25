@@ -24,7 +24,7 @@ For a session or a landing the title is the session's name, and for an action it
 
 | Setting | Text |
 |---|---|
-| Approvals | `Bash needs your approval in api.` or `A conflict resolution needs your approval in api.` |
+| Approvals | `Bash needs your approval in api.`, `The agent has a question in api.` or `A conflict resolution needs your approval in api.` |
 | Needs your input | `The agent is waiting for you in api.` |
 | Finished | `The turn finished in api.`, `The session ended in api.`, `The work landed in api.`, `The checks failed while landing in api.` or `A landing needs your attention in api.` |
 | Failed | `A turn failed in api.`, `The session failed in api.` or `The server is low on disk space.` |

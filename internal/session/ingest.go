@@ -275,7 +275,7 @@ func (s *Service) requested(ctx context.Context, v Session, r *run, event string
 		s.log.Debug("a hook event of a finished agent was dropped", "session_id", sessionID, "event", event)
 		return nil, nil
 	}
-	held.card.Seq, err = s.Append(ctx, sessionID, agent.Event{Kind: "approval_requested", Payload: payload})
+	held.card.Seq, err = s.Append(ctx, sessionID, agent.Event{Kind: "approval_requested", Payload: payload, Question: len(req.Questions) > 0})
 	if err != nil {
 		s.log.Warn("an event was not recorded", "session_id", sessionID, "kind", "approval_requested", "error", err)
 		return nil, nil

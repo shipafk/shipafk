@@ -177,6 +177,48 @@ func TestF15_NormalizePermissionRequest(t *testing.T) {
 	}
 }
 
+func TestF15_NormalizeQuestions(t *testing.T) {
+	set := kindSchemas(t)
+	read := func(tool, input string) *agent.ApprovalRequest {
+		t.Helper()
+		_, events, req := normalize(t, set, "PermissionRequest", []byte(`{"tool_name":"`+tool+`","tool_input":`+input+`}`))
+		if len(events) != 0 || req == nil {
+			t.Fatalf("%d events, request present %v", len(events), req != nil)
+		}
+		if string(req.Input) != input {
+			t.Error("the raw input changed")
+		}
+		return req
+	}
+	const two = `{"questions":[` +
+		`{"question":"Which color?","header":"Color","options":[{"label":"Amber","description":"warm"},{"label":"Teal"}],"multiSelect":false},` +
+		`{"question":"Which sizes?","options":[{"label":"S"},{"label":"M"},{"label":"L"}],"multiSelect":true}]}`
+	want := []agent.Question{
+		{Text: "Which color?", Options: []string{"Amber", "Teal"}},
+		{Text: "Which sizes?", Options: []string{"S", "M", "L"}, Multiple: true},
+	}
+	if got := read(questionTool, two).Questions; !reflect.DeepEqual(got, want) {
+		t.Errorf("questions %+v, want %+v", got, want)
+	}
+	if got := read("Bash", two).Questions; got != nil {
+		t.Errorf("another tool has questions %+v", got)
+	}
+	// What cannot be answered for certain is left to the agent's own prompt.
+	for name, input := range map[string]string{
+		"no questions":      `{}`,
+		"an empty list":     `{"questions":[]}`,
+		"not a list":        `{"questions":"Which color?"}`,
+		"no text":           `{"questions":[{"options":[{"label":"Amber"}]}]}`,
+		"no options":        `{"questions":[{"question":"Which color?","options":[]}]}`,
+		"an unnamed option": `{"questions":[{"question":"Which color?","options":[{"label":"Amber"},{"description":"x"}]}]}`,
+		"the same question": `{"questions":[{"question":"Which?","options":[{"label":"A"}]},{"question":"Which?","options":[{"label":"B"}]}]}`,
+	} {
+		if got := read(questionTool, input).Questions; got != nil {
+			t.Errorf("%s: questions %+v, want none", name, got)
+		}
+	}
+}
+
 func TestF14_NormalizeNotifications(t *testing.T) {
 	set := kindSchemas(t)
 	for kind, terminalOnly := range map[string]bool{"idle_prompt": false, "agent_needs_input": false, "elicitation_dialog": true} {

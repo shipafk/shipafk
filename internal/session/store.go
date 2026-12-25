@@ -315,7 +315,7 @@ func (s *Service) appendLocked(ctx context.Context, id string, ev agent.Event) (
 		return Session{}, agent.Event{}, fmt.Errorf("session: commit: %w", err)
 	}
 	s.notifyEvent(ctx, v.ProjectID, EventRecord{SessionID: id, Seq: v.LastSeq, TS: now, Kind: ev.Kind, Payload: payload})
-	return v, agent.Event{Kind: ev.Kind, Payload: payload}, nil
+	return v, agent.Event{Kind: ev.Kind, Payload: payload, Question: ev.Question}, nil
 }
 
 // Send sends an event that is never stored and has no number (assistant_delta).

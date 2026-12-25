@@ -170,7 +170,11 @@ func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.Approval
 	case "PostToolUseFailure":
 		out.add("tool_failed", map[string]any{"tool_use_id": in.ToolUseID, "error": in.Error})
 	case "PermissionRequest":
-		return nil, &agent.ApprovalRequest{Tool: in.ToolName, Input: in.ToolInput, Suggestions: suggestions(in.PermissionSuggestions)}, nil
+		req := &agent.ApprovalRequest{Tool: in.ToolName, Input: in.ToolInput, Suggestions: suggestions(in.PermissionSuggestions)}
+		if in.ToolName == questionTool {
+			req.Questions = questions(in.ToolInput)
+		}
+		return nil, req, nil
 	case "Notification":
 		switch in.NotificationType {
 		case "idle_prompt", "agent_needs_input", "elicitation_dialog":
@@ -548,6 +552,41 @@ var scopes = map[string]string{
 	"localSettings":   "in this project, only for you",
 	"projectSettings": "in this project, for everyone",
 	"userSettings":    "in all your projects",
+}
+
+// questions reads the input of the question tool. It gives nothing when a part that an
+// answer needs is missing: the answers are named by the text of the question, so two equal
+// texts cannot be told apart.
+func questions(input json.RawMessage) []agent.Question {
+	var in struct {
+		Questions []struct {
+			Question string `json:"question"`
+			Options  []struct {
+				Label string `json:"label"`
+			} `json:"options"`
+			MultiSelect bool `json:"multiSelect"`
+		} `json:"questions"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []agent.Question
+	for _, q := range in.Questions {
+		if q.Question == "" || seen[q.Question] || len(q.Options) == 0 {
+			return nil
+		}
+		seen[q.Question] = true
+		labels := make([]string, len(q.Options))
+		for i, o := range q.Options {
+			if o.Label == "" {
+				return nil
+			}
+			labels[i] = o.Label
+		}
+		out = append(out, agent.Question{Text: q.Question, Options: labels, Multiple: q.MultiSelect})
+	}
+	return out
 }
 
 // suggestions labels each suggestion by what it does. One that cannot be described
