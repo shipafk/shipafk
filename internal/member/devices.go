@@ -120,7 +120,7 @@ type listedDevice struct {
 }
 
 // DeviceList is device.list: the calling member's active devices, the calling one
-// flagged current.
+// flagged current. The table knows when a device connected; one that is connected is seen now.
 func (s *Service) DeviceList(ctx context.Context, req *rpc.Request) (any, error) {
 	c, err := callerOf(req)
 	if err != nil {
@@ -132,6 +132,11 @@ func (s *Service) DeviceList(ctx context.Context, req *rpc.Request) (any, error)
 		return nil, fmt.Errorf("member: list devices: %w", err)
 	}
 	defer rows.Close()
+	online := map[string]bool{}
+	if s.conns != nil {
+		online = s.conns.Online()
+	}
+	now := s.clk.Now().UnixMilli()
 	out := []listedDevice{}
 	for rows.Next() {
 		var d listedDevice
@@ -139,6 +144,9 @@ func (s *Service) DeviceList(ctx context.Context, req *rpc.Request) (any, error)
 			return nil, fmt.Errorf("member: list devices: %w", err)
 		}
 		d.Current = d.ID == c.DeviceID()
+		if online[d.ID] {
+			d.LastSeenAt = &now
+		}
 		out = append(out, d)
 	}
 	if err := rows.Err(); err != nil {

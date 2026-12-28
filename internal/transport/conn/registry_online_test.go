@@ -23,6 +23,9 @@ func TestF05_B_registryOnlineDevicesCountsDistinctPairedDevices(t *testing.T) {
 	if n := f.reg.OnlineDevices(); n != 2 {
 		t.Errorf("OnlineDevices = %d, want 2 (two devices, one of them connected twice, plus a pairing connection)", n)
 	}
+	if on := f.reg.Online(); !on[devD1] || !on[devD2] || len(on) != 2 {
+		t.Errorf("Online = %v, want the two devices", on)
+	}
 	f.reg.CloseDevice(devD1)
 	f.waitLen(2, "after CloseDevice of the first device")
 	if n := f.reg.OnlineDevices(); n != 1 {

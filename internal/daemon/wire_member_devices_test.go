@@ -645,9 +645,18 @@ func TestF06_B_lastSeenAtUpdatedAtHandshakeAccept(t *testing.T) {
 	before := time.Now().UnixMilli()
 	r.dialDevice(t, b.app.key, b.res.DeviceID)
 	after := time.Now().UnixMilli()
+	var accepted int64
+	if err := r.db.QueryRow(`SELECT last_seen_at FROM devices WHERE id = ?`, b.res.DeviceID).Scan(&accepted); err != nil {
+		t.Fatal(err)
+	}
+	if accepted < before || accepted > after {
+		t.Errorf("last_seen_at %d after the accept, want between %d and %d", accepted, before, after)
+	}
+	// A device that is connected is seen now, not when it connected.
+	asked := time.Now().UnixMilli()
 	for _, d := range devicesOf(t, o.c()) {
-		if d.ID == b.res.DeviceID && (d.LastSeenAt == nil || *d.LastSeenAt < before || *d.LastSeenAt > after) {
-			t.Errorf("device.list last_seen_at %v for the reconnected device, want set between %d and %d", d.LastSeenAt, before, after)
+		if d.ID == b.res.DeviceID && (d.LastSeenAt == nil || *d.LastSeenAt < asked || *d.LastSeenAt > time.Now().UnixMilli()) {
+			t.Errorf("device.list last_seen_at %v for the connected device, want the time of the call", d.LastSeenAt)
 		}
 	}
 }
