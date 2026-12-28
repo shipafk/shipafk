@@ -763,9 +763,20 @@ func TestF13_firstPromptWaitsTenSecondsWithoutAStartSignal(t *testing.T) {
 	}
 	clk.Advance(time.Second)
 	h.waitState(v.ID, StateWorking)
-	h.until("the wait for the report", func() bool { return clk.Pending() == 1 })
+	// Nobody reports the prompt, so Enter is pressed again a few times.
+	typed := "a task\r"
+	for range submitTries {
+		h.until("the wait for the report", func() bool { return clk.Pending() == 1 })
+		clk.Advance(submitWait)
+		typed += "\r"
+		h.until("another Enter", func() bool { return string(proc.Input()) == typed })
+	}
+	h.until("the last wait for the report", func() bool { return clk.Pending() == 1 })
 	clk.Advance(confirmWait)
 	h.until("the prompt's event", func() bool { return len(h.events(v.ID, "user_prompt")) == 1 })
+	if string(proc.Input()) != typed {
+		t.Error("Enter is still pressed after the last try")
+	}
 }
 
 func TestF14_promptReturnsTheNumberOfTheReportedEvent(t *testing.T) {

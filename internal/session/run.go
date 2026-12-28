@@ -35,6 +35,8 @@ import (
 const (
 	startWait   = 10 * time.Second // for the first start signal of an agent
 	confirmWait = 5 * time.Second  // for the hook to report a typed prompt
+	submitWait  = time.Second      // for the report of a prompt, before Enter is pressed again
+	submitTries = 4                // how often it is pressed again
 	sentMemory  = 10 * time.Second // how long a typed prompt is remembered
 	closeWait   = 15 * time.Second // for a terminal to end
 
@@ -497,6 +499,7 @@ func (s *Service) launch(r *run, v Session, project worktree.Project, req StartR
 		return
 	}
 	if typed != nil {
+		s.submitAgain(s.ctx, r, typed)
 		if _, err := s.confirm(s.ctx, r, typed); err != nil && s.ctx.Err() == nil {
 			s.log.Warn("the first prompt was not recorded", "session_id", r.id, "error", err)
 		}
@@ -725,6 +728,32 @@ func (s *Service) firstPrompt(r *run, req StartRequest) (*sentText, error) {
 		return nil, s.stepError(r.id, err, "The first prompt could not be sent.")
 	}
 	return typed, s.SetState(ctx, r.id, StateWorking, "")
+}
+
+// submitAgain presses Enter again while a prompt is not reported. An agent that is still
+// drawing its first screen, or still reading an attached picture, keeps the typed text and
+// drops the Enter. It is for an agent that has nothing to do: such an agent reports a prompt
+// before it acts on it, so this Enter cannot answer one of its questions.
+func (s *Service) submitAgain(ctx context.Context, r *run, p *sentText) {
+	for range submitTries {
+		timer := s.cfg.Clock.NewTimer(submitWait)
+		select {
+		case seq := <-p.seq:
+			timer.Stop()
+			p.seq <- seq // confirm reads it
+			return
+		case <-timer.C():
+		case <-r.ctx.Done():
+			timer.Stop()
+			return
+		}
+		r.typing.Lock()
+		err := s.write(ctx, r, r.adapter.PromptBytes(""))
+		r.typing.Unlock()
+		if err != nil {
+			return
+		}
+	}
 }
 
 // fail ends a run whose launch did not work, unless someone else has taken the session over.
@@ -1075,6 +1104,9 @@ func (s *Service) promptWith(ctx context.Context, id, text, byDevice string, att
 	}
 	if err := s.moveAlive(context.WithoutCancel(ctx), r, StateWorking, StateAwaitingInput); err != nil {
 		s.log.Warn("a session was not moved to working", "session_id", id, "error", err)
+	}
+	if len(attachments) > 0 && !typed.queued {
+		s.submitAgain(ctx, r, typed)
 	}
 	return s.confirm(ctx, r, typed)
 }

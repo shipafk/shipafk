@@ -173,6 +173,10 @@ func TestF14_promptWithAnAttachmentIsRecordedWithoutThePath(t *testing.T) {
 	if got := h.s.sentAttachments(v.ID, "something else"); got == nil || len(got) != 0 {
 		t.Error("want an empty list, not nil, for an unknown report")
 	}
+	for range submitTries {
+		clk.Advance(submitWait)
+		h.until("the next wait for the report", func() bool { return clk.Pending() == 2 })
+	}
 	clk.Advance(confirmWait)
 	if err := <-done; err != nil {
 		t.Fatal(err)
