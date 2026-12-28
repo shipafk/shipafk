@@ -167,11 +167,11 @@ func TestF14_promptWithAnAttachmentIsRecordedWithoutThePath(t *testing.T) {
 	if text, device, ok := h.s.sentPrompt(v.ID, full); !ok || text != "look" || device != "Own phone" {
 		t.Error("sentPrompt does not give the member's own text for the typed one")
 	}
-	if got := h.s.sentAttachments(v.ID, full); !slices.Equal(got, []string{id}) {
-		t.Errorf("sentAttachments = %v", got)
+	if p := h.s.sentFor(v.ID, full); p == nil || !slices.Equal(p.attachments, []string{id}) {
+		t.Error("the typed prompt is not found with its attachment")
 	}
-	if got := h.s.sentAttachments(v.ID, "something else"); got == nil || len(got) != 0 {
-		t.Error("want an empty list, not nil, for an unknown report")
+	if h.s.sentFor(v.ID, "something else") != nil {
+		t.Error("an unknown report is taken for the typed prompt")
 	}
 	for range submitTries {
 		clk.Advance(submitWait)
@@ -235,7 +235,7 @@ func TestF14_aReportOfTheTypedOrTheOwnTextConfirmsThePrompt(t *testing.T) {
 				if !ok || text != c.text {
 					t.Fatal("sentPrompt does not give the member's own text")
 				}
-				reported, attachments = text, h.s.sentAttachments(v.ID, full)
+				reported, attachments = text, h.s.sentFor(v.ID, full).attachments
 			}
 			payload, err := json.Marshal(map[string]any{"text": reported, "attachments": attachments, "by_device": nil, "queued": false})
 			if err != nil {
@@ -253,6 +253,63 @@ func TestF14_aReportOfTheTypedOrTheOwnTextConfirmsThePrompt(t *testing.T) {
 				t.Errorf("%d user_prompt events, want one", n)
 			}
 		})
+	}
+}
+
+func TestF14_aReportWithPictureMarksIsOfThePromptThatWasTyped(t *testing.T) {
+	const a, b = "/data/att_1-a.png", "/data/att_2-notes.txt"
+	for _, c := range []struct {
+		name, text, typed, got string
+		pictures               int
+		want                   bool
+	}{
+		{"a picture", "look", "look\n" + a, " look", 1, true},
+		{"a picture without a text", "", a, "", 1, true},
+		{"a picture and another file", "look", "look\n" + a + "\n" + b, " look\n" + b, 1, true},
+		{"another text", "look", "look\n" + a, " stop", 1, false},
+		{"more pictures than were sent", "look", "look\n" + a, " look", 2, false},
+		{"fewer pictures than were sent", "look", "look\n" + a + "\n" + b, " look", 1, false},
+		{"a prompt without attachments", "look", "look", " look", 1, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p := &sentText{text: c.text, typed: c.typed}
+			if got := p.pictured(c.got, c.pictures); got != c.want {
+				t.Errorf("pictured = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestF14_aPictureIsRecordedOnceWithTheOwnTextAndItsId(t *testing.T) {
+	h := newAttachHarness(t)
+	h.reports = false
+	v := h.ownSession(storeProject, "pictured")
+	id := h.attach(v.ID, "a.png", "bytes")
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.s.promptWith(context.Background(), v.ID, "look", "Own phone", []string{id})
+		done <- err
+	}()
+	h.until("the typed prompt", func() bool { return strings.HasSuffix(h.typed(v.ID), "\r") })
+	payload, p := h.s.asTyped(v.ID, agent.Event{Kind: "user_prompt",
+		Payload: json.RawMessage(`{"text":"[Image #1] look","attachments":[],"by_device":null,"queued":false}`), Pictures: 1, Bare: " look"})
+	if p == nil {
+		t.Fatal("the report is not taken for the typed prompt")
+	}
+	got := decodeInto[attachedEvent](t, payload)
+	if got.Text != "look" || !slices.Equal(got.Attachments, []string{id}) {
+		t.Error("the card does not hold the own text and the id")
+	}
+	seq, err := h.s.Append(context.Background(), v.ID, agent.Event{Kind: "user_prompt", Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.s.reported(p, seq)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := len(h.events(v.ID, "user_prompt")); n != 1 {
+		t.Errorf("%d user_prompt events, want one", n)
 	}
 }
 

@@ -293,17 +293,6 @@ func attachmentFile(entries []fs.DirEntry, want string) string {
 	return ""
 }
 
-// sentAttachments returns the ids of the attachments of the prompt that was typed into a
-// session and that the agent now reports as reported; it is empty, never nil, when there are
-// none. It finds the prompt that sentPrompt finds.
-func (s *Service) sentAttachments(id, reported string) []string {
-	ids := []string{}
-	if p := s.unconfirmed(id, reported); p != nil {
-		ids = append(ids, p.attachments...)
-	}
-	return ids
-}
-
 // safeName is the last part of name with everything but ASCII letters, digits, dots, dashes
 // and underscores replaced, at most nameMax characters and never empty. A cut name keeps its
 // extension, which says what the file is.

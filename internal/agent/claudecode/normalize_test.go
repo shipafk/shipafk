@@ -334,6 +334,30 @@ func gitDiff(t *testing.T, before, after string) (headers, lines []string) {
 	return headers, lines
 }
 
+func TestF14_B_marksOfPicturesAreCountedAndTakenOut(t *testing.T) {
+	set := kindSchemas(t)
+	for in, want := range map[string]struct {
+		pictures int
+		bare     string
+	}{
+		"look at this":                   {0, ""},
+		"[Image #1] look at this":        {1, " look at this"},
+		"[Image #1] and [Image #12]":     {2, " and "},
+		"[Image one] is not such a mark": {0, ""},
+	} {
+		_, events, _ := normalize(t, set, "UserPromptSubmit", marshal(t, map[string]any{"prompt": in}))
+		if len(events) != 1 {
+			t.Fatalf("%d events", len(events))
+		}
+		if got := events[0]; got.Pictures != want.pictures || got.Bare != want.bare {
+			t.Errorf("%q: %d pictures and %q, want %d and %q", in, got.Pictures, got.Bare, want.pictures, want.bare)
+		}
+		if !strings.Contains(string(events[0].Payload), in) {
+			t.Errorf("%q: the event does not hold the text as reported", in)
+		}
+	}
+}
+
 func TestF14_1_EditDiffMatchesGit(t *testing.T) {
 	set := kindSchemas(t)
 	var long []string

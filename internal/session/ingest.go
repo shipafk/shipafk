@@ -196,7 +196,7 @@ func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent
 	for i, e := range events {
 		in := incoming{Event: e}
 		if e.Kind == "user_prompt" {
-			in.Payload, in.typed = s.asTyped(sessionID, e.Payload)
+			in.Payload, in.typed = s.asTyped(sessionID, e)
 		}
 		in.Payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, s.hideToken(ctx, r, in.Payload))
 		batch[i] = in
@@ -397,26 +397,26 @@ func (s *Service) take(ctx context.Context, sessionID string, in incoming) {
 
 // asTyped gives a reported prompt the text and device it was typed with here. A prompt that
 // was typed in the terminal is returned unchanged, with nil.
-func (s *Service) asTyped(sessionID string, payload json.RawMessage) (json.RawMessage, *sentText) {
+func (s *Service) asTyped(sessionID string, ev agent.Event) (json.RawMessage, *sentText) {
 	var fields map[string]any
-	if json.Unmarshal(payload, &fields) != nil {
-		return payload, nil
+	if json.Unmarshal(ev.Payload, &fields) != nil {
+		return ev.Payload, nil
 	}
 	text, _ := fields["text"].(string)
-	// Read first: a prompt that is confirmed between the two lookups is then not matched at
-	// all, rather than matched without its ids.
-	ids := s.sentAttachments(sessionID, text)
 	p := s.sentFor(sessionID, text)
-	if p == nil {
-		return payload, nil
+	if p == nil && ev.Pictures > 0 {
+		p = s.unconfirmedWith(sessionID, func(p *sentText) bool { return p.pictured(ev.Bare, ev.Pictures) })
 	}
-	fields["text"], fields["queued"], fields["attachments"] = p.text, p.queued, ids
+	if p == nil {
+		return ev.Payload, nil
+	}
+	fields["text"], fields["queued"], fields["attachments"] = p.text, p.queued, append([]string{}, p.attachments...)
 	if p.byDevice != "" {
 		fields["by_device"] = p.byDevice
 	}
 	b, err := json.Marshal(fields)
 	if err != nil {
-		return payload, nil
+		return ev.Payload, nil
 	}
 	return b, p
 }

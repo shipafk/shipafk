@@ -160,7 +160,12 @@ func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.Approval
 		out.add("session_started", map[string]any{"source": in.Source, "model": in.Model, "permission_mode": in.PermissionMode})
 	case "UserPromptSubmit":
 		// Attachments, device and queueing are known to the server only; it fills them in.
-		out.add("user_prompt", map[string]any{"text": unwrapPasted(*in.Prompt), "attachments": []string{}, "by_device": nil, "queued": false})
+		text := unwrapPasted(*in.Prompt)
+		out.add("user_prompt", map[string]any{"text": text, "attachments": []string{}, "by_device": nil, "queued": false})
+		if n := len(pictureMark.FindAllString(text, -1)); n > 0 && out.err == nil {
+			ev := &out.list[len(out.list)-1]
+			ev.Pictures, ev.Bare = n, pictureMark.ReplaceAllString(text, "")
+		}
 	case "MessageDisplay":
 		out.add("assistant_delta", map[string]any{"message_id": in.MessageID, "index": *in.Index, "final": *in.Final, "text": *in.Delta})
 	case "PreToolUse":
@@ -235,6 +240,9 @@ func (e *events) add(kind string, payload any) {
 var (
 	pasteOpen  = regexp.MustCompile(`[\r\n]*<pasted_content\s+id="[^"<>]*"\s*>[\r\n]*`)
 	pasteClose = regexp.MustCompile(`[\r\n]*</pasted_content(?:\s+id="[^"<>]*")?\s*>[\r\n]*`)
+
+	// pictureMark is what the agent puts into a prompt in place of the path of a picture.
+	pictureMark = regexp.MustCompile(`\[Image #[0-9]+\]`)
 )
 
 // unwrapPasted removes the marks the agent puts around a longer pasted text, and the

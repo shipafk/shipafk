@@ -1035,6 +1035,11 @@ func (s *Service) sentPrompt(id, reported string) (text, byDevice string, ok boo
 // unconfirmed is the remembered prompt of a session that was typed as reported and that no
 // event has confirmed, or nil. Only the fields that never change may be read from it.
 func (s *Service) unconfirmed(id, reported string) *sentText {
+	return s.unconfirmedWith(id, func(p *sentText) bool { return samePrompt(p.typed, reported) })
+}
+
+// unconfirmedWith is unconfirmed for the first prompt that matches.
+func (s *Service) unconfirmedWith(id string, matches func(*sentText) bool) *sentText {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	r := s.runs[id]
@@ -1043,11 +1048,28 @@ func (s *Service) unconfirmed(id, reported string) *sentText {
 	}
 	now := s.cfg.Clock.Now()
 	for _, p := range r.sent {
-		if !p.confirmed && now.Sub(p.at) <= sentMemory && samePrompt(p.typed, reported) {
+		if !p.confirmed && now.Sub(p.at) <= sentMemory && matches(p) {
 			return p
 		}
 	}
 	return nil
+}
+
+// pictured says whether got is the agent's report of p with the marks of so many pictures
+// taken out. The agent puts a mark in place of the path of a picture, and keeps the path of any
+// other file.
+func (p *sentText) pictured(got string, pictures int) bool {
+	want := p.text
+	for path := range strings.SplitSeq(strings.TrimPrefix(p.typed, p.text), "\n") {
+		switch {
+		case path == "":
+		case strings.Contains(got, path):
+			want += path
+		default:
+			pictures--
+		}
+	}
+	return pictures == 0 && samePrompt(want, got)
 }
 
 // samePrompt says whether the agent's report of a prompt is of the typed text. The agent

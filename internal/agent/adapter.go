@@ -96,6 +96,10 @@ type Event struct {
 	// Question marks an approval_requested event that asks questions instead of a
 	// permission. It stays inside the daemon.
 	Question bool `json:"-"`
+	// Pictures is how many attached pictures the text of a user_prompt event has a mark of
+	// the agent for, and Bare is that text without the marks. They stay inside the daemon.
+	Pictures int    `json:"-"`
+	Bare     string `json:"-"`
 }
 
 // Suggestion is a permission rule the member may pick with "always allow".

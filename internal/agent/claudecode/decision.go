@@ -172,8 +172,15 @@ func isJSONObject(raw []byte) bool {
 // carriage return (0, 50 and 250 ms were each reliable in 10 of 10 runs, tried on macOS
 // only). A prompt written while the agent is busy is submitted at once.
 //
+// Without a text it is the carriage return alone, for a prompt that was typed and not
+// submitted: the agent takes an empty paste for a picture in the clipboard and drops the
+// carriage return after it.
+//
 // The agent may report the prompt with small changes, so never compare it byte for byte.
 func (a *Adapter) PromptBytes(text string) []byte {
+	if text == "" {
+		return []byte("\r")
+	}
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	text = strings.ReplaceAll(text, pasteEnd, "")
 	text = strings.ReplaceAll(text, pasteEndC1, "")

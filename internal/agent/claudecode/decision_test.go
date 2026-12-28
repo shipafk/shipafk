@@ -258,6 +258,12 @@ func TestF14_B_promptBytes(t *testing.T) {
 	}
 }
 
+func TestF14_B_withoutATextOnlyEnterIsPressed(t *testing.T) {
+	if got := New(Options{}).PromptBytes(""); string(got) != "\r" {
+		t.Errorf("PromptBytes = %q, want Enter alone: an empty paste makes the agent drop it", got)
+	}
+}
+
 func TestF14_B_promptCannotLeavePasteMode(t *testing.T) {
 	a := New(Options{})
 	for _, text := range []string{
