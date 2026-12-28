@@ -130,14 +130,14 @@ func (s *Service) markParked(ctx context.Context, v Session) (parked bool, err e
 		ON CONFLICT (key) DO UPDATE SET value = excluded.value`, parkedKeyPrefix+v.ID, string(v.State)); err != nil {
 		errs = append(errs, fmt.Errorf("session: remember the state: %w", err))
 	}
-	// The agent shows its own prompt again after the resume.
+	// The agent does not ask again after the resume: the turn that waited for the answer is over.
 	if _, err := s.cfg.DB.ExecContext(ctx, `UPDATE approvals SET state = 'deferred', decided_at = ?
 		WHERE session_id = ? AND state = 'pending'`, s.cfg.Clock.Now().UnixMilli(), v.ID); err != nil {
 		errs = append(errs, fmt.Errorf("session: defer the approvals: %w", err))
 	}
 	failed, noted, err := s.parkRecorded(ctx, v)
 	errs = append(errs, err)
-	if v.State == StateWorking && !failed {
+	if (v.State == StateWorking || v.State == StateAwaitingApproval) && !failed {
 		errs = append(errs, s.note(ctx, v.ID, "turn_failed", interruptedReason))
 	}
 	if !noted {
@@ -293,11 +293,8 @@ func (s *Service) reopen(id string) (*run, error) {
 		fail(reason)
 		return nil, nil
 	}
-	to := was
-	if to == StateWorking || to == StateStarting {
-		to = StateAwaitingInput
-	}
-	if err := s.SetState(ctx, id, to, ""); err != nil {
+	// Whatever the agent was doing was cut off, a question it had asked included.
+	if err := s.SetState(ctx, id, StateAwaitingInput, ""); err != nil {
 		abandon()
 		return nil, err
 	}
