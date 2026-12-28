@@ -37,7 +37,7 @@ type hookInput struct {
 	DurationMS   int64           `json:"duration_ms"`
 	Error        string          `json:"error"`
 
-	PermissionSuggestions []permissionSuggestion `json:"permission_suggestions"`
+	PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 
 	NotificationType string  `json:"notification_type"`
 	Message          *string `json:"message"`
@@ -589,11 +589,16 @@ func questions(input json.RawMessage) []agent.Question {
 	return out
 }
 
-// suggestions labels each suggestion by what it does. One that cannot be described
-// truthfully is left out, and the others keep the agent's index.
-func suggestions(in []permissionSuggestion) []agent.Suggestion {
+// suggestions labels each suggestion by what it does and keeps the agent's own object, which
+// goes back when a member picks it. One that cannot be described truthfully is left out, and
+// the others keep the agent's index.
+func suggestions(in []json.RawMessage) []agent.Suggestion {
 	var out []agent.Suggestion
-	for i, s := range in {
+	for i, raw := range in {
+		var s permissionSuggestion
+		if json.Unmarshal(raw, &s) != nil {
+			continue
+		}
 		scope, ok := scopes[s.Destination]
 		if !ok {
 			continue
@@ -622,7 +627,7 @@ func suggestions(in []permissionSuggestion) []agent.Suggestion {
 			label = "Accept all edits"
 		}
 		if label != "" {
-			out = append(out, agent.Suggestion{Label: label + " " + scope, Index: i})
+			out = append(out, agent.Suggestion{Label: label + " " + scope, Index: i, Raw: raw})
 		}
 	}
 	return out

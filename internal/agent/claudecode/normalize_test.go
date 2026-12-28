@@ -172,6 +172,16 @@ func TestF15_NormalizePermissionRequest(t *testing.T) {
 		{Label: "Accept all edits in this project, for everyone", Index: 3},
 		{Label: "Always allow: WebFetch(domain:example.com), Read in all your projects", Index: 6},
 	}
+	// The agent's own object goes back when a member picks a suggestion.
+	var sent struct {
+		Suggestions []json.RawMessage `json:"permission_suggestions"`
+	}
+	if err := json.Unmarshal(raw, &sent); err != nil {
+		t.Fatal(err)
+	}
+	for i := range want {
+		want[i].Raw = sent.Suggestions[want[i].Index]
+	}
 	if !reflect.DeepEqual(req.Suggestions, want) {
 		t.Errorf("suggestions %+v", req.Suggestions)
 	}
