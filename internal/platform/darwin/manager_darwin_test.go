@@ -157,6 +157,19 @@ func TestF05_A1_reinstallWhileLoadedReplacesPlistAndStaysRunning(t *testing.T) {
 	f.assertStatus(t, m, platform.ServiceStatus{Installed: true, Running: true})
 }
 
+func TestF05_A1_reinstallWaitsUntilTheOldAgentIsGone(t *testing.T) {
+	f := newAgentFixture(t)
+	m := f.manager()
+	if err := m.Install(agentSpec(f.home, "--first")); err != nil {
+		t.Fatalf("first Install: %v", err)
+	}
+	setMode(t, f.state, "leaving")
+	if err := m.Install(agentSpec(f.home, "--second")); err != nil {
+		t.Fatalf("Install while launchd takes the old agent down: %v", err)
+	}
+	f.assertStatus(t, m, platform.ServiceStatus{Installed: true, Running: true})
+}
+
 func TestF05_A1_installRefusesRootUnlessForced(t *testing.T) {
 	f := newAgentFixture(t)
 	f.cfg.Euid = 0

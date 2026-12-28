@@ -93,7 +93,7 @@ func readCalls(t *testing.T, state string) []invocation {
 	return out
 }
 
-// setMode makes every later fake run behave as mode ("locked", "nokeychain", "fail").
+// setMode makes every later fake run behave as mode ("locked", "nokeychain", "fail", "leaving").
 func setMode(t *testing.T, state, mode string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(state, "mode"), []byte(mode), 0o600); err != nil {
@@ -382,6 +382,10 @@ func loaded(t *testing.T, state string) map[string]bool {
 	return m
 }
 
+// leavingFile holds how many more bootstraps fail because launchd still takes the old agent
+// down, as it does for a moment after bootout (mode "leaving").
+func leavingFile(state string) string { return filepath.Join(state, "leaving.json") }
+
 func fakeLaunchctl(state string, args []string) int {
 	inv := invocation{Tool: "launchctl", Args: args, Env: os.Environ()}
 	svc := map[string]bool{}
@@ -422,7 +426,12 @@ func fakeLaunchctl(state string, args []string) int {
 			fmt.Fprintln(os.Stderr, "Bootstrap failed: 2: No such file or directory")
 			return 2
 		}
-		if _, ok := svc[l]; ok {
+		var leaving int
+		loadJSON(leavingFile(state), &leaving)
+		if leaving > 0 {
+			saveJSON(leavingFile(state), leaving-1)
+		}
+		if _, ok := svc[l]; ok || leaving > 0 {
 			fmt.Fprintln(os.Stderr, "Bootstrap failed: 5: Input/output error")
 			return 5
 		}
@@ -442,6 +451,9 @@ func fakeLaunchctl(state string, args []string) int {
 			return 113
 		}
 		delete(svc, l)
+		if readMode(state) == "leaving" {
+			saveJSON(leavingFile(state), 2)
+		}
 		_ = uid
 		return 0
 	case "kickstart", "print", "kill":

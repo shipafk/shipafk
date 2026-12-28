@@ -7,12 +7,21 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/platform"
 )
 
-// launchctlNotFound is the exit status of launchctl print for a service that is not loaded.
-const launchctlNotFound = 113
+const (
+	// launchctlNotFound is the exit status of launchctl print for a service that is not loaded.
+	launchctlNotFound = 113
+	// launchctlIO is the exit status of launchctl bootstrap while launchd still takes the old
+	// agent of that name down: bootout returns before that is done.
+	launchctlIO = 5
+
+	bootstrapWait  = 10 * time.Second // the longest wait for the old agent to be gone
+	bootstrapPause = 200 * time.Millisecond
+)
 
 // ServiceManager is the LaunchAgent service manager. Stop unloads the agent (KeepAlive would
 // restart a killed one); the plist stays, so launchd loads it again at the next login.
@@ -73,6 +82,20 @@ func (m *ServiceManager) do(args []string) error {
 		return fmt.Errorf("darwin platform: launchctl %s: %s", args[0], detail(out, code, err))
 	}
 	return nil
+}
+
+// bootstrap loads the agent of file, and waits for an old one of the same name to be gone.
+func (m *ServiceManager) bootstrap(file string) error {
+	args := BootstrapArgs(m.c.UID, file)
+	for end := time.Now().Add(bootstrapWait); ; time.Sleep(bootstrapPause) {
+		out, code, err := run(m.c.Launchctl, args...)
+		if err == nil && code == 0 {
+			return nil
+		}
+		if err != nil || code != launchctlIO || time.Now().After(end) {
+			return fmt.Errorf("darwin platform: launchctl %s: %s", args[0], detail(out, code, err))
+		}
+	}
 }
 
 // state asks launchd whether label is loaded in gui/<uid> and whether it runs.
@@ -159,7 +182,7 @@ func (m *ServiceManager) Install(spec platform.ServiceSpec) error {
 			return err
 		}
 	}
-	return m.do(BootstrapArgs(m.c.UID, file))
+	return m.bootstrap(file)
 }
 
 // Uninstall unloads the agent if it is loaded, then removes its plist.
@@ -191,7 +214,7 @@ func (m *ServiceManager) launch(name string, kill bool) error {
 	if loaded {
 		return m.do(KickstartArgs(m.c.UID, name, kill))
 	}
-	return m.do(BootstrapArgs(m.c.UID, file))
+	return m.bootstrap(file)
 }
 
 // Start starts the agent.
