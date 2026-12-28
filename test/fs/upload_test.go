@@ -90,10 +90,15 @@ func (u *upRig) call(c *client.Client, method string, params map[string]any) (js
 	return nil, ce.DataCode
 }
 
-// begin calls fs.upload.begin and returns the upload id and the durable offset.
-func (u *upRig) begin(c *client.Client, path string, size, offset int64) (string, int64) {
+// begin calls fs.upload.begin and returns the upload id and the durable offset. resume is the
+// id of the upload's first begin, "" for a new upload.
+func (u *upRig) begin(c *client.Client, path string, size, offset int64, resume string) (string, int64) {
 	u.t.Helper()
-	raw, code := u.call(c, "fs.upload.begin", map[string]any{"project_id": projUp, "root": "main", "path": path, "size": size, "offset": offset})
+	params := map[string]any{"project_id": projUp, "root": "main", "path": path, "size": size, "offset": offset}
+	if resume != "" {
+		params["resume"] = resume
+	}
+	raw, code := u.call(c, "fs.upload.begin", params)
 	if code != "" {
 		u.t.Fatalf("fs.upload.begin: %s", code)
 	}
@@ -223,7 +228,7 @@ func TestF11_A2_upload500MiBInterruptedAt60PctResumesChecksumMatches(t *testing.
 	peak := heapPeak()
 
 	c1 := u.owner.Client
-	id1, off := u.begin(c1, path, total, 0)
+	id1, off := u.begin(c1, path, total, 0, "")
 	if off != 0 {
 		t.Fatalf("a first begin answered offset %d, want 0", off)
 	}
@@ -248,7 +253,7 @@ func TestF11_A2_upload500MiBInterruptedAt60PctResumesChecksumMatches(t *testing.
 	}
 
 	c2 := u.rig.Dial(t, u.owner)
-	id2, off := u.begin(c2, path, total, acked)
+	id2, off := u.begin(c2, path, total, acked, id1)
 	if off < acked || off > total {
 		t.Fatalf("resume offset %d, want at least the acknowledged %d (the size is never reduced) and at most %d", off, acked, int64(total))
 	}
@@ -284,7 +289,7 @@ func TestF11_A2_uploadBeginAndChannelCommitOnTheWire(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	const size = 3*mib + 17
-	id, off := u.begin(u.owner.Client, "small.bin", size, 0)
+	id, off := u.begin(u.owner.Client, "small.bin", size, 0, "")
 	ch, err := u.owner.Client.OpenChannel(ctx, "upload", id)
 	if err != nil {
 		t.Fatal(err)
@@ -347,7 +352,7 @@ func TestF11_A2_uploadChannelOfAnotherConnectionRefused(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	const size = 256 * 1024
-	id, _ := u.begin(u.owner.Client, "own.bin", size, 0)
+	id, _ := u.begin(u.owner.Client, "own.bin", size, 0, "")
 	for _, other := range []*harness.Device{u.rig.PairDevice(t, u.owner), u.rig.PairMember(t, "member")} {
 		ch, err := other.Client.OpenChannel(ctx, "upload", id)
 		if err != nil {

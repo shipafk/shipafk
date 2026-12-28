@@ -22,8 +22,8 @@ import (
 )
 
 // Design pinned by these tests (S63a): the staging of an fs.upload.begin lives directly in
-// <data>/uploads under a name derived from (member, project, root, path, size), never from
-// the user path; each chunk is ONE channel Read, appended, then fsynced (step "upload-sync")
+// <data>/uploads under a name derived from (member, project, root, path, size, id of the first
+// begin), never from the user path; only a begin that names that id in resume goes on with it; each chunk is ONE channel Read, appended, then fsynced (step "upload-sync")
 // before the next Read, so the durable offset is the last fsynced chunk boundary and a torn
 // chunk (written, not fsynced) never counts; the age of a staging is its file mtime.
 
@@ -54,6 +54,13 @@ func newUenv(t *testing.T) *uenv {
 // ub is fs.upload.begin params in projA's main checkout.
 func ub(path string, size, offset int64) map[string]any {
 	return map[string]any{"project_id": projA, "root": "main", "path": path, "size": size, "offset": offset}
+}
+
+// again is params of a later begin of the upload whose first begin answered first.
+func again(first string, params map[string]any) map[string]any {
+	params = maps.Clone(params)
+	params["resume"] = first
+	return params
 }
 
 type begun struct {
@@ -252,8 +259,8 @@ func (p *probe) lastSynced() int64 {
 }
 
 // stage begins an upload of payload at path and sends its first n bytes, then the channel
-// ends (EOF): the upload must fail as short and keep n durable bytes.
-func (x *uenv) stage(who, path string, payload []byte, n int) {
+// ends (EOF): the upload must fail as short and keep n durable bytes. It returns the upload's id.
+func (x *uenv) stage(who, path string, payload []byte, n int) string {
 	x.t.Helper()
 	b := x.begin(who, ub(path, int64(len(payload)), 0))
 	if b.off() != 0 {
@@ -262,6 +269,7 @@ func (x *uenv) stage(who, path string, payload []byte, n int) {
 	if err := x.up.Receive(context.Background(), b.Upload, bytes.NewReader(payload[:n])); err == nil {
 		x.t.Fatalf("an upload short of its announced size succeeded")
 	}
+	return b.Upload
 }
 
 // F-11 AC2 (unit): an offset beyond what is durably staged is invalid_argument.
@@ -273,25 +281,26 @@ func TestF11_A2_offsetBeyondStagedIsInvalidArgument(t *testing.T) {
 	x.refusedBegin("alice", ub("doc.bin", 1000, 1001), "invalid_argument")
 
 	data := x.payload(300*kib, 1)
-	x.stage("alice", "doc.bin", data, 100*kib)
-	x.refusedBegin("alice", ub("doc.bin", int64(len(data)), 100*kib+1), "invalid_argument")
-	if got := x.begin("alice", ub("doc.bin", int64(len(data)), 100*kib)).off(); got != 100*kib {
+	first := x.stage("alice", "doc.bin", data, 100*kib)
+	x.refusedBegin("alice", again(first, ub("doc.bin", int64(len(data)), 100*kib+1)), "invalid_argument")
+	x.refusedBegin("alice", ub("doc.bin", int64(len(data)), 100*kib), "invalid_argument")
+	if got := x.begin("alice", again(first, ub("doc.bin", int64(len(data)), 100*kib))).off(); got != 100*kib {
 		t.Fatalf("resume offset %d, want the %d durable bytes", got, 100*kib)
 	}
 	absent(t, filepath.Join(x.main, "doc.bin"))
 }
 
-// F-11 AC2 (unit): a begin for the same tuple resumes from the durable offset, the rest
+// F-11 AC2 (unit): a begin that names the upload resumes from the durable offset, the rest
 // completes the upload and the commit happens on the last byte; the staging is then gone.
 func TestF11_A2_resumeFromDurableOffsetCommitsOnLastByte(t *testing.T) {
 	x := newUenv(t)
 	data := x.payload(300*kib, 2)
-	x.stage("alice", "doc.bin", data, 100*kib)
+	first := x.stage("alice", "doc.bin", data, 100*kib)
 	absent(t, filepath.Join(x.main, "doc.bin"))
 	if got := sum(x.staged()); got != 100*kib {
 		t.Fatalf("%d bytes staged, want %d", got, 100*kib)
 	}
-	b := x.begin("alice", ub("doc.bin", int64(len(data)), 100*kib))
+	b := x.begin("alice", again(first, ub("doc.bin", int64(len(data)), 0)))
 	if b.off() != 100*kib {
 		t.Fatalf("resume offset %d, want %d", b.off(), 100*kib)
 	}
@@ -304,14 +313,60 @@ func TestF11_A2_resumeFromDurableOffsetCommitsOnLastByte(t *testing.T) {
 	}
 }
 
+// F-11 AC2 (unit): another file of the same name and size starts empty, also while the first
+// upload is unfinished, and neither file gets bytes of the other.
+func TestF11_A2_anotherFileOfTheSameSizeStartsEmpty(t *testing.T) {
+	x := newUenv(t)
+	one, two := x.payload(300*kib, 20), x.payload(300*kib, 21)
+	target := filepath.Join(x.main, "doc.bin")
+	first := x.stage("alice", "doc.bin", one, 100*kib)
+
+	b := x.begin("alice", ub("doc.bin", int64(len(two)), 0))
+	if b.off() != 0 {
+		t.Fatalf("a new upload starts at %d, want 0", b.off())
+	}
+	if err := x.up.Receive(context.Background(), b.Upload, bytes.NewReader(two)); err != nil {
+		t.Fatalf("Receive the second file: %v", err)
+	}
+	fileIs(t, target, string(two))
+
+	r := x.begin("alice", again(first, ub("doc.bin", int64(len(one)), 0)))
+	if r.off() != 100*kib {
+		t.Fatalf("the first upload resumes at %d, want %d", r.off(), 100*kib)
+	}
+	if err := x.up.Receive(context.Background(), r.Upload, bytes.NewReader(one[r.off():])); err != nil {
+		t.Fatalf("Receive the rest of the first file: %v", err)
+	}
+	fileIs(t, target, string(one))
+}
+
+// The id to go on with stays the one of the first begin, however often the upload is cut.
+func TestF11_A2_everyResumeNamesTheFirstUpload(t *testing.T) {
+	x := newUenv(t)
+	data := x.payload(300*kib, 22)
+	first := x.stage("alice", "doc.bin", data, 100*kib)
+	b := x.begin("alice", again(first, ub("doc.bin", int64(len(data)), 0)))
+	if err := x.up.Receive(context.Background(), b.Upload, bytes.NewReader(data[100*kib:200*kib])); err == nil {
+		t.Fatalf("an upload short of its announced size succeeded")
+	}
+	b = x.begin("alice", again(first, ub("doc.bin", int64(len(data)), 0)))
+	if b.off() != 200*kib {
+		t.Fatalf("the third begin resumes at %d, want %d", b.off(), 200*kib)
+	}
+	if err := x.up.Receive(context.Background(), b.Upload, bytes.NewReader(data[b.off():])); err != nil {
+		t.Fatalf("Receive the rest: %v", err)
+	}
+	fileIs(t, filepath.Join(x.main, "doc.bin"), string(data))
+}
+
 // F-11 AC2 (unit): the byte count must equal the announced size: short is an error that
 // keeps the staging for resume, more is refused and never lands at the target.
 func TestF11_A2_sizeMismatchAtEndIsError(t *testing.T) {
 	x := newUenv(t)
 	data := x.payload(200*kib, 3)
-	x.stage("alice", "short.bin", data, len(data)-1)
+	first := x.stage("alice", "short.bin", data, len(data)-1)
 	absent(t, filepath.Join(x.main, "short.bin"))
-	if got := x.begin("alice", ub("short.bin", int64(len(data)), int64(len(data)-1))).off(); got != int64(len(data)-1) {
+	if got := x.begin("alice", again(first, ub("short.bin", int64(len(data)), int64(len(data)-1)))).off(); got != int64(len(data)-1) {
 		t.Errorf("after a short upload the durable offset is %d, want %d", got, len(data)-1)
 	}
 
@@ -388,8 +443,8 @@ func TestF11_A2_resumeAfterTornChunkFromLastFsyncedBoundary(t *testing.T) {
 	}
 	absent(t, filepath.Join(x.main, "torn.bin"))
 	ofs.SetFault(x.wr, nil)
-	x.refusedBegin("alice", ub("torn.bin", int64(len(data)), handed), "invalid_argument")
-	r := x.begin("alice", ub("torn.bin", int64(len(data)), durable))
+	x.refusedBegin("alice", again(b.Upload, ub("torn.bin", int64(len(data)), handed)), "invalid_argument")
+	r := x.begin("alice", again(b.Upload, ub("torn.bin", int64(len(data)), durable)))
 	if r.off() != durable {
 		t.Fatalf("resume offset %d, want the last fsynced boundary %d", r.off(), durable)
 	}
@@ -418,9 +473,9 @@ func TestF11_A2_diskFullKeepsLastDurableBoundary(t *testing.T) {
 	durable := p.lastSynced()
 	ofs.SetFault(x.wr, nil)
 	if p.handed > durable {
-		x.refusedBegin("alice", ub("full.bin", int64(len(data)), p.handed), "invalid_argument")
+		x.refusedBegin("alice", again(b.Upload, ub("full.bin", int64(len(data)), p.handed)), "invalid_argument")
 	}
-	r := x.begin("alice", ub("full.bin", int64(len(data)), durable))
+	r := x.begin("alice", again(b.Upload, ub("full.bin", int64(len(data)), durable)))
 	if r.off() != durable {
 		t.Fatalf("resume offset %d, want %d", r.off(), durable)
 	}
@@ -445,7 +500,7 @@ func TestF11_A2_cancellationKeepsStagingResumable(t *testing.T) {
 	}
 	absent(t, filepath.Join(x.main, "cancel.bin"))
 	ofs.SetFault(x.wr, nil)
-	r := x.begin("alice", ub("cancel.bin", int64(len(data)), 128*kib))
+	r := x.begin("alice", again(b.Upload, ub("cancel.bin", int64(len(data)), 128*kib)))
 	if r.off() != 128*kib {
 		t.Fatalf("resume offset %d, want %d", r.off(), 128*kib)
 	}
@@ -455,31 +510,31 @@ func TestF11_A2_cancellationKeepsStagingResumable(t *testing.T) {
 	fileIs(t, filepath.Join(x.main, "cancel.bin"), string(data))
 }
 
-// The staging is keyed by member, project, root, path and size: nobody else resumes it,
-// and the user path never appears in a staging name.
+// The staging is keyed by member, project, root, path and size beside the upload's id: nobody
+// else resumes it with that id, and the user path never appears in a staging name.
 func TestF11_A2_stagingKeyedPerMemberProjectRootPathSize(t *testing.T) {
 	x := newUenv(t)
 	data := x.payload(300*kib, 9)
 	const path = "dir/My Report.bin"
 	mkdir(t, filepath.Join(x.main, "dir"))
 	mkdir(t, filepath.Join(x.sess, "dir"))
-	x.stage("alice", path, data, 100*kib)
+	first := x.stage("alice", path, data, 100*kib)
 	size := int64(len(data))
 
-	x.refusedBegin("owner", ub(path, size, 100*kib), "invalid_argument")
-	if got := x.begin("owner", ub(path, size, 0)).off(); got != 0 {
+	x.refusedBegin("owner", again(first, ub(path, size, 100*kib)), "invalid_argument")
+	if got := x.begin("owner", again(first, ub(path, size, 0))).off(); got != 0 {
 		t.Errorf("another member resumes at %d, want 0", got)
 	}
-	x.refusedBegin("alice", ub(path, size+1, 100*kib), "invalid_argument")
-	sess := ub(path, size, 100*kib)
+	x.refusedBegin("alice", again(first, ub(path, size+1, 100*kib)), "invalid_argument")
+	sess := again(first, ub(path, size, 100*kib))
 	sess["root"] = sessA
 	x.refusedBegin("alice", sess, "invalid_argument")
-	x.refusedBegin("alice", ub("dir/other.bin", size, 100*kib), "invalid_argument")
+	x.refusedBegin("alice", again(first, ub("dir/other.bin", size, 100*kib)), "invalid_argument")
 
 	// The other member's bytes never reach alice's staging.
-	ob := x.begin("owner", ub(path, size, 0))
+	ob := x.begin("owner", again(first, ub(path, size, 0)))
 	_ = x.up.Receive(context.Background(), ob.Upload, bytes.NewReader(x.payload(50*kib, 10)))
-	if got := x.begin("alice", ub(path, size, 100*kib)).off(); got != 100*kib {
+	if got := x.begin("alice", again(first, ub(path, size, 100*kib))).off(); got != 100*kib {
 		t.Fatalf("alice resumes at %d after another member's upload, want %d", got, 100*kib)
 	}
 	for name := range x.staged() {
@@ -500,7 +555,7 @@ func TestF11_A2_stagingKeyedPerMemberProjectRootPathSize(t *testing.T) {
 func TestF11_A2_stagingExpiresAfter24hOnInjectedClock(t *testing.T) {
 	x := newUenv(t)
 	data := x.payload(200*kib, 11)
-	x.stage("alice", "exp.bin", data, 64*kib)
+	first := x.stage("alice", "exp.bin", data, 64*kib)
 	old := t1.Add(-30 * day)
 	keep := []string{filepath.Join(x.data, "keep.txt"), filepath.Join(x.data, "trash", projA, "1-keep.txt")}
 	for _, k := range keep {
@@ -515,7 +570,7 @@ func TestF11_A2_stagingExpiresAfter24hOnInjectedClock(t *testing.T) {
 	if err := ofs.PurgeUploads(x.data, t1.Add(day-time.Millisecond)); err != nil {
 		t.Fatalf("PurgeUploads: %v", err)
 	}
-	if got := x.begin("alice", ub("exp.bin", int64(len(data)), 64*kib)).off(); got != 64*kib {
+	if got := x.begin("alice", again(first, ub("exp.bin", int64(len(data)), 64*kib))).off(); got != 64*kib {
 		t.Fatalf("before 24 h the staging resumes at %d, want %d", got, 64*kib)
 	}
 	x.ageStaging(t1)
@@ -525,7 +580,7 @@ func TestF11_A2_stagingExpiresAfter24hOnInjectedClock(t *testing.T) {
 	if s := x.staged(); sum(s) != 0 {
 		t.Errorf("after 24 h %d staged bytes remain", sum(s))
 	}
-	x.refusedBegin("alice", ub("exp.bin", int64(len(data)), 64*kib), "invalid_argument")
+	x.refusedBegin("alice", again(first, ub("exp.bin", int64(len(data)), 64*kib)), "invalid_argument")
 	for _, k := range keep {
 		fileIs(t, k, "keep\n")
 	}

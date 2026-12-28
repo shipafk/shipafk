@@ -1,10 +1,11 @@
 // The resumable upload side of F-11: fs.upload.begin and its upload channel (FS-RESUME).
 //
 // An upload is staged in <data>/uploads under one file named by a hash of (member, project,
-// root, path, size), never by the user path, mode 0600 in a 0700 folder, opened only through
-// an os.Root of that folder so no name leads out of it. A begin for the same tuple resumes:
-// it answers the staged size as the durable offset, and a caller offset beyond it is
-// invalid_argument. The channel handler reads one bounded chunk, writes it at its offset and
+// root, path, size, id of its first begin), never by the user path, mode 0600 in a 0700 folder,
+// opened only through an os.Root of that folder so no name leads out of it. A begin that names
+// that id in resume goes on with the staged bytes: it answers their number as the durable
+// offset, and a caller offset beyond it is invalid_argument. Any other begin starts empty, so
+// two files of the same name and size never end up in one staging. The channel handler reads one bounded chunk, writes it at its offset and
 // fsyncs it before it reads again, so the flow-control credit a Read returns never runs more
 // than one chunk ahead of durable bytes. A failed write or fsync cuts the staging back to the
 // last fsynced size, so a torn chunk never counts. On the last byte the staging is copied into
@@ -96,6 +97,7 @@ type uploadParams struct {
 	Path      string `json:"path"`
 	Size      int64  `json:"size"`
 	Offset    int64  `json:"offset"`
+	Resume    string `json:"resume"` // the id that the first begin of this upload answered
 }
 
 // begin answers fs.upload.begin: the path is confined and must name a regular file or a free
@@ -122,7 +124,12 @@ func (u *Uploader) begin(ctx context.Context, req *rpc.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	name := stagingFile(memberOf(req), p.ProjectID, p.Root, p.Path, p.Size)
+	up := uploadPrefix + u.w.ids.ULID()
+	first := p.Resume
+	if first == "" {
+		first = up
+	}
+	name := stagingFile(memberOf(req), p.ProjectID, p.Root, p.Path, p.Size, first)
 	staged, err := u.staged(name)
 	if err != nil {
 		return nil, errDenied
@@ -130,7 +137,6 @@ func (u *Uploader) begin(ctx context.Context, req *rpc.Request) (any, error) {
 	if p.Offset > staged {
 		return nil, errOffset
 	}
-	up := uploadPrefix + u.w.ids.ULID()
 	now := u.cfg.Clock.Now()
 	u.mu.Lock()
 	maps.DeleteFunc(u.ups, func(_ string, r *resumable) bool { return now.Sub(r.begun) > stagingKeep })
@@ -145,10 +151,10 @@ func (u *Uploader) begin(ctx context.Context, req *rpc.Request) (any, error) {
 	return map[string]any{"upload": up, "offset": staged}, nil
 }
 
-// stagingFile names the staging of one (member, project, root, path, size): a hash, so no
-// part of the user path reaches a file name.
-func stagingFile(member, project, root, p string, size int64) string {
-	key, _ := json.Marshal([]string{member, project, root, path.Clean(p), strconv.FormatInt(size, 10)})
+// stagingFile names the staging of one (member, project, root, path, size, first upload id): a
+// hash, so neither the user path nor what a caller sends as an id reaches a file name.
+func stagingFile(member, project, root, p string, size int64, first string) string {
+	key, _ := json.Marshal([]string{member, project, root, path.Clean(p), strconv.FormatInt(size, 10), first})
 	h := sha256.Sum256(key)
 	return hex.EncodeToString(h[:])
 }

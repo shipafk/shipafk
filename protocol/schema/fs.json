@@ -257,7 +257,7 @@
       }
     },
     "fs.upload.begin": {
-      "description": "Open an upload channel for a file of at most 2 GiB; offset resumes an interrupted upload.",
+      "description": "Open an upload channel for a file of at most 2 GiB. A new upload starts empty; resume goes on with an interrupted one.",
       "x-min-role": "member",
       "x-proof": "never",
       "x-scope": "project",
@@ -268,7 +268,8 @@
           "root": {"$ref": "common.json#/$defs/root"},
           "path": {"type": "string"},
           "size": {"type": "integer", "maximum": 2147483648},
-          "offset": {"type": "integer"}
+          "offset": {"type": "integer"},
+          "resume": {"$ref": "common.json#/$defs/upload_id", "description": "The upload id that the first call for this upload answered. The daemon goes on with the bytes it holds for it; absent, the upload is a new one."}
         },
         "required": ["project_id", "root", "path", "size", "offset"],
         "additionalProperties": false
