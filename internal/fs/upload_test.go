@@ -137,6 +137,9 @@ func (x *uenv) staged() map[string]int64 {
 		}
 		if d.Type().IsRegular() {
 			fi, err := d.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil // purged since the folder was listed
+			}
 			if err != nil {
 				return err
 			}
