@@ -91,7 +91,7 @@ func (s *Service) createIn(ctx context.Context, req *rpc.Request, dataDir string
 
 // adopt records an existing repository where it is. The path is canonicalised before any
 // check, so a symlink or dot-dot cannot get around the hosted home rule, and git only reads
-// (rev-parse and symbolic-ref with --no-optional-locks): nothing in the tree is written. The
+// (rev-parse, symbolic-ref and config with --no-optional-locks): nothing in the tree is written. The
 // data directory, a folder inside it and a folder containing it are refused (D-59), compared
 // on canonical paths by file identity.
 func (s *Service) adopt(ctx context.Context, path, dataDir string) (string, error) {
@@ -265,6 +265,8 @@ func suffixed(base string, n int) string {
 	return base + suf
 }
 
+// insert adds the project's row. remote is kept here because the repository's own
+// configuration can be changed by anything that works in the folder.
 func (s *Service) insert(ctx context.Context, slug, name, dir, branch, remote string, adopted bool) (string, error) {
 	a := 0
 	if adopted {
@@ -272,7 +274,8 @@ func (s *Service) insert(ctx context.Context, slug, name, dir, branch, remote st
 	}
 	id := s.cfg.IDs.ULID()
 	_, err := s.cfg.DB.ExecContext(ctx,
-		`INSERT INTO projects(id, slug, name, path, adopted, default_branch, remote_url, created_at) VALUES (?,?,?,?,?,?,?,?)`,
-		id, slug, name, dir, a, branch, nullable(remote), s.cfg.Clock.Now().UnixMilli())
+		`INSERT INTO projects(id, slug, name, path, adopted, default_branch, remote_url, created_at)
+			VALUES (?,?,?,?,?,?,NULLIF(?,''),?)`,
+		id, slug, name, dir, a, branch, remote, s.cfg.Clock.Now().UnixMilli())
 	return id, err
 }

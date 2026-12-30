@@ -2,12 +2,9 @@ package project
 
 import (
 	"context"
-	"database/sql"
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/shipafk/shipafk/internal/git"
 )
 
 // remoteTimeout bounds one look at the origin of a checkout.
@@ -21,13 +18,11 @@ const remoteTimeout = 10 * time.Second
 func (s *Service) origin(ctx context.Context, dir string) string {
 	ctx, cancel := context.WithTimeout(ctx, remoteTimeout)
 	defer cancel()
-	res, err := s.cfg.Git.Run(ctx, git.Cmd{
-		Dir: dir, Sub: "config", ReadOnly: true, Args: []string{"--local", "--get", "remote.origin.url"},
-	})
+	raw, err := s.cfg.Git.OriginURL(ctx, dir)
 	if err != nil {
 		return ""
 	}
-	return remoteAddress(strings.TrimSpace(string(res.Stdout)))
+	return remoteAddress(raw)
 }
 
 // remoteAddress is raw as it may be kept and shown: no password, and nothing that git would
@@ -36,7 +31,7 @@ func remoteAddress(raw string) string {
 	if len(raw) > 2048 {
 		return ""
 	}
-	raw = stripUserinfo(raw)
+	raw = stripUserinfo(raw) // first: a password can be one that makes no address
 	if strings.Contains(raw, "://") {
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -47,7 +42,8 @@ func remoteAddress(raw string) string {
 			raw = u.String()
 		}
 	}
-	if git.ValidateURL(raw) != nil {
+	raw, err := checkURL(raw)
+	if err != nil {
 		return ""
 	}
 	return raw
@@ -98,5 +94,3 @@ func (s *Service) withoutRemote(ctx context.Context) (ids []string, err error) {
 	}
 	return ids, rows.Err()
 }
-
-func nullable(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }

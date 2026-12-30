@@ -519,6 +519,13 @@ func (r *Runner) SymbolicRef(ctx context.Context, dir string) (string, error) {
 	return branch, nil
 }
 
+// OriginURL returns the address of the remote "origin" as the repository in dir names it, an
+// error when there is none. It can hold a password: checking it is the caller's part.
+func (r *Runner) OriginURL(ctx context.Context, dir string) (string, error) {
+	res, err := r.Run(ctx, Cmd{Dir: dir, Sub: "config", Args: []string{"--local", "--get", "remote.origin.url"}, ReadOnly: true})
+	return strings.TrimSpace(string(res.Stdout)), err
+}
+
 // Remote is the answer of ls-remote --symref for HEAD.
 type Remote struct {
 	Branch string // default branch name without refs/heads/

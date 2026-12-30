@@ -360,6 +360,10 @@ func TestF10_A1_urlCloneEmitsProgressAndDetectsNonMainDefaultBranch(t *testing.T
 	if got.DefaultBranch != "trunk" || got.Slug != p.Slug {
 		t.Fatalf("project after the clone %+v", got)
 	}
+	// GitHub's pull requests and runs find the repository by this address.
+	if got.RemoteURL == nil || *got.RemoteURL != c.srv.url("widget") {
+		t.Fatalf("remote_url %v after a clone, want the address it was cloned from", got.RemoteURL)
+	}
 	if after := entries(t, c.root); len(after) != len(before)+1 || !slices.Contains(after, p.Slug) {
 		t.Fatalf("workspace entries %v -> %v: want exactly the new <root>/<slug>", before, after)
 	}
