@@ -91,7 +91,7 @@ func (s *Service) createIn(ctx context.Context, req *rpc.Request, dataDir string
 
 // adopt records an existing repository where it is. The path is canonicalised before any
 // check, so a symlink or dot-dot cannot get around the hosted home rule, and git only reads
-// (rev-parse and symbolic-ref with --no-optional-locks): nothing in the tree is written. The
+// (rev-parse, symbolic-ref and config with --no-optional-locks): nothing in the tree is written. The
 // data directory, a folder inside it and a folder containing it are refused (D-59), compared
 // on canonical paths by file identity.
 func (s *Service) adopt(ctx context.Context, path, dataDir string) (string, error) {
@@ -138,7 +138,7 @@ func (s *Service) adopt(ctx context.Context, path, dataDir string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return s.insert(ctx, slug, filepath.Base(dir), dir, branch, true)
+	return s.insert(ctx, slug, filepath.Base(dir), dir, branch, s.origin(ctx, dir), true)
 }
 
 // underHome reports whether the canonical dir is the home folder or inside it.
@@ -179,7 +179,7 @@ func (s *Service) empty(ctx context.Context, name string) (string, error) {
 	}
 	id, err := "", s.cfg.Git.Init(ctx, dir, emptyBranch)
 	if err == nil {
-		id, err = s.insert(ctx, slug, name, dir, emptyBranch, false)
+		id, err = s.insert(ctx, slug, name, dir, emptyBranch, "", false)
 	}
 	if err != nil {
 		_ = os.RemoveAll(dir) // the folder claim just created
@@ -265,14 +265,31 @@ func suffixed(base string, n int) string {
 	return base + suf
 }
 
-func (s *Service) insert(ctx context.Context, slug, name, dir, branch string, adopted bool) (string, error) {
+// origin is the address of the repository's remote "origin" without a user name or password, ""
+// when there is none or it is not one a project could be cloned from.
+func (s *Service) origin(ctx context.Context, dir string) string {
+	raw, err := s.cfg.Git.OriginURL(ctx, dir)
+	if err != nil {
+		return ""
+	}
+	u, err := checkURL(raw)
+	if err != nil {
+		return ""
+	}
+	return u
+}
+
+// insert adds the project's row. remote is kept here because the repository's own
+// configuration can be changed by anything that works in the folder.
+func (s *Service) insert(ctx context.Context, slug, name, dir, branch, remote string, adopted bool) (string, error) {
 	a := 0
 	if adopted {
 		a = 1
 	}
 	id := s.cfg.IDs.ULID()
 	_, err := s.cfg.DB.ExecContext(ctx,
-		`INSERT INTO projects(id, slug, name, path, adopted, default_branch, created_at) VALUES (?,?,?,?,?,?,?)`,
-		id, slug, name, dir, a, branch, s.cfg.Clock.Now().UnixMilli())
+		`INSERT INTO projects(id, slug, name, path, adopted, default_branch, remote_url, created_at)
+			VALUES (?,?,?,?,?,?,NULLIF(?,''),?)`,
+		id, slug, name, dir, a, branch, remote, s.cfg.Clock.Now().UnixMilli())
 	return id, err
 }

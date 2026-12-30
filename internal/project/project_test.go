@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -34,6 +35,35 @@ func TestF10_A2_adoptLeavesTreeByteIdentical(t *testing.T) {
 }
 
 // F-10 AC2: the adopted project appears in project.list, adopted, at its canonical path.
+// The address of the remote is kept when a folder is adopted, for GitHub's pull requests and
+// runs, but never a password in it, and never one that git could be made to run something with.
+func TestF10_B_adoptKeepsTheRemoteAddressWithoutItsPassword(t *testing.T) {
+	for i, x := range []struct{ origin, want string }{
+		{"https://github.com/octo/widget.git", "https://github.com/octo/widget.git"},
+		{"https://octo:do-not-store@github.com/octo/widget.git", "https://github.com/octo/widget.git"},
+		{"git@github.com:octo/widget.git", "git@github.com:octo/widget.git"},
+		{"ext::sh -c do-not-store", ""},
+		{"", ""},
+	} {
+		e := newEnv(t)
+		dir := filepath.Join(t.TempDir(), "widget"+strconv.Itoa(i))
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		mustGit(t, dir, "init", "-q", "-b", "main")
+		if x.origin != "" {
+			mustGit(t, dir, "config", "remote.origin.url", x.origin)
+		}
+		p, got := e.adopt("owner", dir), ""
+		if p.RemoteURL != nil {
+			got = *p.RemoteURL
+		}
+		if got != x.want || (x.want == "") != (p.RemoteURL == nil) {
+			t.Errorf("remote_url after adopting a folder with origin %d is %q, want %q", i, got, x.want)
+		}
+	}
+}
+
 func TestF10_A2_adoptedProjectAppearsInList(t *testing.T) {
 	e := newEnv(t)
 	repo := makeRepo(t, filepath.Join(e.outside, "repo"))
