@@ -27,7 +27,7 @@ type Config struct {
 	MoreRelays [MaxRelays - 1]string `json:"-"`
 
 	// Features holds the names of the features list, comma-joined, in file order; one string
-	// keeps Config comparable. Readers use FeatureNames.
+	// keeps Config comparable. A list without a name is noFeatures. Readers use FeatureNames.
 	Features featureList `json:"features,omitempty"`
 
 	// Direct mode (F-04, D-54, D-57), omitted while unset. DirectDomain alone means ACME; it
@@ -67,6 +67,9 @@ var featureName = regexp.MustCompile(`^[a-z][a-z0-9:-]*$`)
 // featureList is a comma-joined string in Go and an array of names in config.json.
 type featureList string
 
+// noFeatures is a list that is there and names nothing. It is not the same as no list.
+const noFeatures featureList = ","
+
 // UnmarshalJSON reads an array of names; null keeps the value already there.
 func (f *featureList) UnmarshalJSON(b []byte) error {
 	if string(b) == "null" {
@@ -82,6 +85,9 @@ func (f *featureList) UnmarshalJSON(b []byte) error {
 		}
 	}
 	*f = featureList(strings.Join(list, ","))
+	if len(list) == 0 {
+		*f = noFeatures
+	}
 	return nil
 }
 
@@ -90,10 +96,14 @@ func (f featureList) MarshalJSON() ([]byte, error) {
 	return json.Marshal(Config{Features: f}.FeatureNames())
 }
 
-// FeatureNames returns the features list; nil when the file names none.
+// FeatureNames returns the features list: nil when the file has none, and an empty one when
+// it has one that names nothing.
 func (c Config) FeatureNames() []string {
-	if c.Features == "" {
+	switch c.Features {
+	case "":
 		return nil
+	case noFeatures:
+		return []string{}
 	}
 	return strings.Split(string(c.Features), ",")
 }

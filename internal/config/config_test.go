@@ -247,9 +247,8 @@ func TestF05_B_configFeaturesRoundTripAndCompare(t *testing.T) {
 
 func TestF05_B_configWithoutFeaturesLoadsNone(t *testing.T) {
 	for name, body := range map[string]string{
-		"no key":     `{}`,
-		"empty list": `{"features": []}`,
-		"null":       `{"features": null}`,
+		"no key": `{}`,
+		"null":   `{"features": null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
@@ -260,16 +259,38 @@ func TestF05_B_configWithoutFeaturesLoadsNone(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
-			if got := c.FeatureNames(); len(got) != 0 {
-				t.Errorf("FeatureNames = %v, want none", got)
+			if got := c.FeatureNames(); got != nil {
+				t.Errorf("FeatureNames = %v, want nil: the file has no list", got)
 			}
 			if err := config.Save(path, c); err != nil {
 				t.Fatalf("Save: %v", err)
 			}
 			if _, ok := rawKeys(t, path)["features"]; ok {
-				t.Error("an empty features list was written, want the key omitted")
+				t.Error("a features list was written, want the key omitted")
 			}
 		})
+	}
+}
+
+// An empty list turns everything off, and no list turns everything on, so saving must not
+// make one of the other.
+func TestF05_B_configKeepsAnEmptyFeaturesList(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"features": []}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := c.FeatureNames(); got == nil || len(got) != 0 {
+		t.Errorf("FeatureNames = %#v, want an empty list", got)
+	}
+	if err := config.Save(path, c); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if got := rawKeys(t, path)["features"]; !reflect.DeepEqual(got, []any{}) {
+		t.Errorf("features in the file = %#v, want []", got)
 	}
 }
 

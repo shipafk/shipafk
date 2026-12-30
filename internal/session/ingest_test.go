@@ -212,7 +212,11 @@ func TestF14_eachKindIsStoredAndMovesTheState(t *testing.T) {
 		{"turn_finished", StateAwaitingInput},
 	} {
 		before := len(h.events(v.ID, c.kind))
-		h.hook(v.ID, oneEvent(c.kind, `{}`))
+		payload := `{}`
+		if c.kind == kindMessage {
+			payload = `{"text":"done"}`
+		}
+		h.hook(v.ID, oneEvent(c.kind, payload))
 		if len(h.events(v.ID, c.kind)) != before+1 {
 			t.Errorf("%s was not stored", c.kind)
 		}
@@ -421,7 +425,7 @@ func TestF14_4_aReportedPromptHoldsTheAttachmentIdsAndNoPath(t *testing.T) {
 			}
 			got := make(chan result, 1)
 			go func() {
-				seq, err := h.s.promptWith(context.Background(), v.ID, c.text, "Own phone", ids)
+				seq, err := h.s.promptWith(context.Background(), v.ID, promptSpec{text: c.text, byDevice: "Own phone", attachments: ids})
 				got <- result{seq, err}
 			}()
 			h.until("the typed prompt", func() bool { return strings.HasSuffix(h.typed(v.ID), "\r") })

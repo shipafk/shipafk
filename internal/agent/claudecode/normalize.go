@@ -44,6 +44,9 @@ type hookInput struct {
 
 	AgentType *string `json:"agent_type"`
 
+	Trigger      string `json:"trigger"` // of a compaction: manual or auto
+	Instructions string `json:"custom_instructions"`
+
 	NewCwd string `json:"new_cwd"`
 	Cwd    string `json:"cwd"`
 }
@@ -132,8 +135,9 @@ func missing(event, field string) error {
 }
 
 // Normalize turns one hook event into session events (SPEC 6.4). A PermissionRequest
-// gives an approval request instead of events. SessionEnd and PreCompact give nothing:
-// the daemon writes session_ended, and compacted follows PostCompact. Unknown events and
+// gives an approval request instead of events. SessionEnd gives nothing: the daemon writes
+// session_ended. The agent reports a typed "/compact" with no prompt and no end of a turn, so
+// both are made from the compaction events. Unknown events and
 // unknown fields are ignored. Outputs are neither cut nor masked here.
 func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.ApprovalRequest, error) {
 	fields, known := required[raw.Name]
@@ -206,9 +210,21 @@ func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.Approval
 	case "SubagentStart":
 		out.add("subagent_started", map[string]any{"agent_type": *in.AgentType})
 	case "SubagentStop":
-		out.add("subagent_finished", map[string]any{"agent_type": *in.AgentType})
+		// Claude Code also ends helpers of its own after a turn, which have no type and were never
+		// started for the member's task.
+		if *in.AgentType != "" {
+			out.add("subagent_finished", map[string]any{"agent_type": *in.AgentType})
+		}
+	case "PreCompact":
+		if in.Trigger == compactByHand {
+			text := strings.TrimSpace(compactCommand + " " + in.Instructions)
+			out.add("user_prompt", map[string]any{"text": text, "attachments": []string{}, "by_device": nil, "queued": false})
+		}
 	case "PostCompact":
 		out.add("compacted", struct{}{})
+		if in.Trigger == compactByHand {
+			out.add("turn_finished", struct{}{})
+		}
 	case "CwdChanged":
 		cwd := in.NewCwd
 		if cwd == "" {
@@ -219,8 +235,31 @@ func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.Approval
 	if out.err != nil {
 		return nil, nil, fmt.Errorf("claudecode: %s event could not be encoded", raw.Name)
 	}
+	if in.PermissionMode != nil {
+		for i := range out.list {
+			out.list[i].PermissionMode = modeInForce(*in.PermissionMode)
+		}
+	}
 	return out.list, nil, nil
 }
+
+// modeInForce names the mode that the agent runs in, also one that no session is started in
+// from here: the member has to see that it asks nobody. A mode that is not known is left out.
+func modeInForce(mode string) string {
+	switch mode {
+	case "manual":
+		return "default" // its newer name
+	case "default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions":
+		return mode
+	}
+	return ""
+}
+
+// A compaction that a person asked for, and the command that asks for it.
+const (
+	compactByHand  = "manual"
+	compactCommand = "/compact"
+)
 
 // events collects the result and keeps the first encoding error.
 type events struct {

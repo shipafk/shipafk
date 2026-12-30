@@ -1,5 +1,44 @@
 {
   "$defs": {
+    "pr_file": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "old_path": {"type": ["string", "null"]},
+        "status": {"enum": ["A", "M", "D", "R", "T"]},
+        "added": {"type": "integer"},
+        "removed": {"type": "integer"},
+        "binary": {"type": "boolean"},
+        "hunks": {"type": "array", "items": {"$ref": "git.json#/$defs/hunk"}},
+        "truncated": {"type": "boolean", "description": "GitHub or the server left out a part of the diff."}
+      },
+      "required": ["path", "old_path", "status", "added", "removed", "binary", "hunks", "truncated"],
+      "additionalProperties": false,
+      "description": "A file a pull request changes, with its diff."
+    },
+    "pr_thread": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "string"},
+        "path": {"type": "string"},
+        "line": {"type": ["integer", "null"], "description": "null when the line is no longer in the diff."},
+        "side": {"enum": ["new", "old"]},
+        "resolved": {"type": "boolean"},
+        "outdated": {"type": "boolean"},
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"author": {"type": "string"}, "body": {"type": "string"}, "ts": {"$ref": "common.json#/$defs/time_ms"}},
+            "required": ["author", "body", "ts"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["id", "path", "line", "side", "resolved", "outdated", "comments"],
+      "additionalProperties": false,
+      "description": "A conversation on a line of a pull request."
+    },
     "pr": {
       "type": "object",
       "properties": {
@@ -183,9 +222,112 @@
           "project_id": {"$ref": "common.json#/$defs/ulid"},
           "number": {"type": "integer"},
           "event": {"enum": ["comment", "approve", "request_changes"]},
-          "body": {"type": ["string", "null"]}
+          "body": {"type": ["string", "null"]},
+          "head_sha": {"type": "string", "description": "The commit the comments were written on, from github.pr.files."},
+          "comments": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {"type": "string"},
+                "side": {"enum": ["new", "old"]},
+                "line": {"type": "integer", "minimum": 1},
+                "end_line": {"type": "integer", "minimum": 1},
+                "text": {"type": "string", "minLength": 1, "maxLength": 65536}
+              },
+              "required": ["path", "side", "line", "end_line", "text"],
+              "additionalProperties": false
+            }
+          }
         },
         "required": ["project_id", "number", "event", "body"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "github.pr.files": {
+      "description": "The files a pull request changes, with their diffs.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "number": {"type": "integer", "minimum": 1},
+          "cursor": {"type": "string"}
+        },
+        "required": ["project_id", "number"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "head_sha": {"type": "string"},
+          "files": {"type": "array", "items": {"$ref": "#/$defs/pr_file"}},
+          "next_cursor": {"type": "string", "description": "Present when more files follow; opaque to the app."}
+        },
+        "required": ["head_sha", "files"],
+        "additionalProperties": false
+      }
+    },
+    "github.pr.threads": {
+      "description": "The conversations on lines of a pull request.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "number": {"type": "integer", "minimum": 1}
+        },
+        "required": ["project_id", "number"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "threads": {"type": "array", "items": {"$ref": "#/$defs/pr_thread"}},
+          "truncated": {"type": "boolean", "description": "True when threads or comments were left out."}
+        },
+        "required": ["threads"],
+        "additionalProperties": false
+      }
+    },
+    "github.pr.thread.reply": {
+      "description": "Answer in a conversation on a line.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "number": {"type": "integer", "minimum": 1},
+          "thread_id": {"type": "string"},
+          "body": {"type": "string", "minLength": 1, "maxLength": 65536}
+        },
+        "required": ["project_id", "number", "thread_id", "body"],
+        "additionalProperties": false
+      },
+      "result": {"type": "object", "additionalProperties": false}
+    },
+    "github.pr.thread.resolve": {
+      "description": "Resolve a conversation on a line, or open it again.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "number": {"type": "integer", "minimum": 1},
+          "thread_id": {"type": "string"},
+          "resolved": {"type": "boolean"}
+        },
+        "required": ["project_id", "number", "thread_id", "resolved"],
         "additionalProperties": false
       },
       "result": {"type": "object", "additionalProperties": false}

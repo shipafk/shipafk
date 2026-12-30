@@ -138,7 +138,7 @@ func (s *Service) adopt(ctx context.Context, path, dataDir string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return s.insert(ctx, slug, filepath.Base(dir), dir, branch, true)
+	return s.insert(ctx, slug, filepath.Base(dir), dir, branch, s.origin(ctx, dir), true)
 }
 
 // underHome reports whether the canonical dir is the home folder or inside it.
@@ -179,7 +179,7 @@ func (s *Service) empty(ctx context.Context, name string) (string, error) {
 	}
 	id, err := "", s.cfg.Git.Init(ctx, dir, emptyBranch)
 	if err == nil {
-		id, err = s.insert(ctx, slug, name, dir, emptyBranch, false)
+		id, err = s.insert(ctx, slug, name, dir, emptyBranch, "", false)
 	}
 	if err != nil {
 		_ = os.RemoveAll(dir) // the folder claim just created
@@ -265,14 +265,14 @@ func suffixed(base string, n int) string {
 	return base + suf
 }
 
-func (s *Service) insert(ctx context.Context, slug, name, dir, branch string, adopted bool) (string, error) {
+func (s *Service) insert(ctx context.Context, slug, name, dir, branch, remote string, adopted bool) (string, error) {
 	a := 0
 	if adopted {
 		a = 1
 	}
 	id := s.cfg.IDs.ULID()
 	_, err := s.cfg.DB.ExecContext(ctx,
-		`INSERT INTO projects(id, slug, name, path, adopted, default_branch, created_at) VALUES (?,?,?,?,?,?,?)`,
-		id, slug, name, dir, a, branch, s.cfg.Clock.Now().UnixMilli())
+		`INSERT INTO projects(id, slug, name, path, adopted, default_branch, remote_url, created_at) VALUES (?,?,?,?,?,?,?,?)`,
+		id, slug, name, dir, a, branch, nullable(remote), s.cfg.Clock.Now().UnixMilli())
 	return id, err
 }

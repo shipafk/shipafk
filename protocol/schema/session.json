@@ -1,5 +1,23 @@
 {
   "$defs": {
+    "effort": {
+      "enum": ["low", "medium", "high", "xhigh", "max"],
+      "description": "How much the agent thinks before it answers."
+    },
+    "review_comment": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 4096},
+        "side": {"enum": ["new", "old"], "description": "old: the lines are of the file before the change."},
+        "line": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "excerpt": {"type": "string", "maxLength": 4000, "description": "The lines the comment is about, without diff marks."},
+        "text": {"type": "string", "minLength": 1, "maxLength": 4000}
+      },
+      "required": ["path", "side", "line", "end_line", "excerpt", "text"],
+      "additionalProperties": false,
+      "description": "A comment on lines of a session's changes."
+    },
     "session_state": {
       "enum": ["starting", "working", "awaiting_approval", "awaiting_input", "parked", "ended", "failed"],
       "description": "A session's state."
@@ -28,7 +46,10 @@
         "updated_at": {"$ref": "common.json#/$defs/time_ms"},
         "ended_at": {"oneOf": [{"$ref": "common.json#/$defs/time_ms"}, {"type": "null"}]},
         "end_reason": {"type": ["string", "null"]},
-        "last_activity": {"type": ["string", "null"], "maxLength": 200}
+        "last_activity": {"type": ["string", "null"], "maxLength": 200},
+        "effort": {"oneOf": [{"$ref": "#/$defs/effort"}, {"type": "null"}]},
+        "forked_from": {"oneOf": [{"$ref": "common.json#/$defs/session_id"}, {"type": "null"}]},
+        "change_pending": {"type": "boolean", "description": "A change of the settings waits for the end of the turn."}
       },
       "required": [
         "id",
@@ -72,6 +93,7 @@
           "base_branch": {"type": ["string", "null"]},
           "permission_mode": {"type": ["string", "null"]},
           "model": {"type": ["string", "null"]},
+          "effort": {"oneOf": [{"$ref": "#/$defs/effort"}, {"type": "null"}]},
           "prompt": {"type": ["string", "null"]}
         },
         "required": ["project_id", "name", "isolated", "base_branch", "permission_mode", "model", "prompt"],
@@ -201,7 +223,7 @@
         "properties": {
           "session_id": {"$ref": "common.json#/$defs/session_id"},
           "seq": {"type": "integer"},
-          "field": {"enum": ["input", "output"]}
+          "field": {"enum": ["input", "output", "diff"]}
         },
         "required": ["session_id", "seq", "field"],
         "additionalProperties": false
@@ -256,6 +278,107 @@
       "result": {
         "type": "object",
         "properties": {"seq": {"type": "integer"}},
+        "required": ["seq"],
+        "additionalProperties": false
+      }
+    },
+    "session.configure": {
+      "description": "Change the permission mode, model or effort of a session. A field that is absent stays; null is the agent's default.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "permission_mode": {"enum": ["default", "acceptEdits", "plan"]},
+          "model": {"type": ["string", "null"], "maxLength": 200},
+          "effort": {"oneOf": [{"$ref": "#/$defs/effort"}, {"type": "null"}]}
+        },
+        "required": ["session_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "session": {"$ref": "#/$defs/session"},
+          "applied": {"type": "boolean", "description": "False when the change waits for the end of the turn."}
+        },
+        "required": ["session", "applied"],
+        "additionalProperties": false
+      }
+    },
+    "session.rewind": {
+      "description": "Go back to just before a prompt: the conversation, the files, or both. With the number of a rewound event, the files go back to before that rewind.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "seq": {"type": "integer", "minimum": 1},
+          "conversation": {"type": "boolean"},
+          "files": {"type": "boolean"}
+        },
+        "required": ["session_id", "seq", "conversation", "files"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "session": {"$ref": "#/$defs/session"},
+          "files_changed": {"type": "integer"}
+        },
+        "required": ["session", "files_changed"],
+        "additionalProperties": false
+      }
+    },
+    "session.fork": {
+      "description": "Copy a session into a new one with its own worktree. With seq, only what came before that prompt is copied.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "seq": {"type": ["integer", "null"]},
+          "name": {"type": "string"},
+          "prompt": {"type": ["string", "null"]}
+        },
+        "required": ["session_id", "seq", "name", "prompt"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "session": {"$ref": "#/$defs/session"}
+        },
+        "required": ["session"],
+        "additionalProperties": false
+      }
+    },
+    "session.review": {
+      "description": "Send comments on lines of the session's changes to its agent as one prompt.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "session",
+      "params": {
+        "type": "object",
+        "properties": {
+          "session_id": {"$ref": "common.json#/$defs/session_id"},
+          "summary": {"type": "string", "maxLength": 4000},
+          "comments": {"type": "array", "items": {"$ref": "#/$defs/review_comment"}, "maxItems": 100}
+        },
+        "required": ["session_id", "summary", "comments"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "seq": {"type": "integer"}
+        },
         "required": ["seq"],
         "additionalProperties": false
       }

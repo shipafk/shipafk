@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"strings"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/agent"
+	"github.com/shipafk/shipafk/internal/agentauth"
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/feature"
@@ -47,8 +50,7 @@ func statusSources(d *Deps) status.Sources {
 }
 
 // initStatus registers server.status on the router of the core module and the "status"
-// control command. The agent and the sessions of the report stay empty until the agent
-// features exist.
+// control command.
 func initStatus(d *Deps) error {
 	router, ok1 := Lookup[*rpc.Router](d)
 	db, ok2 := Lookup[*sql.DB](d)
@@ -88,6 +90,60 @@ func initStatus(d *Deps) error {
 		}
 		err := db.QueryRowContext(ctx, `SELECT count(*) FROM devices d JOIN members m ON m.id = d.member_id
 			WHERE d.revoked_at IS NULL AND m.removed_at IS NULL`).Scan(&rep.Paired)
+		if err != nil {
+			return nil, err
+		}
+		if link, ok := Lookup[status.RelayLink](d); ok {
+			rep.Link = status.LinkWords(link, time.Now())
+		}
+		rep.Agent = agentWords(ctx, d, db)
+		rep.Sessions, err = sessionWords(ctx, db)
 		return rep, err
 	})
+}
+
+// agentWords names the agent that is found, its version and whether the owner is signed in.
+// It is empty when there is none, or when its feature is off.
+func agentWords(ctx context.Context, d *Deps, db *sql.DB) string {
+	svc, ok := Lookup[*agentauth.Service](d)
+	if !ok {
+		return ""
+	}
+	var owner string
+	_ = db.QueryRowContext(ctx, `SELECT id FROM members WHERE role = 'owner' AND removed_at IS NULL`).Scan(&owner)
+	for _, id := range agent.IDs() {
+		m, found, err := svc.Lookup(ctx, id, owner)
+		if err != nil || !found || m.Missing || m.Path == "" {
+			continue
+		}
+		words := strings.TrimSpace(id + " " + m.Version)
+		switch {
+		case m.TooOld:
+			return words + "  too old"
+		case owner == "":
+			return words
+		case m.SignedIn:
+			return words + "  signed in (owner)"
+		}
+		return words + "  not signed in (owner)"
+	}
+	return ""
+}
+
+func sessionWords(ctx context.Context, db *sql.DB) (string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT state, count(*) FROM sessions GROUP BY state`)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var state string
+		var n int
+		if err := rows.Scan(&state, &n); err != nil {
+			return "", err
+		}
+		counts[state] = n
+	}
+	return status.SessionWords(counts), rows.Err()
 }

@@ -92,6 +92,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	handlers map[string]Handler
+	streams  map[string]StreamHandler
 	ln       net.Listener
 	conns    map[net.Conn]struct{}
 	closed   bool
@@ -113,7 +114,7 @@ func (s *Server) Handle(name string, fn Handler) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, dup := s.handlers[name]; dup {
+	if _, dup := s.handlers[name]; dup || s.streams[name] != nil {
 		return fmt.Errorf("ctl: command %q registered twice", name)
 	}
 	s.handlers[name] = fn
@@ -184,6 +185,7 @@ func (s *Server) serve(c net.Conn) {
 		c.Close()
 	}()
 	r := bufio.NewReader(c)
+	ctx := context.WithValue(s.ctx, peerKey{}, peerPID(c))
 	for {
 		line, err := readLine(r)
 		if errors.Is(err, errTooLarge) {
@@ -193,7 +195,10 @@ func (s *Server) serve(c net.Conn) {
 		if err != nil {
 			return
 		}
-		if writeResponse(c, s.dispatch(line)) != nil {
+		if s.stream(ctx, c, r, line) {
+			return
+		}
+		if writeResponse(c, s.dispatch(ctx, line)) != nil {
 			return
 		}
 	}
@@ -222,7 +227,7 @@ func readLine(r *bufio.Reader) ([]byte, error) {
 	}
 }
 
-func (s *Server) dispatch(line []byte) response {
+func (s *Server) dispatch(ctx context.Context, line []byte) response {
 	var req request
 	if err := json.Unmarshal(line, &req); err != nil || req.Method == "" {
 		return response{Error: &Error{Code: CodeInvalidRequest, Message: "a request is a JSON object with a non-empty method"}}
@@ -233,7 +238,10 @@ func (s *Server) dispatch(line []byte) response {
 	if fn == nil {
 		return response{Error: &Error{Code: CodeUnknownMethod, Message: "no such command"}}
 	}
-	result, err := fn(s.ctx, req.Params)
+	return answer(fn(ctx, req.Params))
+}
+
+func answer(result any, err error) response {
 	var ce *Error
 	switch {
 	case errors.As(err, &ce):

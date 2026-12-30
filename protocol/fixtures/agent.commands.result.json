@@ -1,0 +1,1 @@
+{"commands":[{"name":"deploy","description":"Deploy to staging","source":"project"},{"name":"compact","description":"Shorten the conversation","source":"agent"}]}

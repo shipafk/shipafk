@@ -1,6 +1,5 @@
-// Package feature holds the server's feature switches. A switch is off unless config.json
-// names it, but a hosted server whose config.json names none has every switch on. The daemon
-// reads the list once, at start.
+// Package feature holds the server's feature switches. Every switch is on, unless config.json
+// has a features list: then only those it names are. The daemon reads the list once, at start.
 package feature
 
 import (

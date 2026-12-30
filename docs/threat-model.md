@@ -89,6 +89,8 @@ This is code that you clone or adopt and that means harm.
 
 - Adopting a folder does not run the git hooks or the programs named in its git settings.
 - A file path cannot leave the project through `..` or a link when it goes through the app.
+- The agent is not started in a folder that Claude Code does not trust yet, until you [say so](approvals.md#trust-a-folder).
+- A process that the agent started cannot answer approvals or change permissions with the [command line](cli.md).
 
 **What does not**
 

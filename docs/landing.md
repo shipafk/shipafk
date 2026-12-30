@@ -4,10 +4,6 @@ Landing moves a session's commits into the project's default branch, one session
 
 This page describes **Queue** mode. An owner or admin sets the mode in the app: open the project, then **Settings**, then **Landing**, and choose **Queue** or **Pull request**. A new project starts with **Queue**. For the other mode, see [Pull requests](pull-requests.md).
 
-## Turn the feature on
-
-Add `"agent:claude-code"`, `"sessions"`, `"git"` and `"landing"` to the `features` list in the server's `config.json`, then restart the server.
-
 ## The promise
 
 **Main only moves forward.** Landing only ever moves the default branch to a commit that descends from where it was, and it never force-pushes it. There is one exception: if landing has moved the branch and the push then fails, it takes back its own unpushed move. It does that only if the branch is still where landing put it, so commits made by anyone else are never dropped.
@@ -108,6 +104,7 @@ A landing that was rebasing, checking or pushing goes back to the front of the q
 | `This project has no default branch.` | Set one up in the repository. |
 | `The remote rejected the push: ...` | The server tried three times. Read the remote's words. |
 | `The default branch kept moving while this session's work was checked.` | Retry. |
+| `The agent worked in this session while the checks ran, so nothing was landed. Its changes are still there.` | Wait for the agent, then land again. |
 | `The push failed and the default branch could not be put back, so it still holds this session's commits, which are not pushed.` | Check the main checkout in a terminal. |
 | `The checks failed with exit code 1.` | Fix the code or the check. |
 | `The checks were stopped, because they ran for more than 900 seconds.` | Raise `check_timeout_s` or speed up the check. |

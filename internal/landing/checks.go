@@ -23,6 +23,7 @@ import (
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/internal/terminal"
 	"github.com/shipafk/shipafk/internal/worktree"
 )
@@ -44,6 +45,7 @@ const (
 	logUnmaskedText   = "[Some output could not be masked and is not shown.]\n"
 	noChecksText      = "No checks configured"
 	checksChangedText = "The checks changed files."
+	agentWorkedText   = "The agent worked in this session while the checks ran, so nothing was landed. Its changes are still there."
 	noCheckShellText  = "The checks did not run, because the shell set in the project file is not available on this server."
 	noCheckStartText  = "The checks did not run, because the shell could not be started."
 )
@@ -79,6 +81,9 @@ func (s *Service) check(ctx context.Context, l Landing) (step, error) {
 	// Read after the rebase, so a session can change its own checks.
 	settings := project.LoadSettings(sess.Workdir, s.cfg.Logger)
 	if settings.Check == "" {
+		if err := s.rememberChecked(ctx, l, sess); err != nil {
+			return stop, err
+		}
 		detail := l.Detail
 		detail.ExitCode, detail.LogTail, detail.Reason = nil, "", noChecksText
 		if err := s.move(ctx, l.ID, StateChecking, StateChecking, detail); err != nil {
@@ -105,12 +110,25 @@ func (s *Service) check(ctx context.Context, l Landing) (step, error) {
 	}
 
 	res, runErr := s.runCheck(ctx, l, sess.MemberID, sess.Workdir, settings, env)
+	// What the agent did meanwhile is not the checks' to undo.
+	if worked, err := s.workedSince(context.WithoutCancel(ctx), sess); err != nil {
+		return stop, errors.Join(runErr, err)
+	} else if worked {
+		detail := l.Detail
+		detail.Reason = agentWorkedText
+		err := s.move(context.WithoutCancel(ctx), l.ID, StateChecking, StateNeedsAttention, detail)
+		if errors.Is(err, errMoved) {
+			err = nil
+		}
+		return stop, errors.Join(runErr, err)
+	}
 	// Also after a cancel, which has to leave the worktree clean.
 	changed, restoreErr := restoreTree(context.WithoutCancel(ctx), runner, sess.Workdir, head)
 	if err := errors.Join(runErr, restoreErr); err != nil {
 		return stop, err
 	}
 	if res.failure == "" && !changed {
+		s.setChecked(l.ID, head)
 		return next, nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -126,6 +144,42 @@ func (s *Service) check(ctx context.Context, l Landing) (step, error) {
 	l.State = StateChecking
 	_ = s.leave(context.WithoutCancel(ctx), l, StateChecksFailed, detail) // logged and tried again there
 	return stop, nil
+}
+
+// workedSince says whether the agent of a session has done anything since sess was read. An
+// idle session gets no events.
+func (s *Service) workedSince(ctx context.Context, sess session.Session) (bool, error) {
+	now, err := s.cfg.Sessions.Get(ctx, sess.ID)
+	if err != nil {
+		return false, err
+	}
+	busy := func(st session.State) bool {
+		return st == session.StateWorking || st == session.StateAwaitingApproval
+	}
+	return now.LastSeq != sess.LastSeq || busy(now.State) && !busy(sess.State), nil
+}
+
+func (s *Service) setChecked(landingID, commit string) {
+	s.mergeMu.Lock()
+	defer s.mergeMu.Unlock()
+	if s.checked == nil {
+		s.checked = map[string]string{}
+	}
+	s.checked[landingID] = commit
+}
+
+// rememberChecked is setChecked for a project without checks.
+func (s *Service) rememberChecked(ctx context.Context, l Landing, sess session.Session) error {
+	runner, err := s.cfg.Git.Runner(ctx, sess.MemberID)
+	if err != nil {
+		return err
+	}
+	head, err := runner.RevParse(ctx, sess.Workdir, "HEAD")
+	if err != nil {
+		return fmt.Errorf("landing: read the commit of the worktree: %w", err)
+	}
+	s.setChecked(l.ID, strings.TrimSpace(head))
+	return nil
 }
 
 // treeState returns the commit that is checked out in dir and whether a tracked file is

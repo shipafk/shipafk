@@ -24,6 +24,20 @@
       "required": ["header", "lines"],
       "additionalProperties": false,
       "description": "One diff hunk; t is the line marker."
+    },
+    "changed_file": {
+      "type": "object",
+      "properties": {
+        "path": {"type": "string"},
+        "old_path": {"type": ["string", "null"], "description": "The name before a rename."},
+        "status": {"enum": ["A", "M", "D", "R", "T"], "description": "Added, modified, deleted, renamed, or another type of file."},
+        "added": {"type": "integer"},
+        "removed": {"type": "integer"},
+        "binary": {"type": "boolean"}
+      },
+      "required": ["path", "old_path", "status", "added", "removed", "binary"],
+      "additionalProperties": false,
+      "description": "A changed file with its counts of lines."
     }
   },
   "methods": {
@@ -78,6 +92,63 @@
       "result": {
         "type": "object",
         "properties": {"hunks": {"type": "array", "items": {"$ref": "#/$defs/hunk"}}, "binary": {"type": "boolean"}},
+        "required": ["hunks", "binary"],
+        "additionalProperties": false
+      }
+    },
+    "git.changes": {
+      "description": "Every file a session changed since its branch began, or since a prompt: committed, uncommitted and new files.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "since_seq": {"type": ["integer", "null"], "description": "Only what changed since this prompt; null: since the branch began."}
+        },
+        "required": ["project_id", "root", "since_seq"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "base": {"type": "string"},
+          "files": {"type": "array", "items": {"$ref": "#/$defs/changed_file"}},
+          "added": {"type": "integer"},
+          "removed": {"type": "integer"},
+          "truncated": {"type": "boolean", "description": "True when the list was cut; absent when it is complete."}
+        },
+        "required": ["base", "files", "added", "removed"],
+        "additionalProperties": false
+      }
+    },
+    "git.changes.diff": {
+      "description": "The diff of one file of git.changes.",
+      "x-min-role": "viewer",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "project_id": {"$ref": "common.json#/$defs/ulid"},
+          "root": {"$ref": "common.json#/$defs/root"},
+          "since_seq": {"type": ["integer", "null"], "description": "Only what changed since this prompt; null: since the branch began."},
+          "path": {"type": "string"},
+          "skip": {"type": "integer", "minimum": 0, "description": "Lines of the diff that earlier pages gave."}
+        },
+        "required": ["project_id", "root", "since_seq", "path"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "hunks": {"type": "array", "items": {"$ref": "#/$defs/hunk"}},
+          "binary": {"type": "boolean"},
+          "truncated": {"type": "boolean", "description": "True when the diff was cut; absent when it is complete."},
+          "next_skip": {"type": "integer", "description": "Present when more follows: the skip of the next page. Its first hunk has no header when it goes on with the last one."}
+        },
         "required": ["hunks", "binary"],
         "additionalProperties": false
       }

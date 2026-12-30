@@ -27,9 +27,10 @@ const (
 
 	mergeRemote = "origin"
 
-	reasonMainDirty = "main_checkout_dirty"
-	reasonMainMoved = "The default branch kept moving while this session's work was checked."
-	reasonMainKept  = "The push failed and the default branch could not be put back, so it still holds this session's commits, which are not pushed."
+	reasonMainDirty   = "main_checkout_dirty"
+	reasonMainMoved   = "The default branch kept moving while this session's work was checked."
+	reasonBranchMoved = "The session kept committing while its work was landing."
+	reasonMainKept    = "The push failed and the default branch could not be put back, so it still holds this session's commits, which are not pushed."
 )
 
 var (
@@ -42,6 +43,7 @@ var (
 type mergeState struct {
 	mergeMu      sync.Mutex
 	moveFailures map[string]mergeCount // by landing: how often its move did not last
+	checked      map[string]string     // by landing: the commit that passed the checks
 }
 
 // mergeCount counts the failed moves of one entry. attempts is the entry's own count, so that
@@ -180,6 +182,7 @@ func (s *Service) forget(landingID string) {
 	s.mergeMu.Lock()
 	defer s.mergeMu.Unlock()
 	delete(s.moveFailures, landingID)
+	delete(s.checked, landingID)
 }
 
 // prepare brings the default branch of l's project up to date.
@@ -254,6 +257,13 @@ func (s *Service) finish(ctx context.Context, l Landing) (step, error) {
 	tip, err := r.commit(ctx, "refs/heads/"+r.work)
 	if err != nil {
 		return stop, err
+	}
+	// Only the commit that was checked lands. Work that came since is rebased and checked too.
+	s.mergeMu.Lock()
+	checked := s.checked[l.ID]
+	s.mergeMu.Unlock()
+	if checked != "" && checked != tip {
+		return s.again(ctx, l, reasonBranchMoved)
 	}
 	_, err = r.run(ctx, "merge-base", "--is-ancestor", old, tip)
 	if gitErr, ok := errors.AsType[*git.Error](err); ok && gitErr.ExitCode == 1 {

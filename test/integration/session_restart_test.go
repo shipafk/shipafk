@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/agent"
+	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/platform"
@@ -235,8 +237,13 @@ func (s *restartServer) twoSessions() (waiting, working string) {
 	exec(`INSERT INTO members (id, display_name, role, created_at) VALUES (?, 'Asha', 'owner', 1)`, restartMember)
 	var ids []string
 	for i, project := range []string{"01J0000000000000000000000P", "01J0000000000000000000000Q"} {
+		// These tests are about parking. That a turn goes on by itself is tested with the sessions.
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, brand.ProjectFile), []byte(`{"schema":1,"continue_after_restart":false}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
 		exec(`INSERT INTO projects (id, slug, name, path, default_branch, created_at) VALUES (?, ?, 'P', ?, 'main', 1)`,
-			project, "p"+strconv.Itoa(i), t.TempDir())
+			project, "p"+strconv.Itoa(i), dir)
 		v, err := s.sessions().Start(context.Background(), sessionpkg.StartRequest{
 			ProjectID: project, MemberID: restartMember, Name: "restart",
 		})
@@ -248,7 +255,17 @@ func (s *restartServer) twoSessions() (waiting, working string) {
 	for _, id := range ids {
 		s.until("a session that waits for input", func() bool { return s.state(id) == sessionpkg.StateAwaitingInput })
 	}
-	if _, err := s.sessions().Prompt(context.Background(), ids[1], "a task", ""); err != nil {
+	// The stub agent calls no hook, so its report of the prompt is made here.
+	sent := make(chan error, 1)
+	go func() {
+		_, err := s.sessions().Prompt(context.Background(), ids[1], "a task", "")
+		sent <- err
+	}()
+	s.until("the prompt to be typed", func() bool { return s.state(ids[1]) == sessionpkg.StateWorking })
+	if _, err := s.sessions().Hook(context.Background(), ids[1], agent.HookEvent{Name: "UserPromptSubmit", Raw: []byte(`{"prompt":"a task"}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-sent; err != nil {
 		t.Fatal(err)
 	}
 	if s.state(ids[1]) != sessionpkg.StateWorking {

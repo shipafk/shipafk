@@ -167,11 +167,11 @@ func TestF24_B_agentAdapterInterfaceMatchesSpec38(t *testing.T) {
 	for i := range typ.NumMethod() {
 		got = append(got, typ.Method(i).Name)
 	}
-	want := []string{"AuthStatus", "ConfigFiles", "Detect", "EncodeDecision", "HookConfig", "ID",
-		"InterruptBytes", "LaunchCommand", "LoginCommand", "Normalize", "PromptBytes", "ResumeCommand"}
+	want := []string{"AuthStatus", "Commands", "ConfigFiles", "Detect", "EncodeDecision", "ForkCommand", "HookConfig", "ID",
+		"InterruptBytes", "LaunchCommand", "LoginCommand", "Normalize", "PromptBytes", "ResumeCommand", "RewindDialog", "StartQuestion"}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
-		t.Fatalf("AgentAdapter methods %v, want the twelve of SPEC 3.8 %v", got, want)
+		t.Fatalf("AgentAdapter methods %v, want the sixteen of SPEC 3.8 %v", got, want)
 	}
 	bytesT, stringT, errT := reflect.TypeFor[[]byte](), reflect.TypeFor[string](), reflect.TypeFor[error]()
 	sig := func(name string, in, out []reflect.Type) {

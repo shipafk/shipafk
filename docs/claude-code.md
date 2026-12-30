@@ -2,14 +2,6 @@
 
 {{name}} runs Claude Code on your server, and every member signs it in with their own Claude account.
 
-## Turn the feature on
-
-Add `"agent:claude-code"` and `"sessions"` to the `features` list in the server's `config.json`, then restart the server. Until then, a call to these features says:
-
-```text
-This feature is turned off on this server.
-```
-
 ## Install Claude Code
 
 {{name}} needs Claude Code 2.1.295 or newer. It looks for `claude` on the `PATH`, then at `~/.local/bin/claude`.

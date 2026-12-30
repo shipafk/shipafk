@@ -113,6 +113,10 @@ func hMethods() []hMethod {
 		{"github.pr.get", false, project("number", 42), pullPlain},
 		{"github.pr.create", true, map[string]any{"session_id": hSession, "title": "a", "body": ""}, ""},
 		{"github.pr.review", true, project("number", 42, "event", "approve", "body", nil), ""},
+		{"github.pr.files", false, project("number", 42), `{"headRefOid":"aaa111"}`},
+		{"github.pr.threads", false, project("number", 42), `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}`},
+		{"github.pr.thread.reply", true, project("number", 42, "thread_id", "T1", "body", "ok"), ""},
+		{"github.pr.thread.resolve", true, project("number", 42, "thread_id", "T1", "resolved", true), ""},
 		{"github.pr.merge", true, project("number", 42, "method", "squash"), ""},
 		{"github.pr.update_branch", true, project("number", 42), ""},
 		{"github.runs.list", false, project("branch", nil), `[]`},
@@ -127,7 +131,7 @@ func TestF20_theRoleTable(t *testing.T) {
 	h := newHRig(t, memberA, "github", "landing")
 	h.archived = true
 	methods := hMethods()
-	if len(methods) != 9 {
+	if len(methods) != 13 {
 		t.Fatalf("%d methods", len(methods))
 	}
 	for _, m := range methods {
@@ -151,7 +155,12 @@ func TestF20_theRoleTable(t *testing.T) {
 			{"owner", hOwner, allowed},
 			{"member without access", hOutsider, "permission_denied"},
 		} {
-			if _, code, _ := h.call(c.who, m.name, m.params); code != c.want {
+			_, code, message := h.call(c.who, m.name, m.params)
+			// The one reply of the stub is the pull request, not the list of files that is asked next.
+			if m.name == "github.pr.files" && code == "unavailable" && message == errPullAnswer.Message {
+				code = ""
+			}
+			if code != c.want {
 				t.Errorf("%s as %s: code %q, want %q", m.name, c.name, code, c.want)
 			}
 		}

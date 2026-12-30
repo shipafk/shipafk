@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/identity"
@@ -58,7 +59,17 @@ func initRelay(d *Deps) error {
 		}
 		return nil
 	})
-	return Provide[status.RelaySource](d, relayUsage(clients))
+	return errors.Join(Provide[status.RelaySource](d, relayUsage(clients)), Provide[status.RelayLink](d, relayUsage(clients)))
+}
+
+// RelayUp says since when a relay can reach this server. One of several is enough.
+func (r relayUsage) RelayUp() (since time.Time, ok bool) {
+	for _, c := range r {
+		if at, up := c.Up(); up && (!ok || at.Before(since)) {
+			since, ok = at, true
+		}
+	}
+	return since, ok
 }
 
 // relayUsage is the relay member of server.status (F-29): of all relays, the one with the

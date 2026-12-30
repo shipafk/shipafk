@@ -70,6 +70,15 @@ func (a *Adapter) LaunchCommand(spec agent.SessionSpec) agent.Command {
 	return sessionCommand(spec, "--session-id", spec.SessionID, "--name", spec.Name)
 }
 
+// ForkCommand starts spec.SessionID as a copy of the conversation from, which goes on
+// unchanged. It refuses bad input as LaunchCommand does.
+func (a *Adapter) ForkCommand(from string, spec agent.SessionSpec) agent.Command {
+	if !sessionUUID.MatchString(from) || from == spec.SessionID || strings.ContainsFunc(spec.Name, unicode.IsControl) {
+		return agent.Command{}
+	}
+	return sessionCommand(spec, "--resume", from, "--fork-session", "--session-id", spec.SessionID, "--name", spec.Name)
+}
+
 // ResumeCommand resumes the session spec.SessionID. The permission mode and the model are
 // passed again because the agent does not restore them.
 //
@@ -86,8 +95,11 @@ func sessionCommand(spec agent.SessionSpec, session ...string) agent.Command {
 		!filepath.IsAbs(spec.Dir) || !filepath.IsAbs(spec.SettingsPath) {
 		return agent.Command{}
 	}
-	switch spec.PermissionMode {
-	case "", "default", "acceptEdits", "plan":
+	if spec.PermissionMode != "" && !startMode(spec.PermissionMode) {
+		return agent.Command{}
+	}
+	switch spec.Effort {
+	case "", "low", "medium", "high", "xhigh", "max":
 	default:
 		return agent.Command{}
 	}
@@ -99,7 +111,16 @@ func sessionCommand(spec agent.SessionSpec, session ...string) agent.Command {
 	if spec.Model != "" {
 		argv = append(argv, "--model", spec.Model)
 	}
+	if spec.Effort != "" {
+		argv = append(argv, "--effort", spec.Effort)
+	}
 	return agent.Command{Argv: argv, Env: spec.Env, Dir: spec.Dir}
+}
+
+// startMode says whether an agent may be started in mode. The modes that ask nobody are left
+// out on purpose.
+func startMode(mode string) bool {
+	return mode == "default" || mode == "acceptEdits" || mode == "plan"
 }
 
 // HookConfig lists the one settings file to write before launch, which registers the

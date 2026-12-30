@@ -21,7 +21,7 @@ Other roles see that `Server status and updates need the Admin role.`
 
 ## Warnings
 
-These warnings need the `teams` feature. See [Turn on team management](teams.md#turn-on-team-management). They go to the Owner and Admins.
+They go to the Owner and Admins.
 
 | Warning | Starts when | Ends when |
 |---|---|---|

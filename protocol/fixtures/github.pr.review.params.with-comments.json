@@ -1,0 +1,1 @@
+{"project_id":"01J0000000000000000000000E","number":42,"event":"comment","body":"Looks good to me","head_sha":"9f2c1ab000000000000000000000000000000000","comments":[{"path":"src/limits.ts","side":"new","line":12,"end_line":14,"text":"Use a constant."}]}

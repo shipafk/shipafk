@@ -159,7 +159,7 @@ func (s *Service) handleEventBlob(ctx context.Context, req *rpc.Request) (any, e
 		Seq       int64  `json:"seq"`
 		Field     string `json:"field"`
 	}
-	if err := json.Unmarshal(req.Params, &p); err != nil || (p.Field != "input" && p.Field != "output") {
+	if err := json.Unmarshal(req.Params, &p); err != nil || (p.Field != "input" && p.Field != "output" && p.Field != "diff") {
 		return nil, errParams
 	}
 	var payload string
@@ -172,7 +172,11 @@ func (s *Service) handleEventBlob(ctx context.Context, req *rpc.Request) (any, e
 		return nil, fmt.Errorf("session: read an event: %w", err)
 	}
 	var fields map[string]json.RawMessage
-	if json.Unmarshal([]byte(payload), &fields) != nil || string(fields["truncated"]) != "true" || fields[p.Field] == nil {
+	mark := "truncated"
+	if p.Field == "diff" {
+		mark = "diff_truncated"
+	}
+	if json.Unmarshal([]byte(payload), &fields) != nil || string(fields[mark]) != "true" || fields[p.Field] == nil {
 		return nil, errNoEventBlob
 	}
 	if s.cfg.Grant == nil {

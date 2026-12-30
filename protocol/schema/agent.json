@@ -6,6 +6,42 @@
     }
   },
   "methods": {
+    "agent.commands": {
+      "description": "What a member may type after a slash in a project: commands and skills of the member, of the project and of the agent.",
+      "x-min-role": "member",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {
+          "agent": {"$ref": "#/$defs/agent_id"},
+          "project_id": {"$ref": "common.json#/$defs/ulid"}
+        },
+        "required": ["agent", "project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {
+          "commands": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {"type": "string"},
+                "description": {"type": "string", "maxLength": 300},
+                "source": {"enum": ["agent", "member", "project"]}
+              },
+              "required": ["name", "description", "source"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["commands"],
+        "additionalProperties": false
+      }
+    },
     "agent.auth.status": {
       "description": "The agent's install and sign-in state.",
       "x-min-role": "member",

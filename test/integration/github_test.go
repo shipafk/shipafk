@@ -29,6 +29,7 @@ import (
 	"github.com/shipafk/shipafk/internal/job"
 	"github.com/shipafk/shipafk/internal/platform"
 	"github.com/shipafk/shipafk/internal/rpc"
+	sessionpkg "github.com/shipafk/shipafk/internal/session"
 	"github.com/shipafk/shipafk/test/harness"
 )
 
@@ -204,6 +205,13 @@ func fileGitOps() daemon.Module {
 		// Only a daemon with the fs module has a trash for git.discard.
 		if wr, ok := daemon.Lookup[*fs.Writer](d); ok {
 			cfg.Trash = wr.Trash
+		}
+		cfg.Changes = func(ctx context.Context, projectID, root string, since *int64) (string, string, string, error) {
+			sessions, ok := daemon.Lookup[*sessionpkg.Service](d)
+			if !ok {
+				return "", "", "", errors.New("there is no session service")
+			}
+			return sessions.Changes(ctx, projectID, root, since)
 		}
 		svc, err := gitops.New(cfg)
 		if err != nil {

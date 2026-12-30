@@ -54,6 +54,9 @@ type diffLine struct {
 	S string `json:"s"`
 }
 
+// Hunk is one hunk of a diff.
+type Hunk = diffHunk
+
 type diffHunk struct {
 	Header string     `json:"header"`
 	Lines  []diffLine `json:"lines"`

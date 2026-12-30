@@ -103,11 +103,12 @@ func initCore(d *Deps) error {
 	)
 }
 
-// featureNames is the features list of cfg. A hosted server without a list has every feature
-// on: nobody edits its config.json before the first use, and a new image may bring new ones.
+// featureNames is the features list of cfg. A server without a list has every feature on, a
+// hosted one and one of the member's own alike: nobody edits config.json before the first
+// use, and an update may bring new ones. A list turns on what it names and nothing else.
 func featureNames(cfg config.Config) []string {
 	names := cfg.FeatureNames()
-	if cfg.Hosted && len(names) == 0 {
+	if names == nil {
 		for _, k := range feature.Known() {
 			names = append(names, string(k))
 		}

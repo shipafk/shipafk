@@ -152,7 +152,21 @@ type Client struct {
 	slots  chan struct{} // accept rounds in flight
 
 	mu    sync.Mutex
-	usage *Usage // the newest relay.usage; nil before the first one
+	usage *Usage    // the newest relay.usage; nil before the first one
+	up    time.Time // since when the control socket is up; zero while it is not
+}
+
+// Up says since when the relay can reach this server; false while it cannot.
+func (c *Client) Up() (since time.Time, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.up, !c.up.IsZero()
+}
+
+func (c *Client) setUp(at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.up = at
 }
 
 // Usage is the relay traffic of the current month as the relay last told it (PROTOCOL.md
@@ -257,6 +271,8 @@ func (c *Client) control(ctx context.Context, pipes *sync.WaitGroup) (time.Durat
 	}
 	since := c.clk.Now()
 	c.log.Info("relay: control socket up")
+	c.setUp(since)
+	defer c.setUp(time.Time{})
 	sctx, cancel := context.WithCancel(ctx)
 	alive := make(chan struct{})
 	go func() {

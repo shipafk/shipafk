@@ -51,6 +51,7 @@ type SessionSpec struct {
 	Executable     string // absolute path of the command-line program, for the hook command
 	PermissionMode string
 	Model          string
+	Effort         string // how much the agent thinks; empty for its own default
 	Env            Env
 	AgentVersion   string // as Detect reported it; empty when unknown
 }
@@ -100,6 +101,9 @@ type Event struct {
 	// the agent for, and Bare is that text without the marks. They stay inside the daemon.
 	Pictures int    `json:"-"`
 	Bare     string `json:"-"`
+	// PermissionMode is the mode the agent said it is in with this event, when it is one the
+	// server can start it in; else empty. It stays inside the daemon.
+	PermissionMode string `json:"-"`
 }
 
 // Suggestion is a permission rule the member may pick with "always allow".
@@ -141,6 +145,47 @@ type Decision struct {
 	Suggestion   *int            // index of the picked Suggestion, if any
 	UpdatedInput json.RawMessage // the member's edited input, if any
 	Answers      []Answer        // one for each of ApprovalRequest.Questions, in their order
+	// PermissionMode, on the allow of a plan, is the mode the agent goes on in; empty: its own
+	// choice.
+	PermissionMode string
+}
+
+// SlashCommand is one thing a member may type after a slash.
+type SlashCommand struct {
+	Name, Description string
+	Source            CommandSource
+}
+
+// CommandSource says whose command a SlashCommand is.
+type CommandSource string
+
+// The sources of commands.
+const (
+	CommandOfAgent   CommandSource = "agent"
+	CommandOfMember  CommandSource = "member"
+	CommandOfProject CommandSource = "project"
+)
+
+// StartQuestion is what an agent asks on its first screen, before it does anything and
+// before any of its hooks runs. The member answers it like a permission.
+type StartQuestion struct {
+	Tool  string          // the name the request has for the member
+	Input json.RawMessage // what it is about, an object
+	// Accept answers yes. Any other answer ends the session.
+	Accept Dialog
+}
+
+// Dialog walks through a menu that the agent draws in its terminal. The caller shows it the
+// screen, writes what it answers and shows it the next screen, until it is done or gives up.
+type Dialog interface {
+	// Open is what to write to open the menu.
+	Open() []byte
+	// Next looks at the screen, one string for each row. wait means that the screen is not
+	// ready: the same step is asked again later. Otherwise write goes to the terminal, and
+	// done says that nothing more follows. An error ends the walk; Leave is written then.
+	Next(screen []string) (write []byte, wait, done bool, err error)
+	// Leave is what closes the menu without choosing anything.
+	Leave() []byte
 }
 
 // AgentAdapter is the only place that knows about a specific agent (SPEC 3.8).
@@ -155,6 +200,8 @@ type AgentAdapter interface {
 	LoginCommand(memberEnv Env) Command
 	LaunchCommand(spec SessionSpec) Command
 	ResumeCommand(spec SessionSpec) Command
+	// ForkCommand starts spec.SessionID as a copy of the conversation from.
+	ForkCommand(from string, spec SessionSpec) Command
 	// HookConfig lists the files to write before launch.
 	HookConfig(spec SessionSpec) []File
 	Normalize(raw HookEvent) ([]Event, *ApprovalRequest, error)
@@ -162,5 +209,13 @@ type AgentAdapter interface {
 	// PromptBytes is what to write to the PTY to submit a prompt.
 	PromptBytes(text string) []byte
 	InterruptBytes() []byte
+	// StartQuestion reads the first screen of an agent that is running in dir. It is nil when
+	// the screen asks nothing.
+	StartQuestion(screen []string, dir string) *StartQuestion
+	// RewindDialog takes the conversation back to before prompt. skip is how many later
+	// prompts begin with the same line.
+	RewindDialog(prompt string, skip int) Dialog
+	// Commands lists what a member may type after a slash in the checkout projectDir.
+	Commands(projectDir string, memberEnv Env) []SlashCommand
 	ConfigFiles(scope Scope, projectDir string, memberEnv Env) []ConfigFile
 }

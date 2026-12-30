@@ -50,7 +50,7 @@ Project access and roles are not a barrier against a person with a terminal. Giv
 
 ## Hand over the server
 
-The owner can be changed only on the server itself. This needs the `teams` feature, which is off by default: add `"features": ["teams"]` to `config.json` and run `{{cli}} install`.
+The owner can be changed only on the server itself. This needs the `teams` feature, which is on unless you [turned it off](#turn-features-off).
 
 ```sh
 {{cli}} owner transfer Alex
@@ -67,13 +67,45 @@ The argument is a member's name, written exactly as the app shows it, or their i
 
 ## The audit log
 
-With the `audit` feature on (`"features": ["audit"]` in `config.json`, then `{{cli}} install`), the server records actions such as pairing and revoking. Print the log on the server, as the user it runs as:
+The server records actions such as pairing and revoking. Print the log on the server, as the user it runs as:
 
 ```sh
 {{cli}} audit export --since 2026-01-01
 ```
 
 It prints one JSON object per line, oldest first. `--since` takes a date as `YYYY-MM-DD`, counted in UTC, and can be left out. The export itself is recorded. Because anyone with a terminal can change the database, the log is not proof against such a person.
+
+## Turn features off
+
+Every feature is on. To run a server with fewer, name those you want in `features` in the server's `config.json`:
+
+```json
+{
+  "features": ["agent:claude-code", "sessions", "git"]
+}
+```
+
+Then only those are on, also after an update that brings new ones. An empty list turns all of them off, and without the list all are on. Keep the other keys of the file, and restart the server:
+
+```sh
+{{cli}} install
+```
+
+| Name | What it is |
+| --- | --- |
+| `agent:claude-code`, `sessions` | [sessions](sessions.md) with Claude Code; both are needed |
+| `git` | [git](git.md): status, commits and branches |
+| `landing` | [landing](landing.md) a session's work; needs the three above |
+| `github`, `connect` | [pull requests](pull-requests.md) and CI runs; signing in to integrations |
+| `env` | [env files](env-files.md) |
+| `actions` | [actions and services](actions.md) |
+| `preview` | [previews](previews.md) of a dev server |
+| `db` | [databases](databases.md) |
+| `agent-config` | [the agent's configuration](agent-configuration.md) |
+| `teams` | changing roles, removing members and handing over the server; see [Teams](teams.md) |
+| `audit` | reading, exporting and cleaning up the [audit log](audit-log.md); most actions are recorded even when it is off |
+
+The app then says `This feature is turned off on this server.` where it needs one of the others.
 
 ## What is not protected
 

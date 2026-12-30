@@ -198,8 +198,8 @@ func TestF05_doctor_databaseReportsItsMigrationVersionWithoutWritingAnything(t *
 	before := snapshot(t, f.home)
 	it := f.item(doctor.CheckDatabase)
 	wantLevel(t, it, doctor.OK)
-	if !strings.Contains(it.Detail, "1") || !strings.Contains(it.Detail, filepath.Base(f.l.DB)) {
-		t.Errorf("detail %q must name the database file and its migration version 1", it.Detail)
+	if !strings.Contains(it.Detail, "version 2") || !strings.Contains(it.Detail, filepath.Base(f.l.DB)) {
+		t.Errorf("detail %q must name the database file and its migration version 2", it.Detail)
 	}
 	sameSnapshot(t, "database check", before, snapshot(t, f.home)) // no -wal, -shm or backup file appears
 }

@@ -24,6 +24,7 @@ type Settings struct {
 	Shell, Setup, Check, Landing string
 	CheckTimeout                 time.Duration
 	PushOnLand                   bool
+	ContinueAfterRestart         bool
 	EnvGlobs, WorktreeInclude    []string
 	Environments                 map[string]Environment
 	Actions                      []Action
@@ -71,7 +72,7 @@ var entryID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 var (
 	knownKeys = keySet("schema", "shell", "setup", "check", "check_timeout_s", "landing",
-		"push_on_land", "env_globs", "worktree_include", "environments", "actions", "databases")
+		"push_on_land", "continue_after_restart", "env_globs", "worktree_include", "environments", "actions", "databases")
 	environmentKeys = keySet("env_file", "protected", "min_role")
 	actionKeys      = keySet("id", "label", "kind", "command", "environment", "port", "require_clean_main",
 		"keep_alive")
@@ -100,10 +101,12 @@ func LoadSettings(dir string, log *slog.Logger) Settings {
 	}
 	p := &parser{log: log}
 	st := Settings{
-		CheckTimeout:    defaultCheckTimeoutS * time.Second,
-		PushOnLand:      true,
-		EnvGlobs:        []string{".env", ".env.*"},
-		WorktreeInclude: []string{},
+		CheckTimeout: defaultCheckTimeoutS * time.Second,
+		PushOnLand:   true,
+
+		ContinueAfterRestart: true,
+		EnvGlobs:             []string{".env", ".env.*"},
+		WorktreeInclude:      []string{},
 	}
 	obj, problem := readProjectFile(dir)
 	if problem != "" {
@@ -189,6 +192,7 @@ func (p *parser) settings(obj object, st *Settings) {
 	optional(p, obj, "setup", &st.Setup)
 	optional(p, obj, "check", &st.Check)
 	optional(p, obj, "push_on_land", &st.PushOnLand)
+	optional(p, obj, "continue_after_restart", &st.ContinueAfterRestart)
 
 	var landing string
 	if present, ok := decode(obj, "landing", &landing); !ok {

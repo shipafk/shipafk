@@ -23,6 +23,7 @@ Every key is optional at the top level. A key set to `null` counts as left out.
 | `worktree_include` | list of patterns | `[]` | 100 patterns | `"worktree_include": ["certs/*.pem"]` |
 | `environments` | object, one entry for each environment | none | 50 entries | `"environments": {"staging": {"env_file": ".env.staging"}}` |
 | `actions` | list of objects | none | 200 entries | `"actions": [{"id": "test", "kind": "task", "command": "npm test"}]` |
+| `continue_after_restart` | true or false | `true` | none | `"continue_after_restart": false` |
 | `databases` | list of objects | none | 20 entries | `"databases": [{"id": "main", "engine": "postgres"}]` |
 
 ### schema
@@ -57,6 +58,10 @@ A wrong type or any other value only writes a warning to the server's log, and t
 ### push_on_land
 
 When `true`, landed work is pushed if the repository has a remote.
+
+### continue_after_restart
+
+When the server restarts in the middle of a turn, the agent is told to go on where it stopped. It does so at most three times in a row. With `false`, the session waits for your next prompt. See [After a restart or update](sessions.md#after-a-restart-or-update).
 
 ### env_globs and worktree_include
 

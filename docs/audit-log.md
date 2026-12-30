@@ -2,19 +2,6 @@
 
 The audit log records who did which sensitive thing on your server, from which device, and when.
 
-## Turn it on
-
-1. Add `"audit"` to the `features` list in the server's `config.json`.
-2. Restart the server.
-
-```sh
-{{cli}} install
-```
-
-It prints the same lines as a [first install](install-linux.md#install).
-
-The switch controls reading, exporting and deleting old entries. Most actions are recorded even when it is off. Three things are recorded only when it is on: a server update, a sign-in to an integration through a sign-in terminal, and the device of a landing.
-
 ## Read it in the app
 
 The Owner and Admins can open the audit log in the app. You can filter by member, action and date. A Member or Viewer cannot open it. The app needs a connection the first time you open the screen.

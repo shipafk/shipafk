@@ -126,7 +126,7 @@ func (s *Service) Hook(ctx context.Context, sessionID string, ev agent.HookEvent
 	if s.queuedHooks(sessionID) >= hookQueueMax && s.onlyDeltas(kept, sessionID, ev) {
 		return emptyHookReply(), nil
 	}
-	held, err := s.inTurn(kept, sessionID, r, ev)
+	held, err := s.inTurn(context.WithValue(kept, hookClientKey{}, ctx), sessionID, r, ev)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,8 @@ func (s *Service) Hook(ctx context.Context, sessionID string, ev agent.HookEvent
 		return emptyHookReply(), nil
 	}
 	// The turn is given up: the session's other events go on while a person decides.
-	return s.decide(ctx, r, held), nil
+	defer held.done()
+	return s.decide(held.ctx, r, held), nil
 }
 
 func (s *Service) inTurn(ctx context.Context, sessionID string, r *run, ev agent.HookEvent) (*heldRequest, error) {
@@ -177,6 +178,9 @@ type incoming struct {
 	typed *sentText
 }
 
+// hookClientKey holds the context that ends when the hook client leaves.
+type hookClientKey struct{}
+
 // intake handles one hook call of the process r. It returns the permission request that now
 // waits for a decision, or nil. The caller has the session's turn.
 func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent.HookEvent) (*heldRequest, error) {
@@ -187,6 +191,12 @@ func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent
 	events, req := s.normalize(v, ev)
 	if req != nil {
 		return s.requested(ctx, v, r, ev.Name, req)
+	}
+	if r != nil {
+		events = r.messages.messagesOf(events)
+		for _, e := range events {
+			r.tools.follow(e)
+		}
 	}
 	if len(events) == 0 {
 		return nil, nil
@@ -204,7 +214,7 @@ func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent
 
 	// Held so that the session cannot end between the check and the last event.
 	unlock := s.lockLife(sessionID)
-	defer unlock()
+	defer func() { unlock() }()
 	if v, err = s.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
@@ -212,12 +222,22 @@ func (s *Service) intake(ctx context.Context, sessionID string, r *run, ev agent
 		s.log.Debug("a hook event of a finished agent was dropped", "session_id", sessionID, "event", ev.Name)
 		return nil, nil
 	}
+	var prompts []int64
 	for _, in := range batch {
 		// Before the state moves, so that the session never looks idle in between.
 		if r != nil && in.Background != nil {
 			s.reportBackground(r, *in.Background)
 		}
-		s.take(ctx, sessionID, in)
+		s.followMode(ctx, sessionID, in.PermissionMode)
+		if seq := s.take(ctx, sessionID, in); seq > 0 {
+			prompts = append(prompts, seq)
+		}
+	}
+	unlock()
+	unlock = func() {}
+	// The agent waits for the reply to this call, so the files are still those before the turn.
+	for _, seq := range prompts {
+		s.snapshotPrompt(ctx, v, seq)
 	}
 	return nil, nil
 }
@@ -235,6 +255,9 @@ type heldRequest struct {
 	adapter agent.AgentAdapter
 	req     agent.ApprovalRequest // unmasked, as the agent asked it
 	card    ApprovalCard
+	// ctx ends when the hook client leaves, or when the request is answered in the terminal.
+	ctx  context.Context
+	done context.CancelFunc
 }
 
 type suggestionCard struct {
@@ -251,6 +274,10 @@ func (s *Service) requested(ctx context.Context, v Session, r *run, event string
 		return nil, nil
 	}
 	held := &heldRequest{adapter: adapter, req: *req, card: ApprovalCard{ID: s.cfg.IDs.ULID()}}
+	client, ok := ctx.Value(hookClientKey{}).(context.Context)
+	if !ok {
+		client = ctx
+	}
 	suggestions := []suggestionCard{}
 	for _, g := range req.Suggestions {
 		suggestions = append(suggestions, suggestionCard{g.Label, g.Index})
@@ -288,6 +315,12 @@ func (s *Service) requested(ctx context.Context, v Session, r *run, event string
 	if held.session, err = s.Get(ctx, sessionID); err != nil {
 		return nil, err
 	}
+	// Still in the session's turn, so that the end of the call cannot be missed.
+	if r != nil {
+		held.ctx, held.done = r.tools.waiting(client, *req)
+	} else {
+		held.ctx, held.done = context.WithCancel(client)
+	}
 	return held, nil
 }
 
@@ -319,25 +352,8 @@ func (s *Service) decide(ctx context.Context, r *run, held *heldRequest) []byte 
 	ctx = context.WithoutCancel(ctx)
 	unlock := s.lockLife(id)
 	defer unlock()
-	v, err := s.Get(ctx, id)
-	if err != nil {
-		s.log.Warn("a decision was not recorded", "session_id", id, "error", err)
-		return emptyHookReply()
-	}
-	if s.finished(v, r) {
-		return emptyHookReply()
-	}
-	var device any
-	if card.ByDevice != "" {
-		device = card.ByDevice
-	}
-	payload, err := json.Marshal(map[string]any{"approval_id": card.ID, "state": state, "by_device": device})
-	if err == nil {
-		payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, payload)
-		_, err = s.Append(ctx, id, agent.Event{Kind: "approval_resolved", Payload: payload})
-	}
-	if err != nil {
-		s.log.Warn("an event was not recorded", "session_id", id, "kind", "approval_resolved", "error", err)
+	v, ok := s.noteResolved(ctx, r, card, state)
+	if !ok {
 		return emptyHookReply()
 	}
 	if encodeErr != nil {
@@ -357,31 +373,68 @@ func (s *Service) decide(ctx context.Context, r *run, held *heldRequest) []byte 
 	return reply
 }
 
+// noteResolved stores the approval_resolved card. ok is false when the session is over, or
+// when the card could not be stored. The caller holds the life lock.
+func (s *Service) noteResolved(ctx context.Context, r *run, card *ApprovalCard, state string) (v Session, ok bool) {
+	id := r.id
+	v, err := s.Get(ctx, id)
+	if err != nil {
+		s.log.Warn("a decision was not recorded", "session_id", id, "error", err)
+		return v, false
+	}
+	if s.finished(v, r) {
+		return v, false
+	}
+	var device any
+	if card.ByDevice != "" {
+		device = card.ByDevice
+	}
+	payload, err := json.Marshal(map[string]any{"approval_id": card.ID, "state": state, "by_device": device})
+	if err == nil {
+		payload = s.cfg.Masker.Mask(ctx, v.ProjectID, v.MemberID, payload)
+		_, err = s.Append(ctx, id, agent.Event{Kind: "approval_resolved", Payload: payload})
+	}
+	if err != nil {
+		s.log.Warn("an event was not recorded", "session_id", id, "kind", "approval_resolved", "error", err)
+		return v, false
+	}
+	return v, true
+}
+
 func (s *Service) moveTo(ctx context.Context, sessionID string, to State) {
 	if err := s.SetState(ctx, sessionID, to, ""); err != nil {
 		s.log.Warn("a session was not moved", "session_id", sessionID, "to", string(to), "error", err)
 	}
 }
 
-// take stores and sends one event, or only sends it, and moves the session's state. The
-// caller holds the life lock.
-func (s *Service) take(ctx context.Context, sessionID string, in incoming) {
+// take stores and sends one event, or only sends it, and moves the session's state. For a
+// prompt it returns the number of its event, else 0. The caller holds the life lock.
+func (s *Service) take(ctx context.Context, sessionID string, in incoming) (prompt int64) {
 	var err error
 	switch in.Kind {
 	case kindDelta:
 		err = s.Send(ctx, sessionID, in.Event)
 	case "user_prompt":
+		if in.typed != nil && in.typed.late > 0 {
+			// Its event is there already, as one that the agent had not confirmed.
+			prompt = in.typed.late
+			payload, _ := json.Marshal(map[string]int64{"prompt_seq": prompt})
+			_, err = s.Append(ctx, sessionID, agent.Event{Kind: kindConfirmed, Payload: payload})
+			s.runMu.Lock()
+			in.typed.confirmed = true
+			s.runMu.Unlock()
+			break
+		}
 		// The waiting Prompt is told here: masking may have changed the text it compares.
-		var seq int64
-		if seq, err = s.Append(context.WithValue(ctx, ownEvent{}, true), sessionID, in.Event); err == nil {
-			s.reported(in.typed, seq)
+		if prompt, err = s.Append(context.WithValue(ctx, ownEvent{}, true), sessionID, in.Event); err == nil {
+			s.reported(in.typed, prompt)
 		}
 	default:
 		_, err = s.Append(ctx, sessionID, in.Event)
 	}
 	if err != nil {
 		s.log.Warn("an event was not recorded", "session_id", sessionID, "kind", in.Kind, "error", err)
-		return
+		return 0
 	}
 	var to State
 	switch in.Kind {
@@ -390,9 +443,15 @@ func (s *Service) take(ctx context.Context, sessionID string, in incoming) {
 	case "turn_finished", "turn_failed", "needs_input":
 		to = StateAwaitingInput
 	default:
-		return
+		return prompt
+	}
+	// A prompt that the agent queues, or another call beside it, does not answer a question that
+	// waits: the session still needs its member. What does answer it was followed before.
+	if r := s.currentRun(sessionID); r != nil && r.tools.asks() {
+		return prompt
 	}
 	s.moveTo(ctx, sessionID, to)
+	return prompt
 }
 
 // asTyped gives a reported prompt the text and device it was typed with here. A prompt that
@@ -410,9 +469,10 @@ func (s *Service) asTyped(sessionID string, ev agent.Event) (json.RawMessage, *s
 	if p == nil {
 		return ev.Payload, nil
 	}
-	fields["text"], fields["queued"], fields["attachments"] = p.text, p.queued, append([]string{}, p.attachments...)
-	if p.byDevice != "" {
-		fields["by_device"] = p.byDevice
+	device := fields["by_device"]
+	p.fill(fields)
+	if fields["text"] = p.text; p.byDevice == "" {
+		fields["by_device"] = device
 	}
 	b, err := json.Marshal(fields)
 	if err != nil {

@@ -2,10 +2,6 @@
 
 An isolated session works in its own git worktree and branch, so sessions do not edit each other's files.
 
-## Turn the feature on
-
-Add `"sessions"` and `"agent:claude-code"` to the `features` list in the server's `config.json`, then restart the server.
-
 ## What a new worktree is
 
 1. Start a session with **Isolated worktree** on.

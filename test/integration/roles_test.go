@@ -180,6 +180,9 @@ func f27Stub(name string, args []string) int {
 			`"reviews":[],"comments":[],"mergeCommit":null}`)
 	case two == "run view":
 		return say(`{"databaseId":1,"name":"ci","workflowName":"ci","status":"completed","conclusion":"success","jobs":[]}`)
+	case two == "api graphql" && strings.Contains(strings.Join(args, " "), "eviewThread"):
+		return say(`{"data":{"repository":{"id":"R1","pullRequest":{"reviewThreads":{"nodes":[]}}},` +
+			`"node":{"pullRequest":{"number":12,"repository":{"id":"R1"}}}}}`)
 	case two == "api graphql":
 		return say(`{"data":{"repository":{}}}`)
 	case two == "api repos/{owner}/{repo}":
@@ -1229,6 +1232,8 @@ func f27Rows() []f27Row {
 		{"git.status", "", false, f27Access, rootOnly},
 		{"git.diff", "", false, f27Access, f27Root(map[string]any{"path": "a.txt", "staged": false})},
 		{"git.log", "", false, f27Access, f27Root(map[string]any{"limit": 10})},
+		{"git.changes", "", false, f27Access, f27Root(map[string]any{"since_seq": nil})},
+		{"git.changes.diff", "", false, f27Access, f27Root(map[string]any{"since_seq": nil, "path": "a.txt"})},
 		{"git.branches", "", false, f27Access, project},
 
 		// Sessions.
@@ -1242,6 +1247,9 @@ func f27Rows() []f27Row {
 				}
 			}}
 		}},
+		{"agent.commands", "", false, f27ProjectWorkers, func(_ *testing.T, w *f27World, _ int) f27Call {
+			return f27Call{params: map[string]any{"agent": w.agent.Adapter, "project_id": sessionProject}}
+		}},
 		{"session.list", "", false, f27Everyone, f27Params(map[string]any{"project_id": nil, "states": []string{"ended"}})},
 
 		// Landings, pull requests, runs.
@@ -1249,6 +1257,10 @@ func f27Rows() []f27Row {
 		{"github.pr.list", "", false, f27Access, project},
 		{"github.pr.get", "", false, f27Access, f27In(map[string]any{"number": pullHubNumber})},
 		{"github.pr.review", "", true, f27ProjectWorkers, f27In(map[string]any{"number": pullHubNumber, "event": "approve", "body": nil})},
+		{"github.pr.files", "", false, f27Access, f27In(map[string]any{"number": pullHubNumber})},
+		{"github.pr.threads", "", false, f27Access, f27In(map[string]any{"number": pullHubNumber})},
+		{"github.pr.thread.reply", "", true, f27ProjectWorkers, f27In(map[string]any{"number": pullHubNumber, "thread_id": "T1", "body": "ok"})},
+		{"github.pr.thread.resolve", "", true, f27ProjectWorkers, f27In(map[string]any{"number": pullHubNumber, "thread_id": "T1", "resolved": true})},
 		{"github.pr.merge", "", true, f27ProjectWorkers, func(t *testing.T, w *f27World, as int) f27Call {
 			if as != f27Revoked { // a merge is of a pull request its member has looked at
 				w.call(t, as, "github.pr.get", f27Call{params: map[string]any{"project_id": sessionProject, "number": pullHubNumber}})
@@ -1460,6 +1472,15 @@ func f27Rows() []f27Row {
 		f27LiveSession(map[string]any{"name": "a.png", "size": 10}))...)
 	rows = append(rows, f27Sessions("session.rename", true, f27ProjectWorkers, f27Nobody,
 		f27EndedSession(map[string]any{"name": "renamed"}))...)
+	rows = append(rows, f27Sessions("session.configure", true, f27ProjectWorkers, f27Nobody,
+		f27EndedSession(map[string]any{"model": "opus"}))...)
+	// The sessions of these cases have no conversation, which is refused after the role.
+	rows = append(rows, f27Sessions("session.fork", true, f27Code("failed_precondition", f27ProjectWorkers), f27Nobody,
+		f27EndedSession(map[string]any{"seq": nil, "name": "copy", "prompt": nil}))...)
+	rows = append(rows, f27Sessions("session.rewind", true, f27Code("failed_precondition", f27ProjectWorkers), f27Nobody,
+		f27EndedSession(map[string]any{"seq": 1, "conversation": true, "files": true}))...)
+	rows = append(rows, f27Sessions("session.review", true, f27Code("failed_precondition", f27ProjectWorkers), f27Nobody,
+		f27EndedSession(map[string]any{"summary": "look again", "comments": []any{}}))...)
 	rows = append(rows, f27Sessions("session.resume", true, f27ProjectWorkers, f27Nobody, f27EndedSession(nil))...)
 	rows = append(rows, f27Sessions("session.interrupt", true, f27ProjectWorkers, f27Admins, f27LiveSession(nil))...)
 	rows = append(rows, f27Sessions("session.end", true, f27ProjectWorkers, f27Admins, f27LiveSession(nil))...)

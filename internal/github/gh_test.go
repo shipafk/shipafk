@@ -266,6 +266,29 @@ func TestF20_ghFailuresMapToCodes(t *testing.T) {
 	}
 }
 
+// The words are what GitHub answered on 2026-12-30.
+func TestF40_5_aRefusalSaysGitHubsReason(t *testing.T) {
+	for name, c := range map[string]struct{ out, stderr, want string }{
+		"reasons as words": {`{"message":"Unprocessable Entity","errors":["Line could not be resolved"],"status":"422"}`,
+			"gh: Unprocessable Entity (HTTP 422)", "Line could not be resolved."},
+		"reasons as objects": {`{"message":"Validation Failed","errors":[{"code":"custom","message":"No commits between main and x."},{"code":"custom","message":"No commits between main and x."}]}`,
+			"gh: Validation Failed (HTTP 422)", "No commits between main and x."},
+		"no reasons":    {`{"message":"Unprocessable Entity"}`, "gh: Unprocessable Entity (HTTP 422)", "Unprocessable Entity (HTTP 422)"},
+		"not an answer": {`<html>`, "gh: Unprocessable Entity (HTTP 422)", "Unprocessable Entity (HTTP 422)"},
+		"one's own":     {"", "failed to create review: GraphQL: Review Can not approve your own pull request (addPullRequestReview)", "Review Can not approve your own pull request"},
+		"a token":       {`{"errors":["bad ghp_abcdefghijklmnopqrstuvwxyz0123456789"]}`, "gh: x (HTTP 422)", "bad [redacted]."},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newGhRig(t, testRemote)
+			r.reply(stubReply{Stdout: c.out, Stderr: c.stderr, Exit: 1})
+			_, err := r.run(memberA, "api", "repos/{owner}/{repo}/pulls/1/reviews")
+			if e := wantCode(t, err, "failed_precondition"); e.Message != c.want {
+				t.Errorf("message %q, want %q", e.Message, c.want)
+			}
+		})
+	}
+}
+
 func TestF20_ghRateLimitNamesTheReset(t *testing.T) {
 	r := newGhRig(t, testRemote)
 	rate := `{"resources":{"core":{"remaining":0,"reset":1893456000},"search":{"remaining":5,"reset":1999999999}}}`

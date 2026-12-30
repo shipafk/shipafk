@@ -24,6 +24,7 @@ import (
 
 	"github.com/shipafk/shipafk/internal/agent"
 	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/hook"
 	"github.com/shipafk/shipafk/internal/redact"
@@ -37,7 +38,7 @@ const (
 	confirmWait = 5 * time.Second  // for the hook to report a typed prompt
 	submitWait  = time.Second      // for the report of a prompt, before Enter is pressed again
 	submitTries = 4                // how often it is pressed again
-	sentMemory  = 10 * time.Second // how long a typed prompt is remembered
+	sentMemory  = 2 * time.Minute  // how long a typed prompt is remembered
 	closeWait   = 15 * time.Second // for a terminal to end
 
 	termCols, termRows = 80, 24
@@ -59,9 +60,11 @@ var (
 
 // StartRequest is what a new session is made from. Agent "" is the server's agent.
 type StartRequest struct {
-	ProjectID, MemberID, Agent, Name, BaseBranch, PermissionMode, Model, Prompt, ByDevice string
+	ProjectID, MemberID, Agent, Name, BaseBranch, PermissionMode, Model, Effort, Prompt, ByDevice string
 
 	Isolated bool
+
+	fork *forkPlan // set for a copy of another session
 }
 
 // run is one agent process of a session, from before its terminal exists until it is gone.
@@ -78,6 +81,10 @@ type run struct {
 	done      chan struct{} // closed when the launch opens nothing and moves nothing any more
 
 	typing sync.Mutex // one writer to the terminal at a time
+
+	messages turnMessages // guarded by the session's turn of hook calls
+	tools    openTools
+	modeSeen bool // the agent has said which permission mode it runs in; guarded by the life lock
 
 	// Guarded by runMu.
 	token           *redact.Masker // knows only the run's hook token; nil before there is one
@@ -97,7 +104,10 @@ type sentText struct {
 	attachments        []string // ids
 	at                 time.Time
 	queued             bool
-	waiting, confirmed bool // guarded by runMu
+	automatic          bool         // the server sent it, after a restart
+	review             *reviewCount // set when it carries comments on lines
+	waiting, confirmed bool         // guarded by runMu
+	late               int64        // the event that was stored before a report came; guarded by the life lock
 	seq                chan int64
 }
 
@@ -199,6 +209,8 @@ func (s *Service) begin() {
 			s.cfg.Hooks.SetHandler(startSignal{s})
 		}
 		s.OnEvent(s.confirmPrompt)
+		s.OnEvent(s.turnEnded)
+		s.OnState(s.settingsAtRest)
 	})
 }
 
@@ -446,7 +458,10 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (Session, error) 
 	}
 	v := Session{
 		ID: id, ProjectID: req.ProjectID, MemberID: req.MemberID, Agent: agentID, Name: req.Name,
-		Isolated: req.Isolated, PermissionMode: req.PermissionMode, Model: req.Model,
+		Isolated: req.Isolated, PermissionMode: req.PermissionMode, Model: req.Model, Effort: req.Effort,
+	}
+	if req.fork != nil {
+		v.ForkedFrom = req.fork.from.ID
 	}
 	if !req.Isolated {
 		v.Workdir = project.Dir
@@ -481,9 +496,15 @@ func (s *Service) Start(ctx context.Context, req StartRequest) (Session, error) 
 
 // launch is the background half of Start.
 func (s *Service) launch(r *run, v Session, project worktree.Project, req StartRequest) {
-	err := s.prepare(r, &v, project, req.BaseBranch)
+	err := s.prepare(r, &v, project, req)
+	if err == nil && req.fork != nil {
+		err = s.noteFork(r.ctx, r.id, req.fork)
+	}
 	if err == nil {
 		err = s.openAgent(r, v, false)
+	}
+	if err == nil && req.fork != nil && !s.settled(r) && r.ctx.Err() == nil {
+		err = precondition(unsettledReason)
 	}
 	if err != nil {
 		close(r.ready)
@@ -499,7 +520,6 @@ func (s *Service) launch(r *run, v Session, project worktree.Project, req StartR
 		return
 	}
 	if typed != nil {
-		s.submitAgain(s.ctx, r, typed)
 		if _, err := s.confirm(s.ctx, r, typed); err != nil && s.ctx.Err() == nil {
 			s.log.Warn("the first prompt was not recorded", "session_id", r.id, "error", err)
 		}
@@ -527,7 +547,7 @@ func (s *Service) reason(id string, err error) string {
 
 // prepare makes the folder of a new session. An in-place session uses the main checkout as
 // it is: no worktree, no copies and no setup.
-func (s *Service) prepare(r *run, v *Session, project worktree.Project, base string) error {
+func (s *Service) prepare(r *run, v *Session, project worktree.Project, req StartRequest) error {
 	if !v.Isolated {
 		if info, err := os.Stat(v.Workdir); err != nil || !info.IsDir() {
 			return errFolderGone
@@ -535,7 +555,14 @@ func (s *Service) prepare(r *run, v *Session, project worktree.Project, base str
 		return nil
 	}
 	project.Settings = s.cfg.Settings(project.Dir, s.log)
-	tree, err := s.cfg.Worktrees.Create(r.ctx, project, v.ID, v.Name, base)
+	var tree worktree.Tree
+	var err error
+	if f := req.fork; f != nil {
+		from := worktree.Tree{Dir: f.from.Workdir, Branch: f.from.Branch, BaseBranch: f.from.BaseBranch, BaseCommit: f.from.BaseCommit}
+		tree, err = s.cfg.Worktrees.CreateFrom(r.ctx, project, v.ID, v.Name, from, f.snapshot)
+	} else {
+		tree, err = s.cfg.Worktrees.Create(r.ctx, project, v.ID, v.Name, req.BaseBranch)
+	}
 	if err != nil {
 		return s.stepError(v.ID, err, "The worktree could not be created.")
 	}
@@ -608,7 +635,7 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 	}
 	spec := agent.SessionSpec{
 		SessionID: v.ID, Name: v.Name, Dir: v.Workdir, SettingsPath: filepath.Join(dir, "settings.json"),
-		Executable: program, PermissionMode: v.PermissionMode, Model: v.Model,
+		Executable: program, PermissionMode: launchMode(v), Model: v.Model, Effort: v.Effort,
 		// The terminal manager adds the member's environment itself.
 		Env:          agent.Env{brand.EnvPrefix + "HOOK_TOKEN=" + token},
 		AgentVersion: installed.Version,
@@ -625,11 +652,23 @@ func (s *Service) openAgent(r *run, v Session, resume bool) error {
 			return s.stepError(v.ID, err, noSettings)
 		}
 	}
-	command := r.adapter.LaunchCommand
+	// The agent resumes only a conversation that has a prompt. One without is started again,
+	// and a copy without a prompt of its own is copied again.
+	prompted := false
 	if resume {
-		command = r.adapter.ResumeCommand
+		if prompted, err = s.prompted(r.ctx, v.ID); err != nil {
+			return s.stepError(v.ID, err, "The session could not be read.")
+		}
 	}
-	cmd := command(spec)
+	var cmd agent.Command
+	switch {
+	case prompted:
+		cmd = r.adapter.ResumeCommand(spec)
+	case v.ForkedFrom != "":
+		cmd = r.adapter.ForkCommand(v.ForkedFrom, spec)
+	default:
+		cmd = r.adapter.LaunchCommand(spec)
+	}
 	if len(cmd.Argv) == 0 {
 		return s.stepError(v.ID, errors.New("session: the adapter gave no command"), "The agent cannot be started with these settings.")
 	}
@@ -691,14 +730,27 @@ func (s *Service) openTerminal(r *run, v Session, cmd agent.Command) error {
 	return nil
 }
 
-// awaitStart waits for the agent's first start signal, at most startWait. It reports false
-// when the run was given up.
+// awaitStart waits for the agent's first start signal, at most startWait. An agent that asks
+// something first is waited for until its member has answered. It reports false when the run
+// was given up.
 func (s *Service) awaitStart(r *run) bool {
 	timer := s.cfg.Clock.NewTimer(startWait)
 	defer timer.Stop()
+	asked := make(chan *agent.StartQuestion, 1)
+	look, done := context.WithCancel(r.ctx)
+	defer done()
+	s.spawn(func() { s.watchStart(look, r, asked) })
 	select {
 	case <-r.started:
 	case <-timer.C():
+		// Slow to start, unless its question was found just now.
+		select {
+		case q := <-asked:
+			return s.answerStart(r, q)
+		default:
+		}
+	case q := <-asked:
+		return s.answerStart(r, q)
 	case <-r.ctx.Done():
 	}
 	return r.ctx.Err() == nil
@@ -723,37 +775,11 @@ func (s *Service) firstPrompt(r *run, req StartRequest) (*sentText, error) {
 	if req.Prompt == "" {
 		return nil, s.SetState(ctx, r.id, StateAwaitingInput, "")
 	}
-	typed, err := s.typePrompt(ctx, r, req.Prompt, req.Prompt, nil, req.ByDevice, false)
+	typed, err := s.typePrompt(ctx, r, promptSpec{text: req.Prompt, byDevice: req.ByDevice}, req.Prompt, false)
 	if err != nil {
 		return nil, s.stepError(r.id, err, "The first prompt could not be sent.")
 	}
 	return typed, s.SetState(ctx, r.id, StateWorking, "")
-}
-
-// submitAgain presses Enter again while a prompt is not reported. An agent that is still
-// drawing its first screen, or still reading an attached picture, keeps the typed text and
-// drops the Enter. It is for an agent that has nothing to do: such an agent reports a prompt
-// before it acts on it, so this Enter cannot answer one of its questions.
-func (s *Service) submitAgain(ctx context.Context, r *run, p *sentText) {
-	for range submitTries {
-		timer := s.cfg.Clock.NewTimer(submitWait)
-		select {
-		case seq := <-p.seq:
-			timer.Stop()
-			p.seq <- seq // confirm reads it
-			return
-		case <-timer.C():
-		case <-r.ctx.Done():
-			timer.Stop()
-			return
-		}
-		r.typing.Lock()
-		err := s.write(ctx, r, r.adapter.PromptBytes(""))
-		r.typing.Unlock()
-		if err != nil {
-			return
-		}
-	}
 }
 
 // fail ends a run whose launch did not work, unless someone else has taken the session over.
@@ -933,15 +959,23 @@ func (s *Service) write(ctx context.Context, r *run, b []byte) error {
 	return a.Write(b)
 }
 
+// promptSpec is a prompt as it is sent.
+type promptSpec struct {
+	text, byDevice string
+	attachments    []string // ids
+	automatic      bool
+	review         *reviewCount
+}
+
 // typePrompt types typed, which holds the prompt text and the paths of attachments, and
 // remembers the prompt until the hook reports it.
-func (s *Service) typePrompt(ctx context.Context, r *run, text, typed string, attachments []string, byDevice string, queued bool) (*sentText, error) {
+func (s *Service) typePrompt(ctx context.Context, r *run, spec promptSpec, typed string, queued bool) (*sentText, error) {
 	r.typing.Lock()
 	defer r.typing.Unlock()
 	now := s.cfg.Clock.Now()
 	p := &sentText{
-		text: text, typed: typed, attachments: slices.Clone(attachments),
-		byDevice: byDevice, at: now, queued: queued, waiting: true, seq: make(chan int64, 1),
+		text: spec.text, typed: typed, attachments: slices.Clone(spec.attachments), automatic: spec.automatic, review: spec.review,
+		byDevice: spec.byDevice, at: now, queued: queued, waiting: true, seq: make(chan int64, 1),
 	}
 	// Remembered before the write, because the report can come at once.
 	s.runMu.Lock()
@@ -958,16 +992,50 @@ func (s *Service) typePrompt(ctx context.Context, r *run, text, typed string, at
 }
 
 // confirm returns the number of the user_prompt event of a typed prompt: the hook's, or one
-// appended here, masked as the hook's is, when none comes within confirmWait.
+// appended here, masked as the hook's is, when none comes within confirmWait. That one says
+// that the agent has not confirmed the prompt, and a session that only this prompt set to
+// work waits for input again.
+//
+// Enter is pressed again meanwhile. An agent that is still drawing its first screen, or still
+// reading an attached picture, keeps the typed text and drops the Enter. This is only for an
+// agent that had nothing to do: such an agent reports a prompt before it acts on it, so this
+// Enter cannot answer one of its questions.
 func (s *Service) confirm(ctx context.Context, r *run, p *sentText) (int64, error) {
 	timer := s.cfg.Clock.NewTimer(confirmWait)
 	defer timer.Stop()
-	select {
-	case seq := <-p.seq:
-		return seq, nil
-	case <-timer.C():
-	case <-s.ctx.Done():
+	var press clock.Timer
+	var pressed <-chan time.Time
+	stopped := r.ctx.Done()
+	if !p.queued {
+		press = s.cfg.Clock.NewTimer(submitWait)
+		pressed = press.C()
+		defer func() { press.Stop() }()
 	}
+	for tries, waiting := 0, true; waiting; {
+		select {
+		case seq := <-p.seq:
+			return seq, nil
+		case <-pressed:
+			r.typing.Lock()
+			err := s.write(ctx, r, r.adapter.PromptBytes(""))
+			r.typing.Unlock()
+			if tries++; err != nil || tries == submitTries {
+				pressed = nil
+				continue
+			}
+			press = s.cfg.Clock.NewTimer(submitWait)
+			pressed = press.C()
+		case <-stopped:
+			pressed, stopped = nil, nil
+		case <-timer.C():
+			waiting = false
+		case <-s.ctx.Done():
+			waiting = false
+		}
+	}
+	// A report is handled under the life lock too, so it comes wholly before or after this.
+	unlock := s.lockLife(r.id)
+	defer unlock()
 	s.runMu.Lock()
 	p.waiting = false
 	s.runMu.Unlock()
@@ -976,18 +1044,41 @@ func (s *Service) confirm(ctx context.Context, r *run, p *sentText) (int64, erro
 		return seq, nil
 	default:
 	}
-	var device any
-	if p.byDevice != "" {
-		device = p.byDevice
-	}
-	attachments := append([]string{}, p.attachments...) // [] and never null
-	payload, err := json.Marshal(map[string]any{"text": p.text, "attachments": attachments, "by_device": device, "queued": p.queued})
+	fields := map[string]any{"text": p.text, "unconfirmed": true}
+	p.fill(fields)
+	payload, err := json.Marshal(fields)
 	if err != nil {
 		return 0, errEventPayload
 	}
+	ctx = context.WithoutCancel(ctx)
 	payload = s.cfg.Masker.Mask(ctx, r.projectID, r.memberID, s.hideToken(ctx, r, payload))
-	return s.Append(context.WithValue(context.WithoutCancel(ctx), ownEvent{}, true), r.id,
-		agent.Event{Kind: "user_prompt", Payload: payload})
+	seq, err := s.Append(context.WithValue(ctx, ownEvent{}, true), r.id, agent.Event{Kind: "user_prompt", Payload: payload})
+	if err != nil {
+		return 0, err
+	}
+	p.late = seq
+	if !p.queued && s.alive(r) {
+		if v, err := s.Get(ctx, r.id); err == nil && v.State == StateWorking && v.LastSeq == seq {
+			if err := s.SetState(ctx, r.id, StateAwaitingInput, ""); err != nil {
+				s.log.Warn("a session was not moved back", "session_id", r.id, "error", err)
+			}
+		}
+	}
+	return seq, nil
+}
+
+// fill puts what the server knows of a prompt into the fields of its event.
+func (p *sentText) fill(fields map[string]any) {
+	fields["attachments"], fields["queued"], fields["by_device"] = append([]string{}, p.attachments...), p.queued, nil // [] and never null
+	if p.byDevice != "" {
+		fields["by_device"] = p.byDevice
+	}
+	if p.automatic {
+		fields["automatic"] = true
+	}
+	if p.review != nil {
+		fields["review"] = p.review
+	}
 }
 
 // confirmPrompt is the OnEvent callback that hands a reported prompt to whoever typed it.
@@ -1096,12 +1187,12 @@ func plain(text string) string {
 // Prompt types a prompt into the session's agent and returns the number of its user_prompt
 // event. byDevice names the device that sent it.
 func (s *Service) Prompt(ctx context.Context, id, text, byDevice string) (int64, error) {
-	return s.promptWith(ctx, id, text, byDevice, nil)
+	return s.promptWith(ctx, id, promptSpec{text: text, byDevice: byDevice})
 }
 
 // promptWith is Prompt with attachments: each path is typed on its own line after the text.
 // The event keeps the text as given and lists the ids, never a path.
-func (s *Service) promptWith(ctx context.Context, id, text, byDevice string, attachments []string) (int64, error) {
+func (s *Service) promptWith(ctx context.Context, id string, spec promptSpec) (int64, error) {
 	if !s.cfg.Features.On(feature.Sessions) {
 		return 0, errUnavailable
 	}
@@ -1109,26 +1200,23 @@ func (s *Service) promptWith(ctx context.Context, id, text, byDevice string, att
 	if err != nil {
 		return 0, err
 	}
-	full := text
-	if len(attachments) > 0 {
-		paths, err := s.resolveAttachments(ctx, id, attachments)
+	full := spec.text
+	if len(spec.attachments) > 0 {
+		paths, err := s.resolveAttachments(ctx, id, spec.attachments)
 		if err != nil {
 			return 0, err
 		}
 		full = strings.Join(paths, "\n")
-		if text != "" {
-			full = text + "\n" + full
+		if spec.text != "" {
+			full = spec.text + "\n" + full
 		}
 	}
-	typed, err := s.typePrompt(ctx, r, text, full, attachments, byDevice, v.State == StateWorking)
+	typed, err := s.typePrompt(ctx, r, spec, full, v.State == StateWorking)
 	if err != nil {
 		return 0, err
 	}
 	if err := s.moveAlive(context.WithoutCancel(ctx), r, StateWorking, StateAwaitingInput); err != nil {
 		s.log.Warn("a session was not moved to working", "session_id", id, "error", err)
-	}
-	if len(attachments) > 0 && !typed.queued {
-		s.submitAgain(ctx, r, typed)
 	}
 	return s.confirm(ctx, r, typed)
 }
@@ -1253,14 +1341,23 @@ func (s *Service) Resume(ctx context.Context, id string) (State, error) {
 	}
 	err = s.SetState(ctx, id, StateAwaitingInput, "")
 	close(r.done)
-	if !s.spawn(func() {
-		defer close(r.ready)
-		s.awaitStart(r)
-	}) {
-		close(r.ready)
-	}
+	s.makeReady(r)
 	if err != nil {
 		return "", err
 	}
 	return StateAwaitingInput, nil
+}
+
+// makeReady lets prompts through once the agent of r has started and its conversation is
+// where the session is.
+func (s *Service) makeReady(r *run) {
+	if !s.spawn(func() {
+		ok := s.settled(r)
+		close(r.ready)
+		if !ok && r.ctx.Err() == nil {
+			s.fail(r, unsettledReason)
+		}
+	}) {
+		close(r.ready)
+	}
 }

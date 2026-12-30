@@ -45,6 +45,7 @@ var (
 	errEditedInput     = errors.New("claudecode: edited input is not a JSON object")
 	errSuggestionRaw   = errors.New("claudecode: the suggestion is not a JSON object")
 	errPlanInput       = errors.New("claudecode: plan input is not a JSON object")
+	errPlanMode        = errors.New("claudecode: a plan cannot go on in this mode")
 	errQuestionInput   = errors.New("claudecode: question input is not a JSON object")
 	errAnswers         = errors.New("claudecode: the answers do not fit the questions")
 )
@@ -107,6 +108,16 @@ func (a *Adapter) EncodeDecision(d agent.Decision, req agent.ApprovalRequest) ([
 				return nil, errPlanInput
 			}
 			out.UpdatedInput = req.Input
+			if d.PermissionMode != "" {
+				if !startMode(d.PermissionMode) {
+					return nil, errPlanMode
+				}
+				mode, err := json.Marshal(map[string]string{"type": "setMode", "mode": d.PermissionMode, "destination": "session"})
+				if err != nil {
+					return nil, errPlanMode
+				}
+				out.UpdatedPermissions = []json.RawMessage{mode}
+			}
 		} else if req.Tool == questionTool {
 			input, err := answeredInput(d.Answers, req)
 			if err != nil {

@@ -13,7 +13,7 @@ Plans and sizes are on the [pricing page](/pricing).
 
 To invite others, see [Teams and roles](teams.md).
 
-Every feature is on from the start, so skip the "Turn the feature on" steps of the other pages. To choose the features yourself, add a `features` list to the server's `config.json`: then only those are on.
+Every feature is on from the start, as on a server of your own. You can [turn features off](security.md#turn-features-off).
 
 ## Sleep and wake
 

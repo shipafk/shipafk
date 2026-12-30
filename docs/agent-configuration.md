@@ -2,15 +2,11 @@
 
 {{name}} lets you edit the instructions, skills and settings of Claude Code from the app, for yourself or for a project.
 
-## 1. Turn the feature on
-
-Add `"agent-config"` to the `features` list in the server's `config.json`, then restart the server. To change a project's files, `"landing"` must be on too.
-
-## 2. Open the configuration
+## 1. Open the configuration
 
 In the app, open **Servers**, then **Agent configuration**, and choose **Manage**. You need the member role or higher.
 
-## 3. Choose whose files to change
+## 2. Choose whose files to change
 
 | Scope | What it changes | Where the files are |
 | --- | --- | --- |
@@ -19,7 +15,7 @@ In the app, open **Servers**, then **Agent configuration**, and choose **Manage*
 
 For a project, pick it under **Choose a project**. You need access to that project.
 
-## 4. Edit a file
+## 3. Edit a file
 
 | Kind | Global | Project |
 | --- | --- | --- |
@@ -35,7 +31,7 @@ A name holds lower case letters, digits and `-`, does not start with `-`, and ha
 
 If your organisation manages settings on the server, that file is shown and can only be read.
 
-## 5. Pass the checks
+## 4. Pass the checks
 
 A skill, command or agent starts with a block between `---` lines. It holds a `name` equal to the file's name and a `description` of 1 to 1024 characters.
 
@@ -50,7 +46,7 @@ List the changes in plain words.
 
 Settings must be one JSON object, without comments. A mistake is reported with its line and column. In the project's `.mcp.json`, do not write a secret. Name an environment variable instead, as in `${API_TOKEN}`.
 
-## 6. Save
+## 5. Save
 
 A global file is saved at once, and the server keeps its 20 last versions. If the file changed since you opened it, load it again.
 
@@ -58,6 +54,6 @@ A project file is read from the default branch. Saving makes one commit, as you,
 
 While an earlier change of the same file is still landing, a new one is refused.
 
-## 7. Delete a file
+## 6. Delete a file
 
 Rules, skills, commands and agents can be deleted. Other files can only be emptied.

@@ -1,0 +1,1 @@
+{"hunks":[{"header":"@@ -1,2 +1,3 @@","lines":[{"t":" ","s":"import x"},{"t":"-","s":"old"},{"t":"+","s":"new"},{"t":"+","s":"line"}]}],"binary":false}

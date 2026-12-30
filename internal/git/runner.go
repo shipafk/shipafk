@@ -306,6 +306,9 @@ type Cmd struct {
 	// the programs it starts). It is never logged.
 	Author *Signature
 	Stdin  []byte // written to git's standard input; none when nil
+	// IndexFile, when set, is the absolute path of the index git uses in place of the
+	// checkout's own, so that a command can stage files without touching what is staged.
+	IndexFile string
 }
 
 // Signature is the name and email git records in a commit.
@@ -354,6 +357,16 @@ func (r *Runner) run(ctx context.Context, c Cmd, x perCall, onLine func(string))
 	}
 	if c.Author != nil && !c.Author.usable() {
 		return Result{}, fmt.Errorf("%w: author", ErrInvalidArgument)
+	}
+	if c.IndexFile != "" {
+		if !filepath.IsAbs(c.IndexFile) || strings.ContainsRune(c.IndexFile, 0) {
+			return Result{}, fmt.Errorf("%w: index file", ErrInvalidArgument)
+		}
+		x.env = maps.Clone(x.env)
+		if x.env == nil {
+			x.env = map[string]string{}
+		}
+		x.env["GIT_INDEX_FILE"] = c.IndexFile
 	}
 	x.author, x.stdin = c.Author, c.Stdin
 	path, _, err := r.ready(ctx)

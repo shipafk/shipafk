@@ -321,6 +321,9 @@ func TestF10_A1_urlCloneEmitsProgressAndDetectsNonMainDefaultBranch(t *testing.T
 	if c.rowCount() != rows+1 {
 		t.Fatal("the project row is not inserted at clone start")
 	}
+	if got := text(p.RemoteURL); got != c.srv.url("widget") {
+		t.Errorf("remote_url = %q, want the address it was cloned from", got)
+	}
 
 	ev := c.n.final(t, jobID)
 	running := 0

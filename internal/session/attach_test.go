@@ -156,10 +156,10 @@ func TestF14_promptWithAnAttachmentIsRecordedWithoutThePath(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.s.promptWith(context.Background(), v.ID, "look", "Own phone", []string{id})
+		_, err := h.s.promptWith(context.Background(), v.ID, promptSpec{text: "look", byDevice: "Own phone", attachments: []string{id}})
 		done <- err
 	}()
-	h.until("the wait for the report", func() bool { return clk.Pending() == 2 })
+	h.until("the wait for the report", func() bool { return clk.Pending() == 3 })
 	full := "look\n" + filepath.Join(h.folder(v.ID), id+"-a.png")
 	if h.typed(v.ID) != full+"\r" {
 		t.Error("the agent did not get the text and the path")
@@ -173,9 +173,14 @@ func TestF14_promptWithAnAttachmentIsRecordedWithoutThePath(t *testing.T) {
 	if h.s.sentFor(v.ID, "something else") != nil {
 		t.Error("an unknown report is taken for the typed prompt")
 	}
-	for range submitTries {
+	for i := range submitTries {
 		clk.Advance(submitWait)
-		h.until("the next wait for the report", func() bool { return clk.Pending() == 2 })
+		// The wait for the report, that for the next Enter while there is one, and the sweeper.
+		want := 3
+		if i == submitTries-1 {
+			want = 2
+		}
+		h.until("the next wait for the report", func() bool { return clk.Pending() == want })
 	}
 	clk.Advance(confirmWait)
 	if err := <-done; err != nil {
@@ -215,7 +220,7 @@ func TestF14_aReportOfTheTypedOrTheOwnTextConfirmsThePrompt(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				seq, err := h.s.promptWith(context.Background(), v.ID, c.text, "", []string{id})
+				seq, err := h.s.promptWith(context.Background(), v.ID, promptSpec{text: c.text, byDevice: "", attachments: []string{id}})
 				done <- result{seq, err}
 			}()
 			h.until("the typed prompt", func() bool { return strings.HasSuffix(h.typed(v.ID), "\r") })
@@ -287,7 +292,7 @@ func TestF14_aPictureIsRecordedOnceWithTheOwnTextAndItsId(t *testing.T) {
 	id := h.attach(v.ID, "a.png", "bytes")
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.s.promptWith(context.Background(), v.ID, "look", "Own phone", []string{id})
+		_, err := h.s.promptWith(context.Background(), v.ID, promptSpec{text: "look", byDevice: "Own phone", attachments: []string{id}})
 		done <- err
 	}()
 	h.until("the typed prompt", func() bool { return strings.HasSuffix(h.typed(v.ID), "\r") })

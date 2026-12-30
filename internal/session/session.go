@@ -41,6 +41,11 @@ const (
 type Session struct {
 	ID, ProjectID, MemberID, Agent, Name, Workdir, Branch, BaseBranch, BaseCommit, PermissionMode, Model, TerminalID, EndReason string
 
+	Effort     string // how much the agent thinks; "" for its own default
+	ForkedFrom string // the session this one is a copy of
+	// NextSettings holds the settings that wait for the end of the turn, as JSON; "" for none.
+	NextSettings string
+
 	State                         State
 	Isolated                      bool
 	LastSeq                       int64
@@ -85,6 +90,14 @@ type Worktrees interface {
 	Unlanded(ctx context.Context, p worktree.Project, t worktree.Tree) ([]string, error)
 	Remove(ctx context.Context, p worktree.Project, t worktree.Tree, force bool) error
 	Overlaps(sessionID string) []worktree.Overlap
+
+	Base(ctx context.Context, t worktree.Tree) (string, error)
+	Snapshot(ctx context.Context, dir string) (string, error)
+	KeepSnapshot(ctx context.Context, dir string, seq int64, commit string) error
+	SnapshotOf(ctx context.Context, dir string, seq int64) (string, error)
+	CanRestore(ctx context.Context, dir, now, to string) error
+	Restore(ctx context.Context, dir, now, to string) (int, error)
+	CreateFrom(ctx context.Context, p worktree.Project, sessionID, name string, from worktree.Tree, snapshot string) (worktree.Tree, error)
 }
 
 // Approvals is what the service needs of the approval service: *approval.Service

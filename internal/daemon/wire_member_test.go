@@ -738,7 +738,8 @@ func TestF27_pendingRemovalIsFinishedAtStartOnlyWithTeamsOn(t *testing.T) {
 		pending      int
 	}{
 		{"teams on", `{"features":["teams"]}`, 0},
-		{"teams off", `{}`, 1},
+		{"teams off", `{"features":[]}`, 1},
+		{"no list", `{}`, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const removed = "01J9ZX3K8Q4V7M2N5B6C1D0E8Z"

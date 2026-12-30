@@ -24,7 +24,7 @@ var specColumns = map[string]string{
 		"cols INTEGER nn;rows INTEGER nn;pid INTEGER;state TEXT nn;exit_code INTEGER;created_at INTEGER nn;exited_at INTEGER",
 	"sessions": "id TEXT pk;project_id TEXT nn;member_id TEXT nn;agent TEXT nn;name TEXT nn;state TEXT nn;workdir TEXT nn;" +
 		"isolated INTEGER nn;branch TEXT;base_branch TEXT;base_commit TEXT;permission_mode TEXT;model TEXT;terminal_id TEXT;" +
-		"last_seq INTEGER nn;created_at INTEGER nn;updated_at INTEGER nn;ended_at INTEGER;end_reason TEXT",
+		"last_seq INTEGER nn;created_at INTEGER nn;updated_at INTEGER nn;ended_at INTEGER;end_reason TEXT;effort TEXT;forked_from TEXT;next_settings TEXT",
 	"session_events": "session_id TEXT pk;seq INTEGER pk;ts INTEGER nn;kind TEXT nn;payload TEXT nn",
 	"approvals": "id TEXT pk;session_id TEXT nn;seq INTEGER nn;tool_name TEXT nn;tool_input TEXT nn;suggestions TEXT nn;" +
 		"state TEXT nn;decision TEXT;decided_by TEXT;created_at INTEGER nn;decided_at INTEGER",

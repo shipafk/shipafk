@@ -53,10 +53,12 @@ type sfWarning struct{ Key, Problem string }
 
 func sfDefaults() project.Settings {
 	return project.Settings{
-		CheckTimeout:    900 * time.Second,
-		PushOnLand:      true,
-		EnvGlobs:        []string{".env", ".env.*"},
-		WorktreeInclude: []string{},
+		CheckTimeout: 900 * time.Second,
+		PushOnLand:   true,
+
+		ContinueAfterRestart: true,
+		EnvGlobs:             []string{".env", ".env.*"},
+		WorktreeInclude:      []string{},
 	}
 }
 
@@ -110,14 +112,16 @@ func TestF10_B_projectFileExampleLoadsWhole(t *testing.T) {
 		t.Errorf("warnings: %s", out)
 	}
 	sfCheck(t, got, project.Settings{
-		Shell:           "bash",
-		Setup:           "npm ci",
-		Check:           "npm test",
-		Landing:         "queue",
-		CheckTimeout:    900 * time.Second,
-		PushOnLand:      true,
-		EnvGlobs:        []string{".env", ".env.*"},
-		WorktreeInclude: []string{".env", ".env.local"},
+		Shell:        "bash",
+		Setup:        "npm ci",
+		Check:        "npm test",
+		Landing:      "queue",
+		CheckTimeout: 900 * time.Second,
+		PushOnLand:   true,
+
+		ContinueAfterRestart: true,
+		EnvGlobs:             []string{".env", ".env.*"},
+		WorktreeInclude:      []string{".env", ".env.local"},
 		Environments: map[string]project.Environment{
 			"local":      {EnvFile: ".env", MinRole: rpc.RoleMember},
 			"staging":    {EnvFile: ".env.staging", MinRole: rpc.RoleMember},

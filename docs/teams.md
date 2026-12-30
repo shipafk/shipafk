@@ -40,34 +40,12 @@ Each server has exactly one **Owner**. The others are **Admins**, **Members** an
 Notes:
 
 - A project change to the coding agent's configuration lands like any other change.
-- The project file can change who may run a protected action or change its env values. See [Actions](actions.md#7-protect-an-environment).
+- The project file can change who may run a protected action or change its env values. See [Actions](actions.md#6-protect-an-environment).
 - A hosted workspace has two more rights. An Admin can see the system package list. Only the Owner can change it and restart the workspace. See [Hosted workspaces](hosted.md#system-packages).
 - Server settings are in `config.json` on the server, and integrations you write yourself are folders on the server. Neither is changed from the app. Anyone with a terminal can edit them.
 - Members see other members' coding agent terminals in their projects but cannot type in them.
 
 When a role does not allow something, the app says so, for example `Your role (Viewer) cannot do this.` Other refusals you may see are `You do not have access to this.`, `You cannot do this to this session.` and `Only the member of this session can do this.`
-
-## Turn on team management
-
-Changing a role, removing a member and handing over the server need the `teams` feature, which is off by default. Inviting works without it, so turn it on before you invite anyone. Otherwise you cannot remove them.
-
-1. Add `"teams"` to the `features` list in the server's `config.json`. Add `"audit"` too if you want to read the [audit log](audit-log.md).
-
-```json
-{
-  "features": ["teams", "audit"]
-}
-```
-
-Keep the other keys and features that are already in the file.
-
-2. Restart the server.
-
-```sh
-{{cli}} install
-```
-
-It prints the same lines as a [first install](install-linux.md#install). Restarting ends open shell terminals.
 
 ## Invite someone
 
@@ -120,4 +98,4 @@ You become an Admin. If it fails, the line starts with `{{cli}}: the daemon answ
 | `This member is already the owner.` | Nothing to do. |
 | `The name typed again does not match the member's name.` | Run it again and type the member's name, not the id. |
 | `This server has no owner yet.` | [Pair the first device](pairing.md). |
-| `This feature is turned off on this server.` | [Turn on team management](#turn-on-team-management). |
+| `This feature is turned off on this server.` | The owner [turned team management off](security.md#turn-features-off). |

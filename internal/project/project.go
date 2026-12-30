@@ -19,6 +19,9 @@ import (
 
 const serverError = -32000
 
+// landingPR is the landing mode that opens pull requests.
+const landingPR = "pr"
+
 var (
 	errDenied   = &rpc.Error{Code: serverError, DataCode: "permission_denied", Message: "You do not have access to this."}
 	errNotFound = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This project does not exist."}
@@ -200,6 +203,12 @@ func (s *Service) update(ctx context.Context, req *rpc.Request) (any, error) {
 		p.Landing, p.ProjectID)
 	if err != nil {
 		return nil, err
+	}
+	if p.Landing == landingPR {
+		// The repository may have come to GitHub, or moved there, since the project was added.
+		if err := s.recordOrigin(ctx, p.ProjectID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
 	}
 	if err := s.changed(ctx, res, p.ProjectID); err != nil {
 		return nil, err

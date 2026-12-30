@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
@@ -63,6 +64,9 @@ type Hosted struct {
 type RunningSource interface {
 	Running(ctx context.Context) (Running, bool)
 }
+
+// RelayLink says since when the relay can reach this server; false while it cannot.
+type RelayLink interface{ RelayUp() (time.Time, bool) }
 
 // RelaySource is the relay traffic the relay last reported; false when it is not known.
 type RelaySource interface{ RelayUse() (RelayUse, bool) }
@@ -146,6 +150,7 @@ type Report struct {
 	Server   string `json:"server"`
 	Name     string `json:"name"`
 	Relay    string `json:"relay,omitempty"`
+	Link     string `json:"link,omitempty"` // what LinkWords says of the relay; empty when it is not known
 	Agent    string `json:"agent,omitempty"`
 	Sessions string `json:"sessions,omitempty"`
 	Paired   int    `json:"paired"`
@@ -155,9 +160,43 @@ type Report struct {
 // Render prints r as the SPEC 6.6 block.
 func Render(w io.Writer, r Report) {
 	fmt.Fprintf(w, "%s %s (%s/%s)   server %s…   name %s\n", brand.Name, r.Version, r.OS, r.Arch, r.Server, r.Name)
-	fmt.Fprintf(w, "%-8s %s\n", "link", orNone(r.Relay, "relay "))
+	link := orNone(r.Relay, "relay ")
+	if r.Relay != "" && r.Link != "" {
+		link += "  " + r.Link
+	}
+	fmt.Fprintf(w, "%-8s %s\n", "link", link)
 	fmt.Fprintf(w, "%-8s %s\n", "agent", orNone(r.Agent, ""))
 	fmt.Fprintf(w, "%-8s %-28s devices %d paired, %d online\n", "sessions", orNone(r.Sessions, ""), r.Paired, r.Online)
+}
+
+// NotConnected is the link while the relay cannot reach this server.
+const NotConnected = "not connected"
+
+// LinkWords says how long the relay can reach this server, at the time now.
+func LinkWords(l RelayLink, now time.Time) string {
+	since, ok := l.RelayUp()
+	if !ok {
+		return NotConnected
+	}
+	d := now.Sub(since).Truncate(time.Minute)
+	if d < time.Minute {
+		return "connected"
+	}
+	return "connected " + strings.TrimSuffix(d.String(), "0s")
+}
+
+// SessionWords counts the sessions that run, by what they wait for. It is empty without one.
+func SessionWords(byState map[string]int) string {
+	var words []string
+	for _, s := range []struct{ state, words string }{
+		{"working", "working"}, {"starting", "starting"}, {"awaiting_approval", "awaiting approval"},
+		{"awaiting_input", "awaiting input"}, {"parked", "parked"},
+	} {
+		if n := byState[s.state]; n > 0 {
+			words = append(words, fmt.Sprintf("%d %s", n, s.words))
+		}
+	}
+	return strings.Join(words, ", ")
 }
 
 func orNone(s, prefix string) string {

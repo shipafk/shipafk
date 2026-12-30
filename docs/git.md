@@ -2,10 +2,6 @@
 
 You can see and change a project's repository from the app, in the main checkout or in a session's worktree.
 
-## Turn the feature on
-
-Add `"git"` to the `features` list in the server's `config.json`, then restart the server.
-
 Viewers can read the status, diffs, log and branches. Changing anything needs the Member role.
 
 ## Commit

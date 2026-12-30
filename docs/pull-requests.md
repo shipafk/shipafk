@@ -2,10 +2,6 @@
 
 In a project set to **Pull request**, landing a session pushes its branch and opens a pull request on GitHub.
 
-## Turn the feature on
-
-Add `"agent:claude-code"`, `"sessions"`, `"git"`, `"landing"`, `"github"` and `"connect"` to the `features` list in the server's `config.json`, then restart the server.
-
 ## Before you start
 
 - The repository is on github.com. Forks are not supported.
@@ -29,8 +25,9 @@ The landing then shows [Pull request open](landing.md#every-state), and does not
 
 1. Open the project's **Git**, then **Pull requests**.
 2. Open a pull request to see its checks, reviews and comments.
-3. Choose **Approve**, **Comment** or **Request changes**. Everything but approve needs some text.
-4. Choose a merge method that the repository allows: merge, squash or rebase. Then choose **Merge**, and confirm `Merge this pull request?`.
+3. Open **Files changed** to read the diff of every file and the conversations about their lines. Choose a line to comment on it, answer a conversation, or resolve it.
+4. Choose **Review**, then **Approve**, **Request changes** or **Comment only**. Your comments go out as one review. Everything but approve needs some text.
+5. Choose a merge method that the repository allows: merge, squash or rebase. Then choose **Merge**, and confirm `Merge this pull request?`.
 
 Members and above can review and merge; viewers can read. You can also merge on GitHub.
 
@@ -69,6 +66,7 @@ The rebased branch is then pushed with `--force-with-lease`, which refuses if so
 | `Only branches made by a session can be updated here.` | Update the branch yourself. |
 | `Someone pushed to this branch.` | Look at those commits first. |
 | `Another landing of this project is in progress.` | Wait for it. |
+| `Load the files of this pull request again before you comment on lines.` | New commits arrived. Reload, and check your comments. |
 | `This run is still in progress.` | Wait, then re-run. |
 | `GitHub no longer has the logs of this run.` | Re-run it. |
 

@@ -285,6 +285,9 @@ func TestF13_pendingApprovalsAreDeferred(t *testing.T) {
 	if state != "deferred" {
 		t.Errorf("approval state = %s", state)
 	}
+	if list := h.events(v.ID, "approval_resolved"); len(list) != 1 {
+		t.Errorf("%d approval_resolved events, want one: a device would offer the request forever", len(list))
+	}
 	// The agent does not ask again, so nothing would ever move the session out of awaiting_approval.
 	if got := h.get(v.ID).State; got != StateAwaitingInput {
 		t.Errorf("state = %s, want awaiting_input", got)

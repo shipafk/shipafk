@@ -40,7 +40,8 @@ var (
 const sessionColumns = `id, project_id, member_id, agent, name, state, workdir, isolated,
 	COALESCE(branch, ''), COALESCE(base_branch, ''), COALESCE(base_commit, ''),
 	COALESCE(permission_mode, ''), COALESCE(model, ''), COALESCE(terminal_id, ''),
-	last_seq, created_at, updated_at, ended_at, COALESCE(end_reason, '')`
+	last_seq, created_at, updated_at, ended_at, COALESCE(end_reason, ''),
+	COALESCE(effort, ''), COALESCE(forked_from, ''), COALESCE(next_settings, '')`
 
 // EventRecord is one event of a session: the params of session.event and an item of
 // session.events. Seq is 0 for an event that is sent and never stored.
@@ -97,7 +98,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var ended sql.NullInt64
 	err := row.Scan(&v.ID, &v.ProjectID, &v.MemberID, &v.Agent, &v.Name, &v.State, &v.Workdir, &v.Isolated,
 		&v.Branch, &v.BaseBranch, &v.BaseCommit, &v.PermissionMode, &v.Model, &v.TerminalID,
-		&v.LastSeq, &created, &updated, &ended, &v.EndReason)
+		&v.LastSeq, &created, &updated, &ended, &v.EndReason, &v.Effort, &v.ForkedFrom, &v.NextSettings)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, errNoSession
 	}
@@ -198,11 +199,11 @@ func (s *Service) insertRow(ctx context.Context, v Session) (Session, error) {
 	}
 	now := s.cfg.Clock.Now().UnixMilli()
 	stored, err := scanSession(tx.QueryRowContext(ctx, `INSERT INTO sessions (id, project_id, member_id, agent, name, state,
-			workdir, isolated, branch, base_branch, base_commit, permission_mode, model, terminal_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)
+			workdir, isolated, branch, base_branch, base_commit, permission_mode, model, terminal_id, effort, forked_from, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?)
 		RETURNING `+sessionColumns,
 		v.ID, v.ProjectID, v.MemberID, v.Agent, name, string(v.State), v.Workdir, v.Isolated,
-		v.Branch, v.BaseBranch, v.BaseCommit, v.PermissionMode, v.Model, v.TerminalID, now, now))
+		v.Branch, v.BaseBranch, v.BaseCommit, v.PermissionMode, v.Model, v.TerminalID, v.Effort, v.ForkedFrom, now, now))
 	if err != nil {
 		return Session{}, err
 	}
@@ -303,10 +304,14 @@ func (s *Service) appendLocked(ctx context.Context, id string, ev agent.Event) (
 		return Session{}, agent.Event{}, err
 	}
 	// The blob is on disk before the row that needs it.
-	payload, err := s.cutPayload(id, v.LastSeq, ev)
+	payload, err := s.cutDiffOf(id, v.LastSeq, ev)
 	if err != nil {
 		return Session{}, agent.Event{}, err
 	}
+	if payload, err = s.cutPayload(id, v.LastSeq, agent.Event{Kind: ev.Kind, Payload: payload}); err != nil {
+		return Session{}, agent.Event{}, err
+	}
+	payload = fitFrame(payload)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO session_events (session_id, seq, ts, kind, payload) VALUES (?, ?, ?, ?, ?)`,
 		id, v.LastSeq, now, ev.Kind, string(payload)); err != nil {
 		return Session{}, agent.Event{}, fmt.Errorf("session: insert an event: %w", err)

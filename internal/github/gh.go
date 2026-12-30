@@ -273,7 +273,7 @@ func (s *Service) gh(ctx context.Context, env map[string]string, dir string, std
 		return nil, err
 	}
 	if exit != 0 {
-		return nil, s.failure(ctx, env, dir, exit, stderr)
+		return nil, s.failure(ctx, env, dir, exit, stderr, out)
 	}
 	return out, nil
 }
@@ -368,8 +368,9 @@ var (
 	noNetwork   = regexp.MustCompile(`(?i)error connecting to|dial tcp|no such host|connection refused|connection reset|network is unreachable|i/o timeout|TLS handshake|tls: |proxyconnect|unexpected EOF|Client\.Timeout`)
 )
 
-// failure names what went wrong from gh's standard error and exit code.
-func (s *Service) failure(ctx context.Context, env map[string]string, dir string, exit int, stderr string) error {
+// failure names what went wrong from gh's standard error and exit code, and from answer,
+// GitHub's own, which has the reasons of a refusal.
+func (s *Service) failure(ctx context.Context, env map[string]string, dir string, exit int, stderr string, answer []byte) error {
 	msg := clean(stderr)
 	status := ""
 	if m := httpStatus.FindStringSubmatch(msg); m != nil {
@@ -383,6 +384,9 @@ func (s *Service) failure(ctx context.Context, env map[string]string, dir string
 	case status == "404", status == "" && unresolved.MatchString(msg):
 		return errNotFound
 	case status == "403", status == "422":
+		if why := reasons(answer); why != "" {
+			msg = why
+		}
 		return refused(msg)
 	case strings.HasPrefix(status, "5"), status == "" && noNetwork.MatchString(msg):
 		return errUnreachable
@@ -393,7 +397,40 @@ func (s *Service) failure(ctx context.Context, env map[string]string, dir string
 // clean makes gh's words safe to show: valid UTF-8 without anything shaped like a token.
 func clean(s string) string {
 	s = tokenShaped.ReplaceAllString(strings.ToValidUTF8(s, ""), "[redacted]")
-	return strings.TrimPrefix(strings.TrimSpace(s), "gh: ")
+	s = strings.TrimPrefix(strings.TrimSpace(s), "gh: ")
+	if m := wrapped.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	return s
+}
+
+// wrapped is a refusal inside gh's own words about the call that it made.
+var wrapped = regexp.MustCompile(`^(?:failed to [a-z ]+: )?GraphQL: (.+) \([A-Za-z]+\)$`)
+
+// reasons joins the errors of an answer of GitHub's API. Its message alone is often only the
+// name of the status.
+func reasons(answer []byte) string {
+	var a struct {
+		Errors []json.RawMessage `json:"errors"`
+	}
+	if json.Unmarshal(answer, &a) != nil {
+		return ""
+	}
+	var why []string
+	for _, raw := range a.Errors {
+		var words string
+		if json.Unmarshal(raw, &words) != nil {
+			var e struct {
+				Message string `json:"message"`
+			}
+			_ = json.Unmarshal(raw, &e)
+			words = e.Message
+		}
+		if words = clean(words); words != "" && !slices.Contains(why, words) {
+			why = append(why, strings.TrimSuffix(words, ".")+".")
+		}
+	}
+	return strings.Join(why, " ")
 }
 
 // refused passes GitHub's own words on, cut after they were cleaned.

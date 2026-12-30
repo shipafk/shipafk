@@ -600,8 +600,8 @@ func TestF02_B_migrationBackupOnStart(t *testing.T) {
 	l := coreLayout(t.TempDir())
 
 	first := startCore(t, l)
-	if got := coreSchemaVersion(t, first.db); got != "1" {
-		t.Errorf("schema_version after the first start = %q, want 1 (migrations applied at start)", got)
+	if got := coreSchemaVersion(t, first.db); got != "2" {
+		t.Errorf("schema_version after the first start = %q, want 2 (migrations applied at start)", got)
 	}
 	if err := first.stop(); err != nil {
 		t.Fatal(err)
@@ -610,8 +610,8 @@ func TestF02_B_migrationBackupOnStart(t *testing.T) {
 		t.Errorf("backups after creating a new database: %v, want none", b)
 	}
 	second := startCore(t, l)
-	if got := coreSchemaVersion(t, second.db); got != "1" {
-		t.Errorf("schema_version after the restart = %q, want 1", got)
+	if got := coreSchemaVersion(t, second.db); got != "2" {
+		t.Errorf("schema_version after the restart = %q, want 2", got)
 	}
 	if err := second.stop(); err != nil {
 		t.Fatal(err)
@@ -745,8 +745,8 @@ func TestF02_B_wiredDaemonHelloReturnsServerTimeAndVersion(t *testing.T) {
 }
 
 // hello.capabilities is the switches config.json turns on: sorted, without duplicates or
-// unknown names, and [] (never null) when none is on. A hosted server without a list has
-// all of them on.
+// unknown names, and [] (never null) when none is on. Without a list all of them are on, on
+// a hosted server and on one of the member's own.
 func TestF05_B_wiredHelloListsTheSwitchesThatAreOn(t *testing.T) {
 	var known []string
 	for _, k := range feature.Known() {
@@ -759,12 +759,13 @@ func TestF05_B_wiredHelloListsTheSwitchesThatAreOn(t *testing.T) {
 	for _, c := range []struct {
 		name, config, want string
 	}{
-		{"no config file", "", `[]`},
-		{"no features key", `{}`, `[]`},
+		{"no config file", "", string(every)},
+		{"no features key", `{}`, string(every)},
+		{"an empty list", `{"features":[]}`, `[]`},
 		{"only an unknown name", `{"features":["no-such-switch"]}`, `[]`},
 		{"some on", `{"features":["sessions","git","no-such-switch","git"]}`, `["git","sessions"]`},
 		{"hosted without a list", `{"hosted":true}`, string(every)},
-		{"hosted with an empty list", `{"hosted":true,"features":[]}`, string(every)},
+		{"hosted with an empty list", `{"hosted":true,"features":[]}`, `[]`},
 		{"hosted with a list", `{"hosted":true,"features":["git"]}`, `["git"]`},
 	} {
 		t.Run(c.name, func(t *testing.T) {

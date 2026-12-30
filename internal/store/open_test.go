@@ -154,8 +154,8 @@ func TestF05_B_freshCreateAndReopenWalMode0600(t *testing.T) {
 	if got := journalMode(t, db); got != "wal" {
 		t.Errorf("journal_mode = %q, want wal", got)
 	}
-	if got := schemaVersion(t, db); got != "1" {
-		t.Errorf("schema_version of a new database = %q, want 1 (one migration holds all of 5.1)", got)
+	if got := schemaVersion(t, db); got != "2" {
+		t.Errorf("schema_version of a new database = %q, want 2", got)
 	}
 
 	mustPut(t, db, "members", with(tmpl("members", 1), "role", "owner"))
@@ -167,8 +167,8 @@ func TestF05_B_freshCreateAndReopenWalMode0600(t *testing.T) {
 	if got := journalMode(t, db); got != "wal" {
 		t.Errorf("journal_mode after reopen = %q, want wal", got)
 	}
-	if got := schemaVersion(t, db); got != "1" {
-		t.Errorf("schema_version after reopen = %q, want 1", got)
+	if got := schemaVersion(t, db); got != "2" {
+		t.Errorf("schema_version after reopen = %q, want 2", got)
 	}
 	if n := count(t, db, `SELECT count(*) FROM members WHERE id = 'members-1'`); n != 1 {
 		t.Errorf("row written before the reopen is gone")

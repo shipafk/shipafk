@@ -266,28 +266,11 @@ func (s *Service) dropBranch(ctx context.Context, repo, branch, commit string) {
 
 // Changed returns the files changed since the merge base, uncommitted ones included.
 func (s *Service) Changed(ctx context.Context, t Tree) ([]string, error) {
-	base := t.BaseCommit
-	if name := strings.TrimPrefix(t.BaseBranch, "refs/heads/"); name != "" {
-		for _, ref := range []string{"refs/heads/" + name, "refs/remotes/" + name} {
-			commit, ok, err := s.commitOf(ctx, t.Dir, ref)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				base = commit
-				break
-			}
-		}
-	}
-	res, err := s.cfg.Git.Run(ctx, git.Cmd{Dir: t.Dir, Sub: "merge-base", Args: []string{"HEAD", base}, ReadOnly: true})
-	if ge := (*git.Error)(nil); errors.As(err, &ge) {
-		base = t.BaseCommit // no common history with the base branch any more
-	} else if err != nil {
+	base, err := s.Base(ctx, t)
+	if err != nil {
 		return nil, err
-	} else {
-		base = strings.TrimSpace(string(res.Stdout))
 	}
-	res, err = s.cfg.Git.Run(ctx, git.Cmd{Dir: t.Dir, Sub: "diff", ReadOnly: true,
+	res, err := s.cfg.Git.Run(ctx, git.Cmd{Dir: t.Dir, Sub: "diff", ReadOnly: true,
 		Args: []string{"--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules=none", base, "HEAD", "--"}})
 	if err != nil {
 		return nil, err
@@ -300,6 +283,33 @@ func (s *Service) Changed(ctx context.Context, t Tree) ([]string, error) {
 	files = append(files, uncommitted...)
 	slices.Sort(files)
 	return slices.Compact(files), nil
+}
+
+// Base returns the commit where the work of a tree began: the merge base of its branch and
+// its base branch, or the commit it was made from when they have none.
+func (s *Service) Base(ctx context.Context, t Tree) (string, error) {
+	base := t.BaseCommit
+	if name := strings.TrimPrefix(t.BaseBranch, "refs/heads/"); name != "" {
+		for _, ref := range []string{"refs/heads/" + name, "refs/remotes/" + name} {
+			commit, ok, err := s.commitOf(ctx, t.Dir, ref)
+			if err != nil {
+				return "", err
+			}
+			if ok {
+				base = commit
+				break
+			}
+		}
+	}
+	res, err := s.cfg.Git.Run(ctx, git.Cmd{Dir: t.Dir, Sub: "merge-base", Args: []string{"HEAD", base}, ReadOnly: true})
+	if ge := (*git.Error)(nil); errors.As(err, &ge) {
+		base = t.BaseCommit // no common history with the base branch any more
+	} else if err != nil {
+		return "", err
+	} else {
+		base = strings.TrimSpace(string(res.Stdout))
+	}
+	return base, nil
 }
 
 // uncommitted returns the files of dir that differ from HEAD, untracked ones included. The

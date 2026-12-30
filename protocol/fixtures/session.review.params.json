@@ -1,0 +1,1 @@
+{"session_id":"550e8400-e29b-41d4-a716-446655440000","summary":"Two small things.","comments":[{"path":"src/limits.ts","side":"new","line":12,"end_line":14,"excerpt":"const rate = 100","text":"Use a constant."},{"path":"src/api.ts","side":"old","line":3,"end_line":3,"excerpt":"limit()","text":"Why was this removed?"}]}

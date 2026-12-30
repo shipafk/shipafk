@@ -313,18 +313,17 @@ func m24Start(t *testing.T, features ...feature.Key) *m24Rig {
 	} {
 		t.Setenv(k, v)
 	}
-	if len(features) > 0 {
-		l := platform.Paths(runtime.GOOS, func(string) string { return "" }, home)
-		cfg, err := json.Marshal(map[string]any{"features": features})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.MkdirAll(filepath.Dir(l.Config), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(l.Config, cfg, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	// Always a list, also an empty one: without it every feature is on.
+	l := platform.Paths(runtime.GOOS, func(string) string { return "" }, home)
+	cfg, err := json.Marshal(map[string]any{"features": append([]feature.Key{}, features...)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(l.Config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(l.Config, cfg, 0o600); err != nil {
+		t.Fatal(err)
 	}
 	r := harness.Start(m24TB{t, home}, harness.Options{Modules: []daemon.Module{
 		agentModule(t, daemon.OrderTerminal), agentModule(t, daemon.OrderIntegration), agentModule(t, daemon.OrderCtl),

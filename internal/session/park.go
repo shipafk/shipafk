@@ -131,8 +131,7 @@ func (s *Service) markParked(ctx context.Context, v Session) (parked bool, err e
 		errs = append(errs, fmt.Errorf("session: remember the state: %w", err))
 	}
 	// The agent does not ask again after the resume: the turn that waited for the answer is over.
-	if _, err := s.cfg.DB.ExecContext(ctx, `UPDATE approvals SET state = 'deferred', decided_at = ?
-		WHERE session_id = ? AND state = 'pending'`, s.cfg.Clock.Now().UnixMilli(), v.ID); err != nil {
+	if err := s.deferApprovals(ctx, v); err != nil {
 		errs = append(errs, fmt.Errorf("session: defer the approvals: %w", err))
 	}
 	failed, noted, err := s.parkRecorded(ctx, v)
@@ -147,6 +146,39 @@ func (s *Service) markParked(ctx context.Context, v Session) (parked bool, err e
 		return false, errors.Join(append(errs, err)...)
 	}
 	return true, errors.Join(errs...)
+}
+
+// deferApprovals closes the requests that a daemon which was killed left open, with their
+// cards: a device would offer them forever otherwise.
+func (s *Service) deferApprovals(ctx context.Context, v Session) error {
+	rows, err := s.cfg.DB.QueryContext(ctx, `SELECT id FROM approvals WHERE session_id = ? AND state = 'pending' ORDER BY created_at, id`, v.ID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var errs []error
+	for _, id := range ids {
+		payload, err := json.Marshal(map[string]any{"approval_id": id, "state": approvalDeferred, "by_device": nil})
+		if err == nil {
+			_, err = s.Append(ctx, v.ID, agent.Event{Kind: "approval_resolved", Payload: payload})
+		}
+		errs = append(errs, err)
+		_, err = s.cfg.DB.ExecContext(ctx, `UPDATE approvals SET state = 'deferred', decided_at = ?
+			WHERE id = ? AND state = 'pending'`, s.cfg.Clock.Now().UnixMilli(), id)
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }
 
 // parkRecorded says which events of this parking the end of the log already holds, after a
@@ -225,28 +257,35 @@ func (s *Service) resumeAll() {
 // resumeParked resumes one session and waits until its agent has started, so that only
 // resumeAtOnce agents start at a time. A session that cannot resume becomes failed.
 func (s *Service) resumeParked(id string) error {
-	r, err := s.reopen(id)
-	if r != nil {
-		s.awaitStart(r)
-		close(r.ready)
+	r, was, err := s.reopen(id)
+	if r == nil {
+		return err
+	}
+	ok := s.settled(r)
+	close(r.ready)
+	switch {
+	case ok && (was == StateWorking || was == StateAwaitingApproval):
+		s.spawn(func() { s.carryOn(r) })
+	case !ok && r.ctx.Err() == nil:
+		s.fail(r, unsettledReason)
 	}
 	return err
 }
 
 // reopen starts the agent of a parked session again and moves the session back to where it
-// was. It returns the new run, whose ready channel the caller closes, or nil when nothing
-// was started. A session that someone else has taken over meanwhile is left as it is.
-func (s *Service) reopen(id string) (*run, error) {
+// was. It returns the new run, whose ready channel the caller closes, and the state the
+// session had before it was parked, or nil when nothing was started. A session that someone else has taken over meanwhile is left as it is.
+func (s *Service) reopen(id string) (opened *run, was State, err error) {
 	ctx := context.WithoutCancel(s.ctx)
 	unlock := s.lockLife(id)
 	defer unlock()
 	v, err := s.Get(ctx, id)
 	if err != nil || v.State != StateParked || s.currentRun(id) != nil {
-		return nil, err
+		return nil, was, err
 	}
-	was, err := s.stateBefore(ctx, id)
+	was, err = s.stateBefore(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, was, err
 	}
 	fail := func(reason string) {
 		s.finish(id, StateFailed, reason, reason, nil)
@@ -257,23 +296,23 @@ func (s *Service) reopen(id string) (*run, error) {
 		// Archived while the session was not running to be ended.
 		s.finish(id, StateEnded, "", "ended", nil)
 		s.forgetParked(ctx, id)
-		return nil, nil
+		return nil, was, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, was, err
 	}
 	if was == StateStarting && v.TerminalID == "" {
 		fail(noTerminalReason)
-		return nil, nil
+		return nil, was, nil
 	}
 	if info, err := os.Stat(v.Workdir); v.Workdir == "" || err != nil || !info.IsDir() {
 		fail(errFolderGone.Message)
-		return nil, nil
+		return nil, was, nil
 	}
 	adapter, ok := s.cfg.Agents(v.Agent)
 	if !ok {
 		fail(errNoAgent.Message)
-		return nil, nil
+		return nil, was, nil
 	}
 	r := s.newRun(v, adapter)
 	s.addRun(r)
@@ -286,21 +325,21 @@ func (s *Service) reopen(id string) (*run, error) {
 		if s.ctx.Err() != nil {
 			// The daemon is stopping: the session stays parked for the next start.
 			abandon()
-			return nil, nil
+			return nil, was, nil
 		}
 		reason := s.reason(id, err)
 		abandon()
 		fail(reason)
-		return nil, nil
+		return nil, was, nil
 	}
 	// Whatever the agent was doing was cut off, a question it had asked included.
 	if err := s.SetState(ctx, id, StateAwaitingInput, ""); err != nil {
 		abandon()
-		return nil, err
+		return nil, was, err
 	}
 	close(r.done)
 	s.forgetParked(ctx, id)
-	return r, s.note(ctx, id, "resumed", parkReason)
+	return r, was, s.note(ctx, id, "resumed", parkReason)
 }
 
 // stateBefore is the state a parked session had, awaiting_input when none was kept.

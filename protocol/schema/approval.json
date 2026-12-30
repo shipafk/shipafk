@@ -11,6 +11,7 @@
           "approval_id": {"$ref": "common.json#/$defs/ulid"},
           "decision": {"enum": ["allow", "allow_always", "deny", "defer_to_terminal"]},
           "input": {"type": "object", "additionalProperties": {}},
+          "permission_mode": {"enum": ["default", "acceptEdits"], "description": "For a plan: the mode the agent goes on in."},
           "suggestion": {"type": "integer"},
           "message": {"type": "string"},
           "stop": {"type": "boolean"}
@@ -23,7 +24,8 @@
             "properties": {
               "approval_id": {"$ref": "common.json#/$defs/ulid"},
               "decision": {"const": "allow"},
-              "input": {"type": "object", "additionalProperties": {}}
+              "input": {"type": "object", "additionalProperties": {}},
+              "permission_mode": {"enum": ["default", "acceptEdits"]}
             },
             "required": ["approval_id", "decision"],
             "additionalProperties": false

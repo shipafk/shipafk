@@ -160,7 +160,7 @@ func (c *cloner) clone(ctx context.Context, memberID, url, source string, env ma
 	made, err := os.Lstat(dir)
 	projectID := ""
 	if err == nil {
-		projectID, err = s.insert(ctx, slug, repoName(url), dir, remote.Branch, false)
+		projectID, err = s.insert(ctx, slug, repoName(url), dir, remote.Branch, remoteAddress(url), false)
 	}
 	s.create.Unlock()
 	if err != nil {

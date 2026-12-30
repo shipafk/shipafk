@@ -2,21 +2,17 @@
 
 A preview shows a web server that runs on your {{name}} server in the app, without opening that server to the internet.
 
-## 1. Turn the feature on
-
-Add `"preview"` to the `features` list in the server's `config.json`, then restart the server.
-
-## 2. Start the dev server
+## 1. Start the dev server
 
 Start it as a [service or task](actions.md), or from a terminal or session of the project. Use a port from 1024 up.
 
-## 3. Open the preview
+## 2. Open the preview
 
 In the app, open **Previews** and choose the port. Anyone with the viewer role or higher can do this. The page is shown at `http://127.0.0.1:<port>`. The port on your device can differ from the one on the server if that one is taken. On macOS, **Open in browser** opens it in your browser, and the link works until you quit the app.
 
 The connection goes through your encrypted link to the server, and carries the bytes of each connection as they are.
 
-## 4. Set the host setting of your framework
+## 3. Set the host setting of your framework
 
 Your dev server sees requests for `127.0.0.1`. Some frameworks need to be told to accept that.
 
@@ -55,7 +51,7 @@ With `DEBUG = True` and an empty [ALLOWED_HOSTS](https://docs.djangoproject.com/
 ALLOWED_HOSTS = ["127.0.0.1"]
 ```
 
-## 5. If a port is not listed
+## 4. If a port is not listed
 
 A port is listed only when a process of the project holds it on `127.0.0.1`, `::1` or all addresses, and no process from outside the project is seen listening on the same port there. This also applies to ports declared in the project file. These are not listed:
 

@@ -100,6 +100,62 @@ type runTrees struct {
 	warning               string
 	block                 chan struct{} // when set, Prepare waits for it or for its context
 	preparing             chan struct{} // gets one value when Prepare blocks
+
+	snapshots  int
+	kept       map[int64]string // by the number of an event
+	restored   []string         // "from to"
+	refuse     error            // of CanRestore
+	restoreErr error
+	copies     []string // the snapshots that copies were made from
+}
+
+func (w *runTrees) Base(context.Context, worktree.Tree) (string, error) { return "base", nil }
+
+func (w *runTrees) Snapshot(context.Context, string) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.snapshots++
+	return "snap-" + strconv.Itoa(w.snapshots), nil
+}
+
+func (w *runTrees) KeepSnapshot(_ context.Context, _ string, seq int64, commit string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.kept == nil {
+		w.kept = map[int64]string{}
+	}
+	w.kept[seq] = commit
+	return nil
+}
+
+func (w *runTrees) SnapshotOf(_ context.Context, _ string, seq int64) (string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if c, ok := w.kept[seq]; ok {
+		return c, nil
+	}
+	return "", precondition("not kept")
+}
+
+func (w *runTrees) CanRestore(context.Context, string, string, string) error { return w.refuse }
+
+func (w *runTrees) Restore(_ context.Context, _, now, to string) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.restoreErr != nil {
+		return 0, w.restoreErr
+	}
+	w.restored = append(w.restored, now+" "+to)
+	return 2, nil
+}
+
+func (w *runTrees) CreateFrom(ctx context.Context, p worktree.Project, id, name string, from worktree.Tree, snapshot string) (worktree.Tree, error) {
+	w.mu.Lock()
+	w.copies = append(w.copies, snapshot)
+	w.mu.Unlock()
+	t, err := w.Create(ctx, p, id, name, "")
+	t.BaseBranch, t.BaseCommit = from.BaseBranch, from.BaseCommit
+	return t, err
 }
 
 func (w *runTrees) Create(_ context.Context, p worktree.Project, _, _, base string) (worktree.Tree, error) {
@@ -154,6 +210,9 @@ func (w *runTrees) Overlaps(string) []worktree.Overlap { return nil }
 // runAdapter is the stub agent's adapter. The methods it does not need are nil.
 type runAdapter struct {
 	agent.AgentAdapter
+	rewinds   []string // "prompt|skip" of each dialog that was asked for
+	rewindErr error
+	asks      bool // the first screen asks a question
 	detectErr error
 	noCommand bool
 	settings  string // when set, where the adapter wants its file
@@ -178,7 +237,13 @@ func (a *runAdapter) command(flag string, spec agent.SessionSpec) agent.Command 
 	if a.noCommand {
 		return agent.Command{}
 	}
-	return agent.Command{Argv: []string{"stub-agent", flag, spec.SessionID}, Env: spec.Env, Dir: spec.Dir}
+	argv := []string{"stub-agent", flag, spec.SessionID}
+	for _, v := range []string{spec.PermissionMode, spec.Model, spec.Effort} {
+		if v != "" {
+			argv = append(argv, v)
+		}
+	}
+	return agent.Command{Argv: argv, Env: spec.Env, Dir: spec.Dir}
 }
 
 func (a *runAdapter) LaunchCommand(spec agent.SessionSpec) agent.Command {
@@ -187,6 +252,43 @@ func (a *runAdapter) LaunchCommand(spec agent.SessionSpec) agent.Command {
 
 func (a *runAdapter) ResumeCommand(spec agent.SessionSpec) agent.Command {
 	return a.command("--resume", spec)
+}
+
+func (a *runAdapter) ForkCommand(from string, spec agent.SessionSpec) agent.Command {
+	c := a.command("--fork", spec)
+	if len(c.Argv) > 0 {
+		c.Argv = append(c.Argv, from)
+	}
+	return c
+}
+
+// StartQuestion is what the test says the first screen asks.
+func (a *runAdapter) StartQuestion([]string, string) *agent.StartQuestion {
+	if !a.asks {
+		return nil
+	}
+	return &agent.StartQuestion{Tool: "Trust", Input: json.RawMessage(`{"question":"Trust?"}`), Accept: runDialog{line: "<yes>"}}
+}
+
+// RewindDialog types one line that says what it was asked for, or fails.
+func (a *runAdapter) RewindDialog(prompt string, skip int) agent.Dialog {
+	a.rewinds = append(a.rewinds, prompt+"|"+strconv.Itoa(skip))
+	return runDialog{"<rewind " + prompt + ">", a.rewindErr}
+}
+
+type runDialog struct {
+	line string
+	err  error
+}
+
+func (d runDialog) Open() []byte  { return []byte("<open>") }
+func (d runDialog) Leave() []byte { return []byte("<leave>") }
+func (d runDialog) Next([]string) ([]byte, bool, bool, error) {
+	return []byte(d.line), false, true, d.err
+}
+
+func (a *runAdapter) Commands(dir string, env agent.Env) []agent.SlashCommand {
+	return []agent.SlashCommand{{Name: "deploy", Description: dir, Source: agent.CommandOfProject}, {Name: "compact", Source: agent.CommandOfAgent}}
 }
 
 func (a *runAdapter) PromptBytes(text string) []byte { return []byte(text + "\r") }
@@ -470,6 +572,7 @@ func TestF13_2_threeSessionsAreSeparate(t *testing.T) {
 func TestF13_4_crashKeepsTheWorktreeAndResumeWorks(t *testing.T) {
 	h := newRunHarness(t)
 	v := h.idle("crash")
+	h.hook(v.ID, promptEvent("hello"))
 	proc, first := h.process(v.ID)
 	proc.Exit(9)
 	got := h.waitState(v.ID, StateFailed)
@@ -766,7 +869,7 @@ func TestF13_firstPromptWaitsTenSecondsWithoutAStartSignal(t *testing.T) {
 	// Nobody reports the prompt, so Enter is pressed again a few times.
 	typed := "a task\r"
 	for range submitTries {
-		h.until("the wait for the report", func() bool { return clk.Pending() == 1 })
+		h.until("the wait for the report", func() bool { return clk.Pending() == 2 })
 		clk.Advance(submitWait)
 		typed += "\r"
 		h.until("another Enter", func() bool { return string(proc.Input()) == typed })
@@ -809,7 +912,7 @@ func TestF14_promptIsAppendedWhenNoHookReportsIt(t *testing.T) {
 		seq, err := h.s.Prompt(context.Background(), v.ID, "do it", "Asha's phone")
 		done <- result{seq, err}
 	}()
-	h.until("the wait for the report", func() bool { return clk.Pending() == 1 })
+	h.until("the wait for the report", func() bool { return clk.Pending() == 2 })
 	if text, device, ok := h.s.sentPrompt(v.ID, "do  it"); !ok || text != "do it" || device != "Asha's phone" {
 		t.Error("the typed prompt is not remembered")
 	}
@@ -818,7 +921,13 @@ func TestF14_promptIsAppendedWhenNoHookReportsIt(t *testing.T) {
 	if got.err != nil {
 		t.Fatal(got.err)
 	}
+	if st := h.get(v.ID).State; st != StateAwaitingInput {
+		t.Errorf("a session whose prompt nobody confirmed is %s", st)
+	}
 	list := h.events(v.ID, "user_prompt")
+	if len(list) == 1 && !strings.Contains(string(list[0].Payload), `"unconfirmed":true`) {
+		t.Errorf("the prompt does not say that it is not confirmed: %s", list[0].Payload)
+	}
 	if len(list) != 1 || list[0].Seq != got.seq || !strings.Contains(string(list[0].Payload), "Asha's phone") {
 		t.Fatal("want one appended event with the device")
 	}
@@ -842,7 +951,7 @@ func TestF14_aPromptNoHookReportsIsMasked(t *testing.T) {
 		_, err := h.s.Prompt(context.Background(), v.ID, "use "+intakeSecret+" and "+tokens[0], "Asha's phone")
 		done <- err
 	}()
-	h.until("the wait for the report", func() bool { return clk.Pending() == 1 })
+	h.until("the wait for the report", func() bool { return clk.Pending() == 2 })
 	clk.Advance(confirmWait)
 	if err := <-done; err != nil {
 		t.Fatal(err)

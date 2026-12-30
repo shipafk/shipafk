@@ -44,7 +44,7 @@ type ProjectLookup func(ctx context.Context, projectID string) (string, error)
 // member has not connected GitHub.
 type EnvProvider func(ctx context.Context, memberID string) (map[string]string, error)
 
-// Config configures the service. Every field but Logger and Trash is required.
+// Config configures the service. Every field but Logger, Trash and Changes is required.
 type Config struct {
 	DB       *sql.DB
 	Git      git.Options // the base of every runner of this package
@@ -59,6 +59,9 @@ type Config struct {
 	// Trash moves one untracked entry of a checkout to the trash, as fs.delete does. While
 	// it is nil, discarding an untracked file answers unavailable.
 	Trash func(ctx context.Context, req *rpc.Request, projectID, root, path string) error
+	// Changes says which two commits git.changes compares for a root, and in which folder: the
+	// second holds the files as they are now. While it is nil, git.changes answers unavailable.
+	Changes func(ctx context.Context, projectID, root string, since *int64) (dir, from, to string, err error)
 }
 
 // Service serves git.* and member.profile.*.
@@ -96,6 +99,8 @@ func (s *Service) Register(r *rpc.Router, features *feature.Set) {
 	for name, h := range map[string]rpc.Handler{
 		"git.status":         s.status,
 		"git.diff":           s.diff,
+		"git.changes":        s.changes,
+		"git.changes.diff":   s.changesDiff,
 		"git.stage":          s.stage,
 		"git.unstage":        s.unstage,
 		"git.discard":        s.discard,

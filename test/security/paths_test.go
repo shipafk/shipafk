@@ -859,6 +859,8 @@ func pathCases() map[string]pathCase {
 		return inMain(map[string]any{"message": "change"})(t, w)
 	}, nil)
 	rooted("git.diff", "path", pathCase{params: inMain(map[string]any{"path": "a.txt", "staged": false})})
+	onlyRoot("git.changes", succeeds, inMain(map[string]any{"since_seq": nil}), nil)
+	rooted("git.changes.diff", "path", pathCase{params: inMain(map[string]any{"path": "a.txt", "since_seq": nil})})
 	paths := func(prepare func(t *testing.T, w *world) string) pathCase {
 		return pathCase{params: func(t *testing.T, w *world) map[string]any {
 			w.clean(t)
@@ -1107,9 +1109,18 @@ func notAPath() map[string]string {
 	add("a key inside an env file", "env.reveal.key", "env.set.key", "env.unset.key")
 	add("a value inside an env file", "env.set.value")
 	add("free text", "git.commit.message", "session.prompt.text", "session.start.prompt", "approval.decide.message",
-		"github.pr.create.title", "github.pr.create.body", "github.pr.review.body")
+		"github.pr.create.title", "github.pr.create.body", "github.pr.review.body",
+		"session.fork.prompt", "session.review.summary", "session.review.comments.text", "session.review.comments.excerpt",
+		"github.pr.review.comments.text", "github.pr.thread.reply.body")
+	add("words about a line, which go to the agent as text or to GitHub; the daemon opens no file with them",
+		"session.review.comments.path", "github.pr.review.comments.path")
+	add("an id or a commit of GitHub, sent back to it", "github.pr.thread.reply.thread_id", "github.pr.thread.resolve.thread_id",
+		"github.pr.review.head_sha")
+	add("a position in a list of GitHub", "github.pr.files.cursor")
+	add("the id of an adapter, which is looked up", "agent.commands.agent")
+	add("the title of a copy; its folder is named as for session.start.name", "session.fork.name")
 	add("an input for the agent, which the daemon opens no file with", "approval.decide.input")
-	add("an argument for the agent", "session.start.permission_mode", "session.start.model")
+	add("an argument for the agent", "session.start.permission_mode", "session.start.model", "session.configure.model")
 	add("an opaque cursor over database rows", "session.list.cursor")
 	add("the address and account of a database server, given to its driver",
 		"db.connections.create.name", "db.connections.create.host", "db.connections.create.database",
@@ -1525,6 +1536,8 @@ func linkCases() []linkCase {
 			}},
 		{method: "git.diff", leaf: "file.txt", finalActs: true,
 			params: tracked(change, map[string]any{"staged": false}, "path")},
+		{method: "git.changes.diff", leaf: "file.txt", finalActs: true,
+			params: tracked(change, map[string]any{"since_seq": nil}, "path")},
 		{method: "git.stage", leaf: "file.txt", finalActs: true, params: tracked(change, nil, "paths")},
 		{method: "git.unstage", leaf: "file.txt", finalActs: true,
 			params: tracked(func(t *testing.T, w *world, rel string) {
@@ -1694,6 +1707,7 @@ func TestPaths_aLinkSwappedInDuringACallDoesNotLeadOut(t *testing.T) {
 			{"fs.mkdir", map[string]any{"root": "main", "path": fmt.Sprintf("race/dir%d", i)}},
 			{"fs.delete", map[string]any{"root": "main", "path": fmt.Sprintf("race/new%d", i)}},
 			{"git.diff", map[string]any{"root": "main", "path": "race/file.txt", "staged": false}},
+			{"git.changes.diff", map[string]any{"root": "main", "path": "race/file.txt", "since_seq": nil}},
 			{"env.get", map[string]any{"path": "race/.env"}},
 		}
 		for _, c := range calls {

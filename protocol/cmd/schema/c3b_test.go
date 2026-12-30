@@ -64,6 +64,7 @@ terminal.resize member never server
 terminal.close member never server
 agent.auth.status member never server
 agent.auth.login.start member never server
+agent.commands member never project
 agent.config.list member never server
 agent.config.read member never server
 agent.config.write member never server
@@ -75,6 +76,10 @@ session.events viewer never session
 session.event.blob viewer never session
 session.attach.begin member never session
 session.prompt member never session
+session.configure member never session
+session.rewind member never session
+session.fork member never session
+session.review member never session
 session.interrupt member never session
 session.end member never session
 session.resume member never session
@@ -83,6 +88,8 @@ session.worktree.remove member never session
 approval.decide member never session r
 git.status viewer never project
 git.diff viewer never project
+git.changes viewer never project
+git.changes.diff viewer never project
 git.stage member never project
 git.unstage member never project
 git.discard member never project
@@ -104,6 +111,10 @@ github.pr.list viewer never project
 github.pr.get viewer never project
 github.pr.create member never session
 github.pr.review member never project
+github.pr.files viewer never project
+github.pr.threads viewer never project
+github.pr.thread.reply member never project
+github.pr.thread.resolve member never project
 github.pr.merge member never project
 github.pr.update_branch member never project
 github.runs.list viewer never project
@@ -157,7 +168,7 @@ var c3bEvents = []string{
 	"integration.updated", "member.updated", "device.revoked", "server.notice",
 }
 
-// c3bKinds are the 20 event kinds: those of SPEC 6.4 (design 4.2) and setup_warning, an
+// c3bKinds are the 24 event kinds: those of SPEC 6.4 (design 4.2) and setup_warning, an
 // addition to them.
 var c3bKinds = []string{
 	"session_started", "user_prompt", "assistant_delta", "assistant_message",
@@ -165,6 +176,7 @@ var c3bKinds = []string{
 	"approval_resolved", "needs_input", "turn_finished", "turn_failed",
 	"subagent_started", "subagent_finished", "compacted", "cwd_changed",
 	"parked", "resumed", "session_ended", "setup_warning",
+	"prompt_confirmed", "settings_changed", "rewound", "forked",
 }
 
 type c3bRow struct {
@@ -389,7 +401,8 @@ func c3bMethodField(e c3bEntry, key string) string {
 
 // ---- tests ----
 
-// The table itself: 127 methods in 22 namespaces, no name twice (116 plus the
+// The table itself: 138 methods in 22 namespaces, no name twice (127 and the 11 of rewind,
+// fork, review and slash commands; the 127 are 116 plus the
 // S13 GitHub repository list, the two member profile methods,
 // session.worktree.remove, landing.continue, github.pr.update_branch,
 // integration.check, db.query.cancel, the two server.packages methods and
@@ -405,8 +418,8 @@ func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 		seen[r.name] = true
 		ns[c3bFile(r.name)] = true
 	}
-	if len(rows) != 127 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 20 {
-		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 127, 22, 12, 20",
+	if len(rows) != 138 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 24 {
+		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 138, 22, 12, 24",
 			len(rows), len(ns), len(c3bEvents), len(c3bKinds))
 	}
 }

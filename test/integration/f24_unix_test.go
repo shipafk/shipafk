@@ -379,9 +379,9 @@ func TestF24_A3_memberEnvIsolation(t *testing.T) {
 	sb.finish()
 	waitNote(t, b.Client, "connected")
 
-	// A secret method answers failed_precondition until M5, over the wire.
-	if _, code := call(t, a.Client, "integration.connect.start", map[string]any{"id": "stubsecret", "method": "token"}); code != "failed_precondition" {
-		t.Fatalf("connect.start of a secret method: code %q, want failed_precondition", code)
+	// This server has no list of features, so signing in with a secret is on, as everything is.
+	if _, code := call(t, a.Client, "integration.connect.start", map[string]any{"id": "stubsecret", "method": "token"}); code != "" {
+		t.Fatalf("connect.start of a secret method: code %q, want none", code)
 	}
 	// A viewer cannot connect.
 	v := r.PairMember(t, "viewer")

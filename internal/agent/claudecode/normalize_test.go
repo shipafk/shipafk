@@ -81,9 +81,9 @@ func TestF14_NormalizeRecordedEvents(t *testing.T) {
 		"Stop":               {"assistant_message", "turn_finished"},
 		"StopFailure":        {"turn_failed"},
 		"SubagentStart":      {"subagent_started"},
-		"SubagentStop":       {"subagent_finished"},
-		"PreCompact":         nil,
-		"PostCompact":        {"compacted"},
+		"SubagentStop":       nil, // one of the agent's own, without a type
+		"PreCompact":         {"user_prompt"},
+		"PostCompact":        {"compacted", "turn_finished"},
 		"CwdChanged":         {"cwd_changed"},
 	} {
 		raw, err := os.ReadFile(filepath.Join("testdata", name+".json"))
@@ -107,6 +107,13 @@ func TestF14_NormalizeInterruptAndStopWithoutMessage(t *testing.T) {
 		if !slices.Equal(kinds, []string{"turn_finished"}) {
 			t.Errorf("%s: kinds %v", name, kinds)
 		}
+	}
+}
+
+func TestF14_NormalizeKeepsTheEndOfANamedSubagent(t *testing.T) {
+	kinds, _, _ := normalize(t, kindSchemas(t), "SubagentStop", []byte(`{"agent_type":"Explore"}`))
+	if !slices.Equal(kinds, []string{"subagent_finished"}) {
+		t.Errorf("kinds %v", kinds)
 	}
 }
 

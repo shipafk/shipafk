@@ -74,7 +74,14 @@ func initProject(d *Deps) error {
 	})
 	ctx, stop := context.WithCancel(context.Background())
 	jobs := job.New(ctx, job.Config{Notifier: notifier, IDs: ids, Logger: d.Log})
-	d.OnStop(func() error { stop(); jobs.Wait(); return nil })
+	filled := make(chan struct{})
+	go func() {
+		defer close(filled)
+		if err := svc.FillRemotes(ctx); err != nil && ctx.Err() == nil {
+			d.Log.Warn("the remotes of the projects were not read", "error", err)
+		}
+	}()
+	d.OnStop(func() error { stop(); jobs.Wait(); <-filled; return nil })
 	registerBusy(d, jobs.Busy)
 	err = svc.EnableClone(router, project.CloneConfig{
 		Jobs: jobs, State: integration.NewStore(db, clk), DataDir: d.Layout.Data,

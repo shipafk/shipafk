@@ -144,6 +144,17 @@ integration.connect.start member
 integration.connect.submit member
 integration.check member
 integration.disconnect member
+agent.commands member
+session.configure member
+session.rewind member
+session.fork member
+session.review member
+git.changes viewer
+git.changes.diff viewer
+github.pr.files viewer
+github.pr.threads viewer
+github.pr.thread.reply member
+github.pr.thread.resolve member
 `
 
 // f27Rank orders the SPEC 4.6 roles: viewer < member < admin < owner.
@@ -252,8 +263,8 @@ func f27Report(t *testing.T, problems []string) {
 
 func TestF27_A1_gateLevelRoleMatrix(t *testing.T) {
 	table := f27Table(t)
-	if len(table) != 127 {
-		t.Fatalf("the 4.6 table has %d methods, want 127", len(table))
+	if len(table) != 138 {
+		t.Fatalf("the 4.6 table has %d methods, want 138", len(table))
 	}
 	want := slices.Sorted(func(yield func(string) bool) {
 		for k := range table {

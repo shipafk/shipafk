@@ -52,6 +52,11 @@ func (s *Service) Register(r *rpc.Router, checkBase BaseCheck) {
 	handle("session.list", s.handleList, rpc.ListFilter)
 	handle("session.get", s.handleGet)
 	handle("session.prompt", s.handlePrompt)
+	handle("agent.commands", s.handleCommands)
+	handle("session.configure", s.handleConfigure)
+	handle("session.rewind", s.handleRewind)
+	handle("session.fork", s.handleFork)
+	handle("session.review", s.handleReview)
 	handle("session.interrupt", s.handleInterrupt)
 	handle("session.end", s.handleEnd)
 	handle("session.resume", s.handleResume)
@@ -83,12 +88,16 @@ type sessionView struct {
 	EndedAt         *int64  `json:"ended_at"`
 	EndReason       *string `json:"end_reason"`
 	LastActivity    *string `json:"last_activity"`
+	Effort          *string `json:"effort"`
+	ForkedFrom      *string `json:"forked_from"`
+	ChangePending   bool    `json:"change_pending"`
 }
 
 // viewColumns is what a session object holds beyond the session's row, read in the same query
 // as the row: the project's slug, the member's name, the oldest pending approval and the last
 // line of activity. That line is the newest message or tool name of the events, which were
-// masked before they were stored, cut to 200 characters.
+// masked before they were stored, cut to 200 characters. That the agent waits is no activity:
+// the state says it, and the last answer says more.
 const viewColumns = `
 	(SELECT p.slug FROM projects p WHERE p.id = sessions.project_id),
 	(SELECT m.display_name FROM members m WHERE m.id = sessions.member_id),
@@ -96,6 +105,7 @@ const viewColumns = `
 	(SELECT substr(COALESCE(json_extract(e.payload, '$.tool'), json_extract(e.payload, '$.message'), json_extract(e.payload, '$.text')), 1, 200)
 		FROM session_events e WHERE e.session_id = sessions.id
 			AND e.kind IN ('user_prompt', 'assistant_message', 'tool_started', 'approval_requested', 'needs_input')
+			AND COALESCE(json_extract(e.payload, '$.reason'), '') <> 'idle_prompt'
 			AND COALESCE(json_extract(e.payload, '$.tool'), json_extract(e.payload, '$.message'), json_extract(e.payload, '$.text')) <> ''
 		ORDER BY e.seq DESC LIMIT 1)`
 
@@ -193,6 +203,7 @@ func viewOf(v Session, x viewExtras) sessionView {
 		BaseCommit: optional(v.BaseCommit), PermissionMode: optional(v.PermissionMode), Model: optional(v.Model),
 		TerminalID: optional(v.TerminalID), LastSeq: v.LastSeq, CreatedAt: v.CreatedAt.UnixMilli(),
 		UpdatedAt: v.UpdatedAt.UnixMilli(), EndReason: optional(v.EndReason),
+		Effort: optional(v.Effort), ForkedFrom: optional(v.ForkedFrom), ChangePending: v.NextSettings != "",
 	}
 	if !v.EndedAt.IsZero() {
 		at := v.EndedAt.UnixMilli()
@@ -259,6 +270,14 @@ func (s *Service) target(ctx context.Context, req *rpc.Request, may permit) (Ses
 	return v, c, nil
 }
 
+// callerDevice is the name of the device a caller uses.
+func (s *Service) callerDevice(ctx context.Context, c rpc.Caller) (string, error) {
+	if rpc.IsLocal(c) {
+		return rpc.LocalDevice, nil
+	}
+	return s.deviceName(ctx, c.DeviceID())
+}
+
 // deviceName is the name of a device, which a prompt is shown with; "" when unknown.
 func (s *Service) deviceName(ctx context.Context, deviceID string) (string, error) {
 	var name string
@@ -282,6 +301,7 @@ func (s *Service) handleStart(checkBase BaseCheck) rpc.Handler {
 			BaseBranch     *string `json:"base_branch"`
 			PermissionMode *string `json:"permission_mode"`
 			Model          *string `json:"model"`
+			Effort         *string `json:"effort"`
 			Prompt         *string `json:"prompt"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -295,7 +315,7 @@ func (s *Service) handleStart(checkBase BaseCheck) rpc.Handler {
 		}
 		start := StartRequest{
 			ProjectID: p.ProjectID, MemberID: c.MemberID(), Name: p.Name, Isolated: p.Isolated,
-			BaseBranch: value(p.BaseBranch), PermissionMode: value(p.PermissionMode), Model: value(p.Model),
+			BaseBranch: value(p.BaseBranch), PermissionMode: value(p.PermissionMode), Model: value(p.Model), Effort: value(p.Effort),
 			Prompt: value(p.Prompt),
 		}
 		// A session in the main checkout works on what is checked out, so it has no base.
@@ -308,7 +328,7 @@ func (s *Service) handleStart(checkBase BaseCheck) rpc.Handler {
 				return nil, err
 			}
 		}
-		if start.ByDevice, err = s.deviceName(ctx, c.DeviceID()); err != nil {
+		if start.ByDevice, err = s.callerDevice(ctx, c); err != nil {
 			return nil, err
 		}
 		v, err := s.Start(ctx, start)
@@ -515,11 +535,14 @@ func (s *Service) handlePrompt(ctx context.Context, req *rpc.Request) (any, erro
 	if err := json.Unmarshal(req.Params, &p); err != nil {
 		return nil, errParams
 	}
-	device, err := s.deviceName(ctx, c.DeviceID())
+	device, err := s.callerDevice(ctx, c)
 	if err != nil {
 		return nil, err
 	}
-	seq, err := s.promptWith(ctx, v.ID, p.Text, device, p.Attachments)
+	if err := s.notLanding(ctx, v.ID); err != nil {
+		return nil, err
+	}
+	seq, err := s.promptWith(ctx, v.ID, promptSpec{text: p.Text, byDevice: device, attachments: p.Attachments})
 	if err != nil {
 		return nil, err
 	}

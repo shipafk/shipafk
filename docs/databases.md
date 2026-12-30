@@ -2,11 +2,9 @@
 
 {{name}} runs local PostgreSQL and MySQL databases in containers, and connects to remote ones that you save.
 
-## 1. Turn the feature on
+Local databases need Docker or Podman on the server.
 
-Add `"db"` to the `features` list in the server's `config.json`, then restart the server. Local databases also need Docker or Podman on the server.
-
-## 2. Add a local database
+## 1. Add a local database
 
 Add it under `databases` in [the project file](project-file.md):
 
@@ -28,7 +26,7 @@ The server uses Docker, or Podman when Docker is not installed. The container is
 
 If the port is taken, the next free one is used.
 
-## 3. Start it
+## 2. Start it
 
 Open the project, then **Databases**, and choose Start. The database also starts when a session, task or service of the project starts. It stops after 30 minutes without use.
 
@@ -40,7 +38,7 @@ If no container runtime is found, you see:
 No container runtime answers on this server. Set up the containers integration (Docker or Podman).
 ```
 
-## 4. Save a remote connection
+## 3. Save a remote connection
 
 Choose **Add connection**, then **Test connection**. Members and higher can add, change and delete connections. Give the host as a name or an address only.
 
@@ -52,11 +50,11 @@ Choose **Add connection**, then **Test connection**. Members and higher can add,
 
 Changing the host or port asks for the password again.
 
-## 5. Run a query
+## 4. Run a query
 
 Viewers and higher can browse and query. Enter a statement and choose **Run**. A result holds up to 1,000 rows or 2 MiB, long cells are cut, and a query is cancelled after 60 seconds.
 
-## 6. Know what the write lock does
+## 5. Know what the write lock does
 
 A remote connection is read-only until it is unlocked. A viewer is read-only on every connection, local ones too. Members and higher can write to local databases.
 
@@ -80,10 +78,10 @@ The write lock does **not**:
 
 To protect real data, save the connection with a database user that can only read. The database then enforces it.
 
-## 7. Allow writes for a short time
+## 6. Allow writes for a short time
 
 An admin or the owner can choose **Allow writes** and confirm on their device. It lasts 15 minutes, for that member and that connection. It ends early when the server restarts, the connection changes or the device is revoked. Writes stop 15 seconds before the end, and a statement still running is cancelled. The unlock and each statement run under it are recorded in the audit log.
 
-## 8. Export or import a local database
+## 7. Export or import a local database
 
 Members and higher can export a running local database to a new `.sql` file inside the project, or import one of at most 2 GiB. A PostgreSQL import runs in one transaction and stops at the first error. MySQL cannot undo an import, so a failed one may leave the database partly changed.

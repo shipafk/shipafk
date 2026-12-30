@@ -27,7 +27,11 @@
             "parked",
             "resumed",
             "session_ended",
-            "setup_warning"
+            "setup_warning",
+            "prompt_confirmed",
+            "settings_changed",
+            "rewound",
+            "forked"
           ]
         },
         "payload": {}
@@ -274,6 +278,54 @@
           },
           "required": ["session_id", "seq", "ts", "kind", "payload"],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "prompt_confirmed"},
+            "payload": {"$ref": "#/kinds/prompt_confirmed"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "settings_changed"},
+            "payload": {"$ref": "#/kinds/settings_changed"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "rewound"},
+            "payload": {"$ref": "#/kinds/rewound"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "session_id": {"$ref": "common.json#/$defs/session_id"},
+            "seq": {"type": "integer"},
+            "ts": {"$ref": "common.json#/$defs/time_ms"},
+            "kind": {"const": "forked"},
+            "payload": {"$ref": "#/kinds/forked"}
+          },
+          "required": ["session_id", "seq", "ts", "kind", "payload"],
+          "additionalProperties": false
         }
       ],
       "description": "A session event: its position and one of the kinds with the payload of that kind."
@@ -296,7 +348,16 @@
         "text": {"type": "string"},
         "attachments": {"type": "array", "items": {"$ref": "common.json#/$defs/attachment_id"}},
         "by_device": {"type": ["string", "null"]},
-        "queued": {"type": "boolean"}
+        "queued": {"type": "boolean"},
+        "unconfirmed": {"type": "boolean", "description": "True when the agent has not reported the prompt; absent otherwise."},
+        "automatic": {"type": "boolean", "description": "True when the server sent it after a restart; absent otherwise."},
+        "review": {
+          "type": "object",
+          "properties": {"comments": {"type": "integer"}, "files": {"type": "integer"}},
+          "required": ["comments", "files"],
+          "additionalProperties": false,
+          "description": "Present when the prompt carries comments on lines."
+        }
       },
       "required": ["text", "attachments", "by_device", "queued"],
       "additionalProperties": false
@@ -314,7 +375,7 @@
     },
     "assistant_message": {
       "type": "object",
-      "properties": {"text": {"type": "string"}},
+      "properties": {"text": {"type": "string"}, "message_id": {"type": "string", "description": "That of its assistant_delta events; absent when it had none."}},
       "required": ["text"],
       "additionalProperties": false
     },
@@ -348,7 +409,8 @@
           ]
         },
         "output": {"type": ["string", "null"]},
-        "truncated": {"type": "boolean"}
+        "truncated": {"type": "boolean"},
+        "diff_truncated": {"type": "boolean", "description": "True when diff was cut; absent when it is complete."}
       },
       "required": ["tool_use_id", "ok", "duration_ms", "summary", "diff", "output", "truncated"],
       "additionalProperties": false
@@ -419,6 +481,43 @@
       "type": "object",
       "properties": {"exit_code": {"type": "integer"}, "log_tail": {"type": "string", "maxLength": 4096}},
       "required": ["exit_code", "log_tail"],
+      "additionalProperties": false
+    },
+    "prompt_confirmed": {
+      "type": "object",
+      "properties": {"prompt_seq": {"type": "integer"}},
+      "required": ["prompt_seq"],
+      "additionalProperties": false
+    },
+    "settings_changed": {
+      "type": "object",
+      "properties": {
+        "permission_mode": {"type": ["string", "null"]},
+        "model": {"type": ["string", "null"]},
+        "effort": {"type": ["string", "null"]}
+      },
+      "required": ["permission_mode", "model", "effort"],
+      "additionalProperties": false
+    },
+    "rewound": {
+      "type": "object",
+      "properties": {
+        "to_seq": {"type": "integer"},
+        "conversation": {"type": "boolean"},
+        "files": {"type": "boolean"},
+        "files_changed": {"type": "integer"}
+      },
+      "required": ["to_seq", "conversation", "files", "files_changed"],
+      "additionalProperties": false
+    },
+    "forked": {
+      "type": "object",
+      "properties": {
+        "session_id": {"$ref": "common.json#/$defs/session_id"},
+        "name": {"type": "string"},
+        "seq": {"type": ["integer", "null"]}
+      },
+      "required": ["session_id", "name", "seq"],
       "additionalProperties": false
     }
   }

@@ -15,6 +15,7 @@ import (
 	"github.com/shipafk/shipafk/internal/integration"
 	"github.com/shipafk/shipafk/internal/job"
 	"github.com/shipafk/shipafk/internal/rpc"
+	"github.com/shipafk/shipafk/internal/session"
 )
 
 func init() { Register(Module{Name: "gitops", Order: OrderGitOps, Init: initGitOps}) }
@@ -46,6 +47,14 @@ func initGitOps(d *Deps) error {
 		}},
 		Project: projectDir(db),
 		Env:     githubEnv(d, integration.NewStore(db, clk)),
+		// The sessions start after this module, so they are looked up when they are needed.
+		Changes: func(ctx context.Context, projectID, root string, since *int64) (dir, from, to string, err error) {
+			sessions, ok := Lookup[*session.Service](d)
+			if !ok {
+				return "", "", "", errors.New("daemon: there is no session service")
+			}
+			return sessions.Changes(ctx, projectID, root, since)
+		},
 	}
 	// The fs module starts first and provides the writer whose trash git.discard uses.
 	if wr, ok := Lookup[*fs.Writer](d); ok {

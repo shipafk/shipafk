@@ -43,8 +43,9 @@ const (
 )
 
 const (
-	editableTool = "Bash" // the only tool whose input a member may edit
-	maxMessage   = 2000   // characters of a deny message, and of an answer in own words
+	editableTool = "Bash"         // the only tool whose input a member may edit
+	planTool     = "ExitPlanMode" // the only tool whose allow may choose a mode
+	maxMessage   = 2000           // characters of a deny message, and of an answer in own words
 	lifetime     = 24 * time.Hour
 	endTimeout   = 5 * time.Second // for the writes of an ending that no caller waits for
 )
@@ -56,6 +57,7 @@ var (
 	errDenied      = &rpc.Error{Code: serverError, DataCode: "permission_denied", Message: "You do not have access to this."}
 	errSuggestion  = invalid("There is no suggestion with that number.")
 	errInput       = invalid("Only the input of a shell command can be edited.")
+	errMode        = invalid("Only a plan can be answered with a mode.")
 	errMessage     = invalid("The message is longer than 2,000 characters.")
 	errAnswers     = invalid("Answer every question first.")
 	errOther       = invalid("The answer is longer than 2,000 characters.")
@@ -166,6 +168,7 @@ type decideParams struct {
 	Suggestion *int            `json:"suggestion"`
 	Message    string          `json:"message"`
 	Stop       bool            `json:"stop"`
+	Mode       string          `json:"permission_mode"`
 }
 
 type decideResult struct {
@@ -182,7 +185,7 @@ type resolved struct {
 // the role of anyone else.
 func (s *Service) handleDecide(ctx context.Context, req *rpc.Request) (any, error) {
 	c, ok := req.Principal.(rpc.Caller)
-	if !ok || c.MemberID() == "" || c.DeviceID() == "" {
+	if !ok || c.MemberID() == "" || c.DeviceID() == "" && !rpc.IsLocal(c) {
 		return nil, errDenied
 	}
 	var p decideParams
@@ -229,7 +232,12 @@ func (s *Service) handleDecide(ctx context.Context, req *rpc.Request) (any, erro
 		}
 		return nil, conflict(state)
 	}
-	s.notifyResolved(ctx, projectID, p.ApprovalID, next, s.deviceName(ctx, c.DeviceID()))
+	device := s.deviceName(ctx, c.DeviceID())
+	if rpc.IsLocal(c) {
+		name := rpc.LocalDevice
+		device = &name
+	}
+	s.notifyResolved(ctx, projectID, p.ApprovalID, next, device)
 	s.releaseLocked(p.ApprovalID, decision)
 	return decideResult{State: next}, nil
 }
@@ -252,6 +260,12 @@ func decisionOf(p decideParams, req agent.ApprovalRequest) (agent.Decision, stri
 				return agent.Decision{}, "", errInput
 			}
 			d.UpdatedInput = p.Input
+		}
+		if p.Mode != "" {
+			if req.Tool != planTool {
+				return agent.Decision{}, "", errMode
+			}
+			d.PermissionMode = p.Mode
 		}
 		return d, stateAllowed, nil
 	case "allow_always":
@@ -323,7 +337,7 @@ func (s *Service) store(ctx context.Context, p decideParams, state string, c rpc
 	}
 	defer func() { _ = tx.Rollback() }()
 	var tool string
-	err = tx.QueryRowContext(ctx, `UPDATE approvals SET state = ?, decision = ?, decided_by = ?, decided_at = ?
+	err = tx.QueryRowContext(ctx, `UPDATE approvals SET state = ?, decision = ?, decided_by = NULLIF(?, ''), decided_at = ?
 		WHERE id = ? AND state = ? RETURNING tool_name`,
 		state, p.Decision, c.DeviceID(), s.cfg.Clock.Now().UnixMilli(), p.ApprovalID, statePending).Scan(&tool)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -444,14 +458,16 @@ func (s *Service) Ask(ctx context.Context, sess session.Session, req agent.Appro
 	return <-w.answer, nil
 }
 
-// fillCard copies the ending of the stored row to card. A row that is missing, unreadable or
+// fillCard copies the ending of the stored row to card. A decision without a device was made
+// with the command line on the server. A row that is missing, unreadable or
 // still pending leaves the card as it is.
 func (s *Service) fillCard(ctx context.Context, card *session.ApprovalCard) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
 	defer cancel()
 	var state, device string
-	err := s.cfg.DB.QueryRowContext(ctx, `SELECT a.state, COALESCE(d.name, '') FROM approvals a
-		LEFT JOIN devices d ON d.id = a.decided_by WHERE a.id = ?`, card.ID).Scan(&state, &device)
+	err := s.cfg.DB.QueryRowContext(ctx, `SELECT a.state,
+		CASE WHEN a.decided_by IS NULL AND a.state IN ('allowed', 'denied') THEN ? ELSE COALESCE(d.name, '') END
+		FROM approvals a LEFT JOIN devices d ON d.id = a.decided_by WHERE a.id = ?`, rpc.LocalDevice, card.ID).Scan(&state, &device)
 	if err == nil {
 		switch state {
 		case stateAllowed, stateDenied, stateDeferred, stateExpired:

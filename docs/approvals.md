@@ -2,10 +2,6 @@
 
 When Claude Code needs permission to use a tool, you can answer from any of your devices.
 
-## Turn the feature on
-
-Approvals come with sessions. Add `"agent:claude-code"` and `"sessions"` to the `features` list in the server's `config.json`, then restart the server.
-
 ## Answer an approval
 
 1. You get a notification such as `Bash needs your approval`, and the session shows **Approval needed**.
@@ -57,6 +53,22 @@ The approval expires. It is not allowed and not denied: Claude Code falls back t
 ## When the server restarts
 
 Every waiting approval becomes `deferred`. The restart also stops the agent, so the session is [parked and resumed](sessions.md#after-a-restart-or-update). Send a prompt to carry on. If the agent tries the tool again, you get a new approval.
+
+## Plans
+
+In plan mode, Claude Code writes a plan before it changes anything. The plan opens as a formatted page.
+
+| Choice | What it does |
+| --- | --- |
+| **Start** | The agent works to the plan and asks before each edit. |
+| **Start, accept edits** | The agent works to the plan and edits files without asking. |
+| **Keep planning** | The agent stays in plan mode. Write what should be different, and it plans again. |
+
+An answered plan stays in the conversation.
+
+## Trust a folder
+
+The first time Claude Code works in a folder, it asks whether you trust the files in it, before it reads anything. Allow it only for code you know: a project can bring its own settings and commands. If you deny it, the session does not start. The answer is Claude Code's own setting and counts for that folder from then on.
 
 ## Questions from the agent
 

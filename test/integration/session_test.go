@@ -199,7 +199,8 @@ func TestF13_aWholeDaemonStartsPromptsInterruptsAndEndsASession(t *testing.T) {
 	if prompted.Seq < 1 {
 		t.Errorf("seq = %d", prompted.Seq)
 	}
-	waitSession(t, c, id, "working")
+	// The stub agent calls no hook. A prompt that it never confirmed does not make the session work.
+	waitSession(t, c, id, "awaiting_input")
 
 	var state struct {
 		State string `json:"state"`

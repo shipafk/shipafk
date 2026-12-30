@@ -6,11 +6,14 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"strings"
+	"time"
 
 	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/ctl"
 	"github.com/shipafk/shipafk/internal/invite"
 	"github.com/shipafk/shipafk/internal/pairing"
+	"github.com/shipafk/shipafk/internal/status"
 )
 
 func init() {
@@ -58,5 +61,22 @@ func runPair(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Scan this code in the %s app, or paste the pairing string below.\n%s\n\n%s\n%s\n\n", brand.Name, what, code, inv.URI)
 	fmt.Fprintf(stdout, "Server fingerprint: %s\nValid once, until %s. Run %s pair again for a new code.\n",
 		inv.Fingerprint, inv.ExpiresAt.Local().Format("15:04:05"), brand.CLIBinary)
+	if !strings.Contains(inv.URI, "&direct=") && !pairReachable(ctx, l.Ctl) {
+		fmt.Fprintf(stderr, "\nThis server is not connected to its relay, so a device cannot reach it yet and this code will not work.\n"+
+			"Check the network of this machine, then run: %s doctor\n", brand.CLIBinary)
+	}
 	return 0
+}
+
+// pairReachable says whether the relay can reach the server. Right after the start that
+// takes a moment. What the daemon does not know counts as reachable.
+func pairReachable(ctx context.Context, socket string) bool {
+	for range 6 {
+		var rep status.Report
+		if ctl.Call(ctx, socket, "status", nil, &rep) != nil || rep.Link != status.NotConnected {
+			return true
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	return false
 }

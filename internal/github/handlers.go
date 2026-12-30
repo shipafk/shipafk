@@ -29,15 +29,19 @@ func (s *Service) Register(r *rpc.Router) {
 	// These two put an entry to work in the queue, which runs only with the landing switch on.
 	queued := func(h rpc.Handler) rpc.Handler { return s.cfg.Features.Wrap(feature.Landing, h) }
 	for name, h := range map[string]rpc.Handler{
-		"github.pr.list":          s.handlePullList,
-		"github.pr.get":           s.handlePullGet,
-		"github.pr.create":        queued(s.handlePullCreate),
-		"github.pr.review":        s.handlePullReview,
-		"github.pr.merge":         s.handlePullMerge,
-		"github.pr.update_branch": queued(s.handlePullUpdateBranch),
-		"github.runs.list":        s.handleRunList,
-		"github.runs.get":         s.handleRunGet,
-		"github.runs.rerun":       s.handleRunRerun,
+		"github.pr.list":           s.handlePullList,
+		"github.pr.get":            s.handlePullGet,
+		"github.pr.create":         queued(s.handlePullCreate),
+		"github.pr.review":         s.handlePullReview,
+		"github.pr.files":          s.handlePullFiles,
+		"github.pr.threads":        s.handlePullThreads,
+		"github.pr.thread.reply":   s.handleThreadReply,
+		"github.pr.thread.resolve": s.handleThreadResolve,
+		"github.pr.merge":          s.handlePullMerge,
+		"github.pr.update_branch":  queued(s.handlePullUpdateBranch),
+		"github.runs.list":         s.handleRunList,
+		"github.runs.get":          s.handleRunGet,
+		"github.runs.rerun":        s.handleRunRerun,
 	} {
 		r.Register(name, s.cfg.Features.Wrap(feature.GitHub, h))
 	}
@@ -146,8 +150,10 @@ func (s *Service) handlePullCreate(ctx context.Context, req *rpc.Request) (any, 
 func (s *Service) handlePullReview(ctx context.Context, req *rpc.Request) (any, error) {
 	var p struct {
 		pullParams
-		Event string  `json:"event"`
-		Body  *string `json:"body"`
+		Event    string        `json:"event"`
+		Body     *string       `json:"body"`
+		HeadSHA  string        `json:"head_sha"`
+		Comments []LineComment `json:"comments"`
 	}
 	memberID, err := decode(req, &p)
 	if err != nil {
@@ -159,6 +165,16 @@ func (s *Service) handlePullReview(ctx context.Context, req *rpc.Request) (any, 
 	var body string
 	if p.Body != nil {
 		body = *p.Body
+	}
+	if len(p.Comments) > 0 {
+		gh, err := s.pullGH(ctx, memberID, p.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if err := reviewLines(ctx, gh, p.Number, p.Event, body, p.HeadSHA, p.Comments); err != nil {
+			return nil, err
+		}
+		return empty{}, nil
 	}
 	if err := s.ReviewPull(ctx, memberID, p.ProjectID, p.Number, p.Event, body); err != nil {
 		return nil, err
