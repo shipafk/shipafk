@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -277,12 +278,12 @@ func (s *Service) diff(ctx context.Context, req *rpc.Request) (any, error) {
 	}
 
 	args := []string{"--no-color", "--no-ext-diff", "--no-textconv", "-U3", "-z"}
-	dir := root.Dir
+	dir, workTree := root.Dir, ""
+	// git would open a file of the checkout by its path and follow a folder that has become
+	// a link, so it is given a copy that was read inside the root.
 	switch {
 	case untracked && !p.Staged: // the whole file as added
-		// git would open the path itself and follow a folder that has become a link, so
-		// it is given a copy that was read inside the root.
-		copied, remove, err := copyForDiff(root.Dir, p.Path)
+		copied, remove, err := copyForDiff(root.Dir, p.Path, maxReadOutput)
 		if errors.Is(err, fs.ErrNotExist) {
 			return diffReport{Hunks: []diffHunk{}}, nil
 		}
@@ -295,6 +296,19 @@ func (s *Service) diff(ctx context.Context, req *rpc.Request) (any, error) {
 	default:
 		if p.Staged {
 			args = append(args, "--cached")
+		} else if !isDir { // a folder that git lists is a submodule: only its commit is read
+			copied, remove, err := copyForDiff(root.Dir, p.Path, 0)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+			if err != nil { // deleted: the same, without the file
+				if copied, err = os.MkdirTemp("", "diff-*"); err != nil {
+					return nil, errors.New("gitops: no temporary folder for a diff")
+				}
+				remove = func() { _ = os.RemoveAll(copied) }
+			}
+			defer remove()
+			workTree = copied
 		}
 		args = append(args, "-M", "--")
 		// Both paths of a rename, so that git prints it as one.
@@ -303,18 +317,35 @@ func (s *Service) diff(ctx context.Context, req *rpc.Request) (any, error) {
 		}
 		args = append(args, ":(literal)"+p.Path)
 	}
-	res, err := r.Run(ctx, git.Cmd{Dir: dir, Sub: "diff", Args: args, ReadOnly: true})
+	res, err := r.Run(ctx, git.Cmd{Dir: dir, Sub: "diff", Args: args, ReadOnly: true, WorkTree: workTree})
 	// --no-index exits 1 when the two sides differ.
 	var failed *git.Error
 	if err != nil && !(untracked && !p.Staged && errors.As(err, &failed) && failed.ExitCode == 1) {
 		return nil, err
 	}
-	return parseDiff(res.Stdout, res.StdoutTruncated), nil
+	out := parseDiff(res.Stdout, res.StdoutTruncated)
+	if isDir && !p.Staged && !onlyCommits(out) {
+		return nil, errPath // it is a submodule no more
+	}
+	return out, nil
+}
+
+// onlyCommits says whether a diff is that of a submodule, which names two commits.
+func onlyCommits(d diffReport) bool {
+	for _, h := range d.Hunks {
+		for _, l := range h.Lines {
+			if !strings.HasPrefix(l.S, "Subproject commit ") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // copyForDiff copies the file or link name of the checkout in dir to the same name in a new
-// temporary folder, which remove deletes. Errors name no path.
-func copyForDiff(dir, name string) (copied string, remove func(), err error) {
+// temporary folder, which remove deletes, with the .gitattributes that apply to it. Of a long
+// file it copies only the first limit bytes; 0 is no limit. Errors name no path.
+func copyForDiff(dir, name string, limit int64) (copied string, remove func(), err error) {
 	root, err := confine.OpenRoot(dir)
 	if err != nil {
 		return "", nil, err
@@ -332,7 +363,16 @@ func copyForDiff(dir, name string) (copied string, remove func(), err error) {
 		return "", nil, errors.New("gitops: no temporary folder for a diff")
 	}
 	remove = func() { _ = os.RemoveAll(tmp) }
-	if err := copyEntry(root, name, info.Mode(), filepath.Join(tmp, filepath.FromSlash(name))); err != nil {
+	for up := path.Dir(name); limit == 0; up = path.Dir(up) {
+		rules := path.Join(up, ".gitattributes")
+		if at, err := root.Lstat(rules); err == nil && at.Mode().IsRegular() && rules != name {
+			_ = copyEntry(root, rules, at.Mode(), filepath.Join(tmp, filepath.FromSlash(rules)), maxReadOutput)
+		}
+		if up == "." {
+			break
+		}
+	}
+	if err := copyEntry(root, name, info.Mode(), filepath.Join(tmp, filepath.FromSlash(name)), limit); err != nil {
 		remove()
 		if errors.Is(err, confine.ErrDenied) {
 			return "", nil, errPath
@@ -342,9 +382,9 @@ func copyForDiff(dir, name string) (copied string, remove func(), err error) {
 	return tmp, remove, nil
 }
 
-// copyEntry writes the entry name of root, a regular file or a link, to target. Of a long
-// file it writes only the start: no more than that of git's output is read.
-func copyEntry(root *confine.Root, name string, mode fs.FileMode, target string) error {
+// copyEntry writes the entry name of root, a regular file or a link, to target; of a long file
+// only the first limit bytes, or all of it with 0.
+func copyEntry(root *confine.Root, name string, mode fs.FileMode, target string, limit int64) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
 		return err
 	}
@@ -364,7 +404,11 @@ func copyEntry(root *confine.Root, name string, mode fs.FileMode, target string)
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(out, io.LimitReader(in, maxReadOutput))
+	var from io.Reader = in
+	if limit > 0 {
+		from = io.LimitReader(in, limit)
+	}
+	_, err = io.Copy(out, from)
 	return errors.Join(err, out.Close())
 }
 

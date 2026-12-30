@@ -309,6 +309,9 @@ type Cmd struct {
 	// IndexFile, when set, is the absolute path of the index git uses in place of the
 	// checkout's own, so that a command can stage files without touching what is staged.
 	IndexFile string
+	// WorkTree, when set, is the absolute path of the folder git takes the files from in
+	// place of the checkout Dir, which still says which repository it is.
+	WorkTree string
 }
 
 // Signature is the name and email git records in a commit.
@@ -367,6 +370,16 @@ func (r *Runner) run(ctx context.Context, c Cmd, x perCall, onLine func(string))
 			x.env = map[string]string{}
 		}
 		x.env["GIT_INDEX_FILE"] = c.IndexFile
+	}
+	if c.WorkTree != "" {
+		if !filepath.IsAbs(c.WorkTree) || strings.ContainsRune(c.WorkTree, 0) {
+			return Result{}, fmt.Errorf("%w: work tree", ErrInvalidArgument)
+		}
+		x.env = maps.Clone(x.env)
+		if x.env == nil {
+			x.env = map[string]string{}
+		}
+		x.env["GIT_WORK_TREE"] = c.WorkTree
 	}
 	x.author, x.stdin = c.Author, c.Stdin
 	path, _, err := r.ready(ctx)

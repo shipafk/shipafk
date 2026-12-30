@@ -1648,6 +1648,12 @@ func TestPaths_aLinkSwappedInDuringACallDoesNotLeadOut(t *testing.T) {
 	kept := filepath.Join(w.repo, "race-kept")
 	writeFile(t, filepath.Join(inside, "file.txt"), "inside\n")
 	writeFile(t, filepath.Join(inside, ".env"), "KEY=plain\n")
+	// One file that git knows and one that it does not: it reads them in different ways.
+	writeFile(t, filepath.Join(inside, "known.txt"), "committed\n")
+	git(t, w.repo, "add", "race/known.txt")
+	git(t, w.repo, "commit", "-q", "-m", "known")
+	writeFile(t, filepath.Join(inside, "known.txt"), "changed\n")
+	writeFile(t, filepath.Join(beyond, "known.txt"), w.marker+"\n")
 	writeFile(t, filepath.Join(beyond, "file.txt"), w.marker+"\n")
 	writeFile(t, filepath.Join(beyond, ".env"), "KEY="+w.marker+"\n")
 	makeLink(t, beyond, filepath.Join(w.repo, "probe"))
@@ -1707,7 +1713,9 @@ func TestPaths_aLinkSwappedInDuringACallDoesNotLeadOut(t *testing.T) {
 			{"fs.mkdir", map[string]any{"root": "main", "path": fmt.Sprintf("race/dir%d", i)}},
 			{"fs.delete", map[string]any{"root": "main", "path": fmt.Sprintf("race/new%d", i)}},
 			{"git.diff", map[string]any{"root": "main", "path": "race/file.txt", "staged": false}},
+			{"git.diff", map[string]any{"root": "main", "path": "race/known.txt", "staged": false}},
 			{"git.changes.diff", map[string]any{"root": "main", "path": "race/file.txt", "since_seq": nil}},
+			{"git.changes.diff", map[string]any{"root": "main", "path": "race/known.txt", "since_seq": nil}},
 			{"env.get", map[string]any{"path": "race/.env"}},
 		}
 		for _, c := range calls {

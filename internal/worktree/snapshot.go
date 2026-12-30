@@ -87,36 +87,15 @@ func (s *Service) Snapshot(ctx context.Context, dir string) (commit string, err 
 		return "", err
 	}
 	defer remove()
+	if err := s.stage(ctx, dir, index); err != nil {
+		return "", fmt.Errorf("worktree: snapshot: %w", err)
+	}
 	run := func(stdin []byte, sub string, args ...string) (string, error) {
 		res, err := s.cfg.Git.Run(ctx, git.Cmd{Dir: dir, Sub: sub, Args: args, IndexFile: index, Stdin: stdin, Author: snapshotAuthor})
 		if err != nil {
 			return "", fmt.Errorf("worktree: snapshot: %w", err)
 		}
 		return strings.TrimSpace(string(res.Stdout)), nil
-	}
-	if _, err := run(nil, "add", "-u", "--", ":/"); err != nil {
-		return "", err
-	}
-	res, err := s.cfg.Git.Run(ctx, git.Cmd{Dir: dir, Sub: "ls-files", IndexFile: index, ReadOnly: true,
-		Args: []string{"--others", "--exclude-standard", "-z"}})
-	if err != nil {
-		return "", fmt.Errorf("worktree: snapshot: %w", err)
-	}
-	var added strings.Builder
-	for _, name := range s.records(res) {
-		if strings.HasSuffix(name, "/") {
-			continue // a repository of its own
-		}
-		info, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(name)))
-		if err != nil || info.Size() > maxSnapshotFile || !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-			continue
-		}
-		added.WriteString(name + "\x00")
-	}
-	if added.Len() > 0 {
-		if _, err := run([]byte(added.String()), "update-index", "--add", "-z", "--stdin"); err != nil {
-			return "", err
-		}
 	}
 	tree, err := run(nil, "write-tree")
 	if err != nil {

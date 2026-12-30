@@ -424,6 +424,53 @@ func TestF18_diffMatchesWhatGitPrints(t *testing.T) {
 	}
 }
 
+// git reads a copy of a file it knows, which must not show in the diff.
+func TestF18_diffOfACopyIsThatOfTheFile(t *testing.T) {
+	rig := newStatusRig(t)
+	long := strings.Repeat("a line of text\n", maxReadOutput/15+1000)
+	rig.write("sub/long.txt", long)
+	rig.write("sub/win.txt", "one\ntwo\nthree\n")
+	rig.write("sub/run.sh", "one\n")
+	rig.git("-c", "protocol.file.allow=always", "submodule", "add", "-q", moduleSource(t), "lib")
+	links := os.Symlink("sub/run.sh", filepath.Join(rig.dir, "link")) == nil
+	rig.commit()
+
+	rig.write("sub/long.txt", "first\n"+long)
+	// The rule is not committed: it counts because it is there.
+	rig.write(".gitattributes", "win.txt text eol=crlf\n")
+	rig.write("sub/win.txt", "one\r\n2\r\nthree\r\n")
+	rig.write("sub/run.sh", "one\ntwo\n")
+	if err := os.Chmod(filepath.Join(rig.dir, "sub", "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	module := statusRig{t: t, dir: filepath.Join(rig.dir, "lib")}
+	module.git("commit", "-q", "--allow-empty", "-m", "two")
+	paths := []string{"sub/long.txt", "sub/win.txt", "sub/run.sh", "lib"}
+	if links {
+		if os.Remove(filepath.Join(rig.dir, "link")) != nil || os.Symlink("sub/win.txt", filepath.Join(rig.dir, "link")) != nil {
+			t.Fatal("the link was not changed")
+		}
+		paths = append(paths, "link")
+	}
+	for _, name := range paths {
+		want := rig.printed("--", name)
+		if len(want) == 0 {
+			t.Fatalf("%s: git printed no hunk", name)
+		}
+		if got := statusFlat(rig.diff(name, false)); !slices.Equal(got, want) {
+			t.Errorf("%s: got %d lines, git printed %d, or they differ", name, len(got), len(want))
+		}
+	}
+}
+
+func moduleSource(t *testing.T) string {
+	t.Helper()
+	lib := statusRig{t: t, dir: t.TempDir()}
+	lib.git("init", "-q", "-b", "main")
+	lib.git("commit", "-q", "--allow-empty", "-m", "one")
+	return lib.dir
+}
+
 func TestF18_diffOfALongNewFileCopiesOnlyItsStart(t *testing.T) {
 	rig := newStatusRig(t)
 	rig.write("long.txt", strings.Repeat("a line of text\n", maxReadOutput/15+1000))
@@ -432,7 +479,7 @@ func TestF18_diffOfALongNewFileCopiesOnlyItsStart(t *testing.T) {
 		t.Fatalf("got %d hunks, want the start of the file and the note that it was cut", n)
 	}
 
-	copied, remove, err := copyForDiff(rig.dir, "long.txt")
+	copied, remove, err := copyForDiff(rig.dir, "long.txt", maxReadOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
