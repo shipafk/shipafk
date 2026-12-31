@@ -137,7 +137,9 @@ func installStubs(t *testing.T, w *world) {
 	}
 	w.stubs.Add(toolID, testkit.StubSpec{Stdout: toolID + " 1.0.0\n"})
 	w.stubs.Add("gh", testkit.StubSpec{Stdout: "[]\n"})
+	// Neither answers, so no database starts: without Docker the daemon tries Podman.
 	w.stubs.Add("docker", testkit.StubSpec{Exit: 1})
+	w.stubs.Add("podman", testkit.StubSpec{Exit: 1})
 	agentStub(t, w.stubs.Dir, w.agent.Detect.Command[0], w.tokenFile)
 	w.stubs.Install()
 }
