@@ -33,6 +33,8 @@ func TestF01_A1_renameFlowsThroughCoreOutputs(t *testing.T) {
 		m["slug"] = newSlug
 		m["identifiers"].(map[string]any)["url_scheme"] = newSlug
 		m["identifiers"].(map[string]any)["github_org"] = newSlug // the release URLs carry the org
+		// The domain and the addresses carry the old name too.
+		m["domain"], m["support_email"], m["security_email"] = nil, nil, nil
 	})
 	commitAll(t, dir)
 

@@ -7,9 +7,9 @@ const (
 	Name           = "ShipAFK"
 	Slug           = "shipafk"
 	Tagline        = "Mission control for AI-assisted development"
-	Domain         = "example.invalid"
-	SupportEmail   = "support@example.invalid"
-	SecurityEmail  = "security@example.invalid"
+	Domain         = "shipafk.com"
+	SupportEmail   = "support@shipafk.com"
+	SecurityEmail  = "security@shipafk.com"
 	DaemonBinary   = "shipafkd"
 	CLIBinary      = "shipafk"
 	RelayBinary    = "shipafk-relay"
@@ -30,7 +30,7 @@ const (
 	// SystemdUnit is the systemd user unit name.
 	SystemdUnit = "shipafk.service"
 	// LaunchAgentLabel is the macOS LaunchAgent label: the reversed domain, then the daemon binary.
-	LaunchAgentLabel = "invalid.example.shipafkd"
+	LaunchAgentLabel = "com.shipafk.shipafkd"
 	// ScheduledTaskName is the Windows logon Scheduled Task name.
 	ScheduledTaskName = "shipafkd"
 	// WindowsServiceName is the Windows Service name, for the optional service mode.
@@ -42,17 +42,17 @@ const (
 	// KeychainLabel is the macOS Keychain item label of the master key.
 	KeychainLabel = "shipafk-master-key"
 	// DefaultRelayURL is the first relay used when none is configured.
-	DefaultRelayURL = "wss://relay.example.invalid"
+	DefaultRelayURL = "wss://relay.shipafk.com"
 	// SecondRelayURL is the second relay used when none is configured.
-	SecondRelayURL = "wss://relay2.example.invalid"
+	SecondRelayURL = "wss://relay2.shipafk.com"
 	// PushGatewayURL is the push gateway.
-	PushGatewayURL = "https://push.example.invalid"
+	PushGatewayURL = "https://push.shipafk.com"
 	// ReleaseAPIURL is the GitHub API URL of the latest release of the core repo.
 	ReleaseAPIURL = "https://api.github.com/repos/shipafk/shipafk/releases/latest"
 	// ReleaseDownloadURL is the base URL of the release downloads: append /<tag>/<file>.
 	ReleaseDownloadURL = "https://github.com/shipafk/shipafk/releases/download"
 	// ReleasePublicKey is the Base64 Ed25519 key that verifies a release's signed SHA256SUMS; empty when product.json has none, and then nothing installs or updates.
-	ReleasePublicKey = ""
+	ReleasePublicKey = "FP0+EJzAbmKv+AOVYeMXpvxNXvCbPhFyrmWAo44niX8="
 	// SelfHostRelayFreeGBMonth is the monthly traffic a self-hosted relay serves unthrottled, in GB.
 	SelfHostRelayFreeGBMonth = 5
 	// SelfHostRelayThrottleKbps is the speed limit of a self-hosted relay past that traffic, in kbit/s.

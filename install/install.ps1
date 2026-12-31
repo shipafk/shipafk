@@ -17,7 +17,7 @@
     $cli = 'shipafk'
     $apiUrl = 'https://api.github.com/repos/shipafk/shipafk/releases/latest'
     $downloadUrl = 'https://github.com/shipafk/shipafk/releases/download'
-    $releaseKey = ''
+    $releaseKey = 'FP0+EJzAbmKv+AOVYeMXpvxNXvCbPhFyrmWAo44niX8='
     $verifierSha256 = @{
         'amd64' = ''
         'arm64' = ''

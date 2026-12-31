@@ -18,7 +18,7 @@ cli='shipafk'
 daemon='shipafkd'
 api_url='https://api.github.com/repos/shipafk/shipafk/releases/latest'
 download_url='https://github.com/shipafk/shipafk/releases/download'
-release_key=''
+release_key='FP0+EJzAbmKv+AOVYeMXpvxNXvCbPhFyrmWAo44niX8='
 
 # verifier_sha256 prints the pinned SHA-256 of the verifier for "<os>/<arch>"; empty when unset.
 verifier_sha256() {
