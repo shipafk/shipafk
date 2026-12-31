@@ -36,6 +36,7 @@ var (
 	secretRef   = regexp.MustCompile(`secrets\.([A-Za-z0-9_]+)`)
 	writeAll    = regexp.MustCompile(`permissions:\s*write-all`)
 	inheritKey  = regexp.MustCompile(`^\s*secrets:\s*inherit`)
+	plainName   = regexp.MustCompile(`^\s*(?:-\s+)?name:\s+[^"'\s].*:(\s|$)`)
 )
 
 // policy is what check enforces on one workflow file.
@@ -103,6 +104,9 @@ func check(text string, p policy) []string {
 		}
 		if inheritKey.MatchString(c) {
 			add(n, "secrets: inherit")
+		}
+		if plainName.MatchString(c) {
+			add(n, "a name with a colon needs quotes (not valid YAML)")
 		}
 		if t := strings.TrimPrefix(strings.TrimSpace(c), "- "); strings.HasPrefix(t, "uses:") {
 			m := usesLine.FindStringSubmatch(line)
@@ -284,6 +288,7 @@ func TestF05_B_checkRejectsEachBrokenRule(t *testing.T) {
 		{"secrets inherit", good + "    secrets: inherit\n", policy{}, "secrets: inherit"},
 		{"no timeout", strings.Replace(good, "    timeout-minutes: 5\n", "", 1), policy{}, "timeout-minutes"},
 		{"tab indent", strings.Replace(good, "  push:", "\tpush:", 1), policy{}, "tab"},
+		{"unquoted colon in a name", good + "      - name: a (b: c)\n        run: id\n", policy{}, "needs quotes"},
 		{"no jobs", "name: t\non:\n  push:\npermissions:\n  contents: read\n", policy{}, "jobs"},
 		{"name literal", good + "# " + lits[0] + "\n", policy{lits: lits}, "brand literal"},
 		{"slug literal", good + "      - run: echo " + strings.ToUpper(lits[1]) + "\n", policy{lits: lits}, "brand literal"},
