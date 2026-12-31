@@ -34,6 +34,7 @@ import (
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/platform"
+	_ "github.com/shipafk/shipafk/internal/platform/all" // the providers cmd/daemon registers
 	"github.com/shipafk/shipafk/internal/testkit"
 	"github.com/shipafk/shipafk/internal/transport/client"
 	"github.com/shipafk/shipafk/internal/transport/conn"
