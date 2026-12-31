@@ -141,6 +141,9 @@ type rig struct {
 	server   noise.Keypair
 	serverID string
 	url      string
+
+	mu       sync.Mutex
+	accepted map[string]bool // devices whose connection the registry has announced
 }
 
 func newKeypair(t *testing.T) noise.Keypair {
@@ -170,6 +173,12 @@ func newRig(t *testing.T) *rig {
 	r.sec.Add(t, "server noise private key", string(r.server.Private))
 	r.devs = &rigDevices{db: db, holds: map[string]hold{}}
 	r.reg = conn.NewRegistry(r.log.Logger())
+	r.accepted = map[string]bool{}
+	r.reg.OnConnect(func(deviceID string) {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.accepted[deviceID] = true
+	})
 	r.svc = New(Config{DB: db, Notifier: r.reg, Clock: clk, Logger: r.log.Logger(), Conns: r.reg,
 		Push: func() (PushRegistrar, bool) { return r.push, true }, Audit: audit.New(db, clk)})
 
@@ -254,11 +263,24 @@ func (r *rig) dial(d dev) *conn.Secure {
 	return sc
 }
 
-// online waits until n distinct devices have a registered connection.
+// online waits until n distinct devices have a registered connection. A connection is
+// registered a moment before the check that closes one of a device revoked meanwhile, so
+// online also waits until the registry has announced each: from then on a revoke finds it.
 func (r *rig) online(n int, what string) {
 	r.t.Helper()
+	settled := func() bool {
+		online := r.reg.Online()
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		for deviceID := range online {
+			if !r.accepted[deviceID] {
+				return false
+			}
+		}
+		return len(online) == n
+	}
 	deadline := time.Now().Add(wait)
-	for r.reg.OnlineDevices() != n {
+	for !settled() {
 		if time.Now().After(deadline) {
 			r.t.Fatalf("%s: %d devices online, want %d", what, r.reg.OnlineDevices(), n)
 		}

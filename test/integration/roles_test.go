@@ -1176,8 +1176,8 @@ func f27Rows() []f27Row {
 
 		// Server.
 		{"server.status", "", false, f27Admins, none},
-		// This build cannot verify releases, so a start stops before it looks for one.
-		{"server.update.start", "", true, f27Code("failed_precondition", f27Admins), none},
+		// The harness reaches no release host, so a start stops there.
+		{"server.update.start", "", true, f27Code("unavailable", f27Admins), none},
 		// This daemon is not hosted, so these answer unavailable once the role check has passed.
 		{"server.packages.get", "", false, f27Code("unavailable", f27Admins), none},
 		{"server.packages.set", "", true, f27Code("unavailable", f27OwnerOnly), f27Params(map[string]any{"packages": []string{}})},

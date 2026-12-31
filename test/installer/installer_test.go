@@ -160,7 +160,7 @@ var verifierPairs = [][2]string{
 }
 
 // generate runs gen -repo core on a copy of product.json with release_public_key set to key
-// (empty: left as committed) and, when pins is not nil, -verifier-sums listing pins[goos/goarch]
+// (empty: none) and, when pins is not nil, -verifier-sums listing pins[goos/goarch]
 // for every platform (a placeholder hash where pins has none). It returns the output directory.
 func generate(t *testing.T, key string, pins map[string]string) string {
 	t.Helper()
@@ -173,6 +173,7 @@ func generate(t *testing.T, key string, pins map[string]string) string {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
+	doc["release_public_key"] = nil
 	if key != "" {
 		doc["release_public_key"] = key
 	}
@@ -290,8 +291,8 @@ func TestF05_A3_powershellInstallerVerifiesBeforeUnpacking(t *testing.T) {
 		}
 		at = i
 	}
-	if !strings.Contains(ps, "$releaseKey = ''") {
-		t.Errorf("tracked install.ps1 must carry no release key, so it refuses to run")
+	if strings.Count(ps, "'amd64' = ''") != 1 || strings.Count(ps, "'arm64' = ''") != 1 {
+		t.Errorf("tracked install.ps1 must pin no verifier, so it refuses to run")
 	}
 }
 

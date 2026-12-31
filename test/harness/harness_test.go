@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -269,4 +270,24 @@ func TestHarness_BaselineReportsALeakedGoroutine(t *testing.T) {
 	close(stop)
 	base.Wait = harness.Wait
 	base.Check(t)
+}
+
+func TestHarness_ReachesThisComputerOnly(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	dial := http.DefaultTransport.(*http.Transport).DialContext
+	c, err := dial(t.Context(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("a listener on this computer: %v", err)
+	}
+	_ = c.Close()
+	// A name and an address that exist nowhere, so a missing guard reaches nobody either.
+	for _, addr := range []string{"host.invalid:443", "192.0.2.1:443"} {
+		if c, err := dial(t.Context(), "tcp", addr); err == nil || !strings.Contains(err.Error(), "this computer only") {
+			t.Errorf("dial %s: connection %v, error %v, want the refusal of the harness", addr, c, err)
+		}
+	}
 }
