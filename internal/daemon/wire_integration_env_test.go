@@ -170,11 +170,12 @@ func TestF24_A3_daemonWiringHandsMemberEnvToTerminals(t *testing.T) {
 }
 
 // F-24 / F-05: the agent doctor check is registered in doctor.Default by the daemon
-// package (through doctor.Register, iterating internal/agent). At M3 no adapter is
-// registered, so it has nothing to check and passes. The environment is fake: no network,
-// no real home, no real tools.
-func TestF24_doctorAgentCheckRegisteredAndPassesWithNoAdapter(t *testing.T) {
+// package (through doctor.Register, iterating internal/agent). On a computer without the
+// agent it warns and says what to do. The environment is fake: no network, no real home, no
+// real tools, so an agent installed on the test computer is not found either.
+func TestF24_doctorAgentCheckRegisteredAndWarnsWithoutTheAgent(t *testing.T) {
 	home := t.TempDir()
+	t.Setenv("PATH", home)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("XDG_DATA_HOME", "")
@@ -203,7 +204,7 @@ func TestF24_doctorAgentCheckRegisteredAndPassesWithNoAdapter(t *testing.T) {
 	if len(found) != 1 {
 		t.Fatalf("doctor.Default ran the %q check %d times, want exactly once (SPEC F-05: doctor checks git, agent, ...)", "agent", len(found))
 	}
-	if found[0].Level != doctor.OK {
-		t.Errorf("agent check = %v %q, want ok with nothing registered to check", found[0].Level, found[0].Detail)
+	if found[0].Level != doctor.Warn || !strings.HasPrefix(found[0].Detail, "not found: ") || found[0].Fix == "" {
+		t.Errorf("agent check = %v %q, fix %q, want a warning that names the agent, with a fix", found[0].Level, found[0].Detail, found[0].Fix)
 	}
 }

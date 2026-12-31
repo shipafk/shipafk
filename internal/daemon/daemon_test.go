@@ -27,6 +27,7 @@ import (
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/platform"
+	_ "github.com/shipafk/shipafk/internal/platform/all" // the providers cmd/daemon registers
 	"github.com/shipafk/shipafk/internal/store"
 	"github.com/shipafk/shipafk/internal/version"
 )
