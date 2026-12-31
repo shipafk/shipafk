@@ -2,6 +2,7 @@ package daemon_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -644,13 +645,15 @@ func TestF06_B_lastSeenAtUpdatedAtHandshakeAccept(t *testing.T) {
 
 	before := time.Now().UnixMilli()
 	r.dialDevice(t, b.app.key, b.res.DeviceID)
-	after := time.Now().UnixMilli()
-	var accepted int64
-	if err := r.db.QueryRow(`SELECT last_seen_at FROM devices WHERE id = ?`, b.res.DeviceID).Scan(&accepted); err != nil {
-		t.Fatal(err)
+	// The device knows of the accept a moment before the daemon has stored it.
+	var accepted sql.NullInt64
+	for deadline := time.Now().Add(wait); !accepted.Valid && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if err := r.db.QueryRow(`SELECT last_seen_at FROM devices WHERE id = ?`, b.res.DeviceID).Scan(&accepted); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if accepted < before || accepted > after {
-		t.Errorf("last_seen_at %d after the accept, want between %d and %d", accepted, before, after)
+	if after := time.Now().UnixMilli(); !accepted.Valid || accepted.Int64 < before || accepted.Int64 > after {
+		t.Errorf("last_seen_at %v after the accept, want between %d and %d", accepted, before, after)
 	}
 	// A device that is connected is seen now, not when it connected.
 	asked := time.Now().UnixMilli()

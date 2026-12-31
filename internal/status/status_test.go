@@ -697,7 +697,8 @@ func TestF05_A1_statusOverCtlPrintsVersionOsArchShortIdNameLinkDevices(t *testin
 	ownerDev := r.device(owner, 0, ownerKey, false)
 	r.device(owner, 1, otherKey, false)
 	r.device(owner, 2, goneKey, true) // revoked: not paired any more
-	r.dial(ownerKey, ownerDev, "relay")
+	// Only an answer shows that the daemon counts the device as online.
+	r.dial(ownerKey, ownerDev, "relay").call("hello", `{}`)
 
 	code, out, errOut := runCLI("status")
 	if code != 0 {
