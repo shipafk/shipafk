@@ -10,6 +10,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/git"
+	"github.com/shipafk/shipafk/internal/gitops"
 	"github.com/shipafk/shipafk/internal/id"
 	"github.com/shipafk/shipafk/internal/integration"
 	"github.com/shipafk/shipafk/internal/job"
@@ -60,6 +61,14 @@ func initProject(d *Deps) error {
 	svc, err := project.New(project.Config{
 		DB: db, Git: runner, Clock: clk, IDs: ids, Logger: d.Log,
 		WorkspaceRoot: cfg.WorkspaceRoot, Hosted: cfg.Hosted, Home: home,
+		// The git module starts later, so its service is looked up when a commit is made.
+		Identity: func(ctx context.Context, memberID string) (string, string, error) {
+			repos, ok := Lookup[*gitops.Service](d)
+			if !ok {
+				return "", "", errors.New("daemon: the git module is not there")
+			}
+			return repos.Identity(ctx, memberID)
+		},
 	})
 	if err != nil {
 		return err

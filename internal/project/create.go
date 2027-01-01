@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/shipafk/shipafk/internal/brand"
 	ofs "github.com/shipafk/shipafk/internal/fs"
 	"github.com/shipafk/shipafk/internal/git"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -29,7 +31,9 @@ const (
 	maxSlug     = 40
 	maxSuffix   = 10000
 	emptyBranch = "main"
-	fallback    = "project" // the slug base of a name with no ASCII letter or digit
+	// firstMessage is the message of the first commit of an empty project.
+	firstMessage = "Initial commit"
+	fallback     = "project" // the slug base of a name with no ASCII letter or digit
 )
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -74,7 +78,11 @@ func (s *Service) createIn(ctx context.Context, req *rpc.Request, dataDir string
 	case "adopt":
 		id, err = s.adopt(ctx, p.Path, dataDir)
 	case "empty":
-		id, err = s.empty(ctx, p.Name)
+		caller, ok := req.Principal.(rpc.Caller)
+		if !ok {
+			return nil, errDenied
+		}
+		id, err = s.empty(ctx, caller.MemberID(), p.Name)
 	default: // github and url: the clone job of S58
 		return nil, errNoClone
 	}
@@ -154,8 +162,10 @@ func (s *Service) underHome(dir string) bool {
 	return err == nil && !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// empty creates <root>/<slug> and runs git init -b main in it, with no initial commit.
-func (s *Service) empty(ctx context.Context, name string) (string, error) {
+// empty creates <root>/<slug>, runs git init -b main in it and makes a first commit without
+// files, because a session on a branch of its own starts from a commit. Only a repository
+// that is made here gets one: an adopted or cloned one is left as it is.
+func (s *Service) empty(ctx context.Context, memberID, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", invalid("The project needs a name.")
@@ -179,6 +189,9 @@ func (s *Service) empty(ctx context.Context, name string) (string, error) {
 	}
 	id, err := "", s.cfg.Git.Init(ctx, dir, emptyBranch)
 	if err == nil {
+		err = s.firstCommit(ctx, dir, memberID)
+	}
+	if err == nil {
 		id, err = s.insert(ctx, slug, name, dir, emptyBranch, "", false)
 	}
 	if err != nil {
@@ -186,6 +199,23 @@ func (s *Service) empty(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// firstCommit makes the commit without files of a new empty project, in the member's name.
+func (s *Service) firstCommit(ctx context.Context, dir, memberID string) error {
+	author := git.Signature{Name: brand.Name, Email: brand.Slug + "@localhost"}
+	if s.cfg.Identity != nil {
+		if name, email, err := s.cfg.Identity(ctx, memberID); err == nil {
+			author = git.Signature{Name: name, Email: email}
+		} else {
+			s.log.Warn("the first commit of a project carries the server's name", "error_type", fmt.Sprintf("%T", err))
+		}
+	}
+	_, err := s.cfg.Git.Run(ctx, git.Cmd{Dir: dir, Sub: "commit",
+		Args:   []string{"-q", "--allow-empty", "--no-gpg-sign", "--no-verify", "-m", firstMessage},
+		Author: &author,
+	})
+	return err
 }
 
 // claim returns the first free slug for name: no projects row has it (archived rows count)

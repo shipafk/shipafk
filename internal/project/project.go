@@ -42,6 +42,10 @@ type Config struct {
 	WorkspaceRoot string // cloned and empty projects live at <WorkspaceRoot>/<slug>
 	Hosted        bool   // config.json hosted
 	Home          string // os.UserHomeDir in the daemon
+
+	// Identity returns the name and email of a member's commits, for the first commit of an
+	// empty project. Without it, or when it fails, that commit carries the server's own name.
+	Identity func(ctx context.Context, memberID string) (name, email string, err error)
 }
 
 // Service serves project.*.

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -374,9 +375,16 @@ func TestF10_B_slugSuffixOnCollisionIncludingArchivedAndExistingDir(t *testing.T
 	}
 }
 
-// PROJECTS-DEFAULTS: an empty project is <root>/<slug>, git init -b main, no commit.
-func TestF10_B_emptyProjectInitBMainNoInitialCommit(t *testing.T) {
-	e := newEnv(t)
+// PROJECTS-DEFAULTS: an empty project is <root>/<slug>, git init -b main, and one commit
+// without files in the member's name, from which a session can start.
+func TestF10_B_emptyProjectInitBMainWithAFirstCommit(t *testing.T) {
+	var asked string
+	e := newEnv(t, func(c *project.Config) {
+		c.Identity = func(_ context.Context, memberID string) (string, string, error) {
+			asked = memberID
+			return "Ada", "ada@example.invalid", nil
+		}
+	})
 	p := e.createEmpty("owner", "fresh")
 	if p.Slug != "fresh" || p.Adopted || p.DefaultBranch != "main" || p.Landing != "queue" ||
 		p.RemoteURL != nil || p.ArchivedAt != nil || p.SessionsActive != 0 || p.CreatedAt != t0.UnixMilli() {
@@ -389,11 +397,18 @@ func TestF10_B_emptyProjectInitBMainNoInitialCommit(t *testing.T) {
 	if top := mustGit(t, dir, "rev-parse", "--show-toplevel"); canon(t, top) != canon(t, dir) {
 		t.Fatalf("toplevel %q, want %q", top, dir)
 	}
-	if out, err := gitT(t, dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
-		t.Fatalf("HEAD resolves to %q, want no initial commit", out)
+	if got := mustGit(t, dir, "log", "--all", "--format=%an <%ae> %cn <%ce> %s"); got !=
+		"Ada <ada@example.invalid> Ada <ada@example.invalid> Initial commit" {
+		t.Fatalf("commits %q, want one of the member", got)
 	}
-	if refs := mustGit(t, dir, "for-each-ref"); refs != "" {
-		t.Fatalf("refs %q, want none", refs)
+	if asked == "" {
+		t.Fatal("the name of no member was asked for")
+	}
+	if files := mustGit(t, dir, "ls-tree", "-r", "HEAD"); files != "" {
+		t.Fatalf("the first commit holds %q, want no files", files)
+	}
+	if refs := mustGit(t, dir, "for-each-ref", "--format=%(refname)"); refs != "refs/heads/main" {
+		t.Fatalf("refs %q, want only the default branch", refs)
 	}
 	if got := entries(t, dir); !slices.Equal(got, []string{".git"}) {
 		t.Fatalf("empty project holds %v, want only .git", got)
@@ -401,6 +416,35 @@ func TestF10_B_emptyProjectInitBMainNoInitialCommit(t *testing.T) {
 	var path string
 	if err := e.db.QueryRow(`SELECT path FROM projects WHERE id = ?`, p.ID).Scan(&path); err != nil || canon(t, path) != canon(t, dir) {
 		t.Fatalf("row path %q (%v), want %q", path, err, dir)
+	}
+}
+
+// Without a name for the member the commit is still made, in the server's own name.
+func TestF10_B_theFirstCommitDoesNotNeedAName(t *testing.T) {
+	failing := func(c *project.Config) {
+		c.Identity = func(context.Context, string) (string, string, error) { return "", "", errors.New("no name") }
+	}
+	for what, mods := range map[string][]func(*project.Config){"none": nil, "failing": {failing}} {
+		e := newEnv(t, mods...)
+		e.createEmpty("owner", "fresh")
+		got := mustGit(t, filepath.Join(e.root, "fresh"), "log", "--format=%an <%ae>")
+		if want := brand.Name + " <" + brand.Slug + "@localhost>"; got != want {
+			t.Errorf("%s: author %q, want %q", what, got, want)
+		}
+	}
+}
+
+// A repository that is only adopted gets no commit of the server.
+func TestF10_B_anAdoptedRepositoryWithoutCommitsStaysSo(t *testing.T) {
+	e := newEnv(t)
+	dir := filepath.Join(e.home, "mine")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, dir, "init", "-b", "main")
+	e.adopt("owner", dir)
+	if out, err := gitT(t, dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		t.Fatalf("HEAD resolves to %q, want no commit", out)
 	}
 }
 
