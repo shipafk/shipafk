@@ -48,3 +48,41 @@ func TestF13_theTrustQuestionIsFoundAndAnswered(t *testing.T) {
 		}
 	}
 }
+
+// The question of 2.1.332, as it stood in a new hosted workspace, 100 columns wide.
+var trustCheckScreen = strings.Split(`
+ Accessing workspace:
+
+ /data/home/workspaces/demo
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team). If not, take a moment to review what's in
+ this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel`, "\n")
+
+func TestF13_theTrustQuestionWithALongTextIsFoundAndAnswered(t *testing.T) {
+	a := New(Options{})
+	q := a.StartQuestion(trustCheckScreen, "/data/home/workspaces/demo")
+	if q == nil || q.Tool != TrustTool || !strings.Contains(string(q.Input), `"question":"Do you trust this folder?"`) {
+		t.Fatalf("StartQuestion = %+v", q)
+	}
+	if w, _, done, err := q.Accept.Next(trustCheckScreen); string(w) != "\x1b[B" || done || err != nil {
+		t.Fatalf("first key %q, done %v, %v", w, done, err)
+	}
+	moved := strings.Split(strings.NewReplacer("❯ No", "  No", "  Yes", "❯ Yes").Replace(strings.Join(trustCheckScreen, "\n")), "\n")
+	if w, _, done, err := q.Accept.Next(moved); string(w) != "\r" || !done || err != nil {
+		t.Errorf("on yes: %q, done %v, %v", w, done, err)
+	}
+	// Without its answers it is only text, for example in a file that the agent shows.
+	if a.StartQuestion(trustCheckScreen[:13], "/x") != nil {
+		t.Error("the text alone is taken for the question")
+	}
+}

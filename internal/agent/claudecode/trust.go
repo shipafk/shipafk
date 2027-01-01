@@ -18,11 +18,22 @@ import (
 //	  Yes, I trust this repository
 //	enter to confirm · esc to cancel
 //
-// Older versions ask "Do you trust the files in this folder?" and number the answers.
+// Older versions ask "Do you trust the files in this folder?" and number the answers. Others
+// have a heading and a longer text, which is wrapped to the width of the terminal:
+//
+//	Accessing workspace:
+//	/work/repo
+//	Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+//	❯ No, exit
+//	  Yes, I trust this folder
 const TrustTool = "Trust"
+
+// trustQuestion stands for the longer text, of which a row holds only a part.
+const trustQuestion = "Do you trust this folder?"
 
 var (
 	trustTitle = regexp.MustCompile(`(?i)\btrust (this|the files in this) (folder|repository|workspace)\?$`)
+	trustCheck = regexp.MustCompile(`(?i)^quick safety check\b`)
 	trustYes   = regexp.MustCompile(`(?i)^(❯\s*)?([0-9]\.\s*)?yes, (i trust|proceed)`)
 
 	errTrustMenu = errors.New("claudecode: the trust question is not as expected")
@@ -33,8 +44,11 @@ func (a *Adapter) StartQuestion(screen []string, dir string) *agent.StartQuestio
 	title, yes := "", false
 	for _, row := range screen {
 		row = strings.TrimSpace(row)
-		if trustTitle.MatchString(row) {
+		switch {
+		case trustTitle.MatchString(row):
 			title = row
+		case trustCheck.MatchString(row):
+			title = trustQuestion
 		}
 		yes = yes || title != "" && trustYes.MatchString(row)
 	}
