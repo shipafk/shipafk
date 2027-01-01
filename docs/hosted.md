@@ -13,6 +13,16 @@ Plans and sizes are on the [pricing page](/pricing).
 
 To invite others, see [Teams and roles](teams.md).
 
+## Projects in your plan
+
+Your plan says how many active projects the workspace can have. The project list and the server status show how many are in use.
+
+Creating, cloning, adopting and restoring a project are refused when every place is taken. The app says `Project limit reached`. Archive a project that you do not need now, and its place is free at once. You can [restore it](sessions.md#archived-projects) later.
+
+An archived project does not count, but its files stay and still use the disk. If a plan allows fewer projects than are active, all of them keep working. You cannot add or restore one until enough are archived.
+
+A server of your own has no such limit.
+
 Every feature is on from the start, as on a server of your own. You can [turn features off](security.md#turn-features-off).
 
 ## Sleep and wake

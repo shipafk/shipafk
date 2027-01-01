@@ -15,6 +15,7 @@ import (
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/push"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/status"
@@ -40,11 +41,22 @@ func statusSources(d *Deps) status.Sources {
 			}
 			return status.RelayUse{}, false
 		},
-		Hosted: func() (status.Hosted, bool) {
-			if src, ok := Lookup[status.HostedSource](d); ok {
-				return src.Hosted()
+		Hosted: func(ctx context.Context) (status.Hosted, bool) {
+			src, ok := Lookup[status.HostedSource](d)
+			if !ok {
+				return status.Hosted{}, false
 			}
-			return status.Hosted{}, false
+			plan, known := src.Hosted()
+			if projects, ok := Lookup[*project.Service](d); ok && known {
+				active, limit, limited, err := projects.Usage(ctx)
+				switch {
+				case err != nil:
+					d.Log.Warn("the active projects could not be counted", "error", err)
+				case limited:
+					plan.Projects = &status.Projects{Active: active, Max: limit}
+				}
+			}
+			return plan, known
 		},
 	}
 }

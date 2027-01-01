@@ -136,6 +136,10 @@ func repoName(u string) string {
 // only, nil for the url source.
 func (c *cloner) clone(ctx context.Context, memberID, url, source string, env map[string]string) (any, error) {
 	s := c.s
+	// Looked at before the remote is asked, so that the answer comes at once, and again below.
+	if err := s.room(ctx); err != nil {
+		return nil, err
+	}
 	if !filepath.IsAbs(s.cfg.WorkspaceRoot) {
 		return nil, errNoRoot
 	}
@@ -152,6 +156,10 @@ func (c *cloner) clone(ctx context.Context, memberID, url, source string, env ma
 	}
 
 	s.create.Lock()
+	if err := s.room(ctx); err != nil {
+		s.create.Unlock()
+		return nil, err
+	}
 	slug, dir, err := s.claim(ctx, root, repoName(url), true)
 	if err != nil {
 		s.create.Unlock()

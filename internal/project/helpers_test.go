@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +64,7 @@ type env struct {
 	outside string
 	who     map[string]*principal
 	n       int
+	limit   atomic.Int64 // active projects that the plan allows; 0: not known
 }
 
 // members: owner, admin, alice (member), vera (viewer), carol (member without access rows).
@@ -106,6 +108,7 @@ func newEnv(t *testing.T, mods ...func(*project.Config)) *env {
 	cfg := project.Config{
 		DB: db, Git: runner, Clock: e.clk, IDs: e.ids, Logger: logs.Logger(),
 		WorkspaceRoot: e.root, Hosted: false, Home: e.home,
+		Limit: func() (int, bool) { n := int(e.limit.Load()); return n, n > 0 },
 	}
 	for _, f := range mods {
 		f(&cfg)

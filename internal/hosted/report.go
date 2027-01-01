@@ -66,6 +66,7 @@ type Report struct {
 type ReportAnswer struct {
 	Plan         string `json:"plan"`
 	Subscription string `json:"subscription"`
+	ProjectsMax  *int   `json:"projects_max"` // active projects that the plan allows; nil: no limit
 }
 
 // ReportSignedBytes are the control/1 signed bytes of a report (PROTOCOL.md section 12).
@@ -103,9 +104,10 @@ type Reporter struct {
 	Log     *slog.Logger   // nil: logs nowhere
 	RootCAs *x509.CertPool // nil: the system roots
 
-	mu     sync.Mutex
-	answer status.Hosted
-	known  bool
+	mu          sync.Mutex
+	answer      status.Hosted
+	projectsMax *int
+	known       bool
 
 	// The rest belongs to the loop.
 	client     *http.Client
@@ -122,6 +124,17 @@ func (r *Reporter) Hosted() (status.Hosted, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.answer, r.known
+}
+
+// ProjectLimit is how many active projects the plan of the last answer allows; false before
+// the first one and for a plan without a limit.
+func (r *Reporter) ProjectLimit() (limit int, known bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.projectsMax == nil {
+		return 0, false
+	}
+	return *r.projectsMax, true
 }
 
 // Start reports at once and then looks every ReportLook until stop is called. stop cancels a
@@ -267,7 +280,8 @@ func (r *Reporter) send(ctx context.Context, address string, revoked []string, n
 		return reportStatus(resp.StatusCode)
 	}
 	var a ReportAnswer
-	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReportAnswer)).Decode(&a); err != nil || a.Plan == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxReportAnswer)).Decode(&a); err != nil || a.Plan == "" ||
+		a.ProjectsMax != nil && *a.ProjectsMax < 1 {
 		return errReportAnswer
 	}
 	if a.Subscription != SubscriptionPastDue {
@@ -275,6 +289,6 @@ func (r *Reporter) send(ctx context.Context, address string, revoked []string, n
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.answer, r.known = status.Hosted{Plan: a.Plan, Subscription: a.Subscription}, true
+	r.answer, r.projectsMax, r.known = status.Hosted{Plan: a.Plan, Subscription: a.Subscription}, a.ProjectsMax, true
 	return nil
 }

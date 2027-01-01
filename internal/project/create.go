@@ -72,6 +72,9 @@ func (s *Service) createIn(ctx context.Context, req *rpc.Request, dataDir string
 	}
 	s.create.Lock()
 	defer s.create.Unlock()
+	if err := s.room(ctx); err != nil {
+		return nil, err
+	}
 	var id string
 	var err error
 	switch p.Source {

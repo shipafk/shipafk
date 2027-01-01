@@ -22,6 +22,7 @@ import (
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/hosted"
 	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/store"
 	"github.com/shipafk/shipafk/internal/testkit"
@@ -310,6 +311,68 @@ func TestF32_thePlanIsTheOneOfTheLastAnswer(t *testing.T) {
 	check(status.Hosted{Plan: "Team", Subscription: "active"}, true)
 }
 
+func TestF10_theProjectLimitIsTheOneOfTheLastAnswer(t *testing.T) {
+	control := m32s13NewControl(t)
+	control.reply(http.StatusForbidden, `{"code":"forbidden"}`)
+	r := m32s13NewRig(t, control, "report")
+	r.device(m32s13DeviceA, "m", 0)
+	r.address(control.url)
+	r.start()
+	check := func(what string, want int, known bool) {
+		t.Helper()
+		if got, ok := r.reporter.ProjectLimit(); ok != known || got != want {
+			t.Errorf("%s: ProjectLimit = %d %v, want %d %v", what, got, ok, want, known)
+		}
+	}
+	check("no answer yet", 0, false)
+
+	// A change of the revoked devices makes the next look send a report.
+	revoked := false
+	report := func(answer string) {
+		t.Helper()
+		control.reply(http.StatusOK, answer)
+		if revoked = !revoked; revoked {
+			r.exec(`UPDATE devices SET revoked_at = 5`)
+		} else {
+			r.exec(`UPDATE devices SET revoked_at = NULL`)
+		}
+		r.look()
+	}
+	control.reply(http.StatusOK, `{"plan":"Solo","subscription":"active","projects_max":3}`)
+	r.look()
+	r.look() // 1 minute
+	check("the first answer", 3, true)
+	report(`{"plan":"Pro","subscription":"active","projects_max":10}`)
+	check("a larger plan", 10, true)
+	// An answer that makes no sense changes nothing, as one that is not JSON.
+	control.reply(http.StatusOK, `{"plan":"Solo","subscription":"active","projects_max":0}`)
+	r.exec(`UPDATE devices SET revoked_at = NULL`)
+	r.look()
+	check("zero", 10, true)
+	if got, _ := r.reporter.Hosted(); got.Plan != "Pro" {
+		t.Errorf("the plan of an answer that cannot be used counts: %q", got.Plan)
+	}
+}
+
+func TestF10_anAnswerWithoutAProjectLimitIsNoLimit(t *testing.T) {
+	control := m32s13NewControl(t)
+	control.reply(http.StatusOK, `{"plan":"Solo","subscription":"active","projects_max":3}`)
+	r := m32s13NewRig(t, control, "report")
+	r.device(m32s13DeviceA, "m", 0)
+	r.address(control.url)
+	r.start()
+	r.look()
+	if got, known := r.reporter.ProjectLimit(); !known || got != 3 {
+		t.Fatalf("ProjectLimit = %d %v, want 3", got, known)
+	}
+	control.reply(http.StatusOK, `{"plan":"Solo","subscription":"active"}`)
+	r.exec(`UPDATE devices SET revoked_at = 5`)
+	r.look()
+	if got, known := r.reporter.ProjectLimit(); known {
+		t.Errorf("ProjectLimit = %d after an answer without one", got)
+	}
+}
+
 func TestF32_noRequestWithoutAnHTTPSControlAddress(t *testing.T) {
 	control := m32s13NewControl(t)
 	plain := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -374,5 +437,10 @@ func TestF32_aHostedDaemonReportsAndProvidesItsPlan(t *testing.T) {
 	looked(t, clk, s.ended)
 	if got, known := src.Hosted(); !known || got != (status.Hosted{Plan: "Solo", Subscription: "active"}) {
 		t.Errorf("Hosted = %+v %v", got, known)
+	}
+	if limit, ok := daemon.Lookup[project.LimitSource](s.deps); !ok {
+		t.Error("no LimitSource for the project module")
+	} else if n, known := limit.ProjectLimit(); known {
+		t.Errorf("ProjectLimit = %d, want none: the answer has no projects_max", n)
 	}
 }

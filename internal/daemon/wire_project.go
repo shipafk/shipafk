@@ -56,11 +56,22 @@ func initProject(d *Deps) error {
 	if err != nil {
 		return err
 	}
+	// The plan of a hosted server limits the active projects. The module that hears of it
+	// from the control plane starts later, so it is looked up when a project is added.
+	var limit func() (int, bool)
+	if cfg.Hosted {
+		limit = func() (int, bool) {
+			if src, ok := Lookup[project.LimitSource](d); ok {
+				return src.ProjectLimit()
+			}
+			return 0, false
+		}
+	}
 	clk := clock.Real{}
 	ids := id.NewGenerator(clk.Now)
 	svc, err := project.New(project.Config{
 		DB: db, Git: runner, Clock: clk, IDs: ids, Logger: d.Log,
-		WorkspaceRoot: cfg.WorkspaceRoot, Hosted: cfg.Hosted, Home: home,
+		WorkspaceRoot: cfg.WorkspaceRoot, Hosted: cfg.Hosted, Home: home, Limit: limit,
 		// The git module starts later, so its service is looked up when a commit is made.
 		Identity: func(ctx context.Context, memberID string) (string, string, error) {
 			repos, ok := Lookup[*gitops.Service](d)

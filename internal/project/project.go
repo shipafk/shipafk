@@ -26,7 +26,6 @@ var (
 	errDenied   = &rpc.Error{Code: serverError, DataCode: "permission_denied", Message: "You do not have access to this."}
 	errNotFound = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This project does not exist."}
 	errArchived = &rpc.Error{Code: serverError, DataCode: "failed_precondition", Message: "This project is archived."}
-	errNotBuilt = &rpc.Error{Code: serverError, DataCode: "unavailable", Message: "This is not available on this server yet."}
 )
 
 func invalid(reason string) error {
@@ -47,6 +46,10 @@ type Config struct {
 	// Identity returns the name and email of a member's commits, for the first commit of an
 	// empty project. Without it, or when it fails, that commit carries the server's own name.
 	Identity func(ctx context.Context, memberID string) (name, email string, err error)
+
+	// Limit is how many active projects the plan of a hosted server allows; known is false
+	// while the control plane has not said so. nil, as on a server of one's own: no limit.
+	Limit func() (limit int, known bool)
 }
 
 // Service serves project.*.
@@ -54,7 +57,7 @@ type Service struct {
 	cfg Config
 	log *slog.Logger
 
-	create sync.Mutex // one create at a time, so a slug and its folder are claimed once
+	create sync.Mutex // one create or restore at a time, so a slug, its folder and a place are claimed once
 
 	mu        sync.Mutex
 	onArchive []func(ctx context.Context, projectID string)
@@ -251,11 +254,6 @@ func (s *Service) archive(ctx context.Context, req *rpc.Request) (any, error) {
 		return nil, err
 	}
 	return oneResult{pr}, nil
-}
-
-// restore will take archived_at away again. Until it is built it refuses and changes nothing.
-func (s *Service) restore(context.Context, *rpc.Request) (any, error) {
-	return nil, errNotBuilt
 }
 
 // changed maps an UPDATE guarded by archived_at IS NULL that changed no row to not_found or

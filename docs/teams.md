@@ -19,7 +19,7 @@ Each server has exactly one **Owner**. The others are **Admins**, **Members** an
 | See server status and start an update | yes | yes | no | no |
 | Connect an integration for the whole server | yes | yes | no | no |
 | Connect an integration for themselves | yes | yes | yes | no |
-| Create and archive projects, change project settings | yes | yes | no | no |
+| Create, archive and restore projects, change project settings | yes | yes | no | no |
 | Start, prompt, rename, resume and approve their own sessions | yes | yes | yes | no |
 | View sessions in projects they have access to | yes | yes | yes | yes |
 | Interrupt or end another member's session, or remove its worktree | yes | yes | no | no |

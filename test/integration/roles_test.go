@@ -832,6 +832,23 @@ func (w *f27World) spareProject(t *testing.T) string {
 	return projectID
 }
 
+// archivedProject is a spareProject that is archived and whose folder is a repository.
+func (w *f27World) archivedProject(t *testing.T) string {
+	t.Helper()
+	projectID := w.spareProject(t)
+	var path string
+	if err := w.r.DB.QueryRow(`SELECT path FROM projects WHERE id = ?`, projectID).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	sessionGit(t, path, "init", "-b", "main")
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f27Exec(t, w, `UPDATE projects SET path = ?, archived_at = 2 WHERE id = ?`, real, projectID)
+	return projectID
+}
+
 func (w *f27World) serverConnection(t *testing.T) {
 	t.Helper()
 	w.proven(t, w.owner, "integration.connect.submit", map[string]any{
@@ -1202,9 +1219,8 @@ func f27Rows() []f27Row {
 		{"project.archive", "", true, f27Admins, func(t *testing.T, w *f27World, _ int) f27Call {
 			return f27Call{params: map[string]any{"project_id": w.spareProject(t)}}
 		}},
-		// Not built yet, so it answers unavailable once the role check has passed.
-		{"project.restore", "", true, f27Code("unavailable", f27Admins), func(t *testing.T, w *f27World, _ int) f27Call {
-			return f27Call{params: map[string]any{"project_id": w.spareProject(t)}}
+		{"project.restore", "", true, f27Admins, func(t *testing.T, w *f27World, _ int) f27Call {
+			return f27Call{params: map[string]any{"project_id": w.archivedProject(t)}}
 		}},
 
 		// Integrations and the agent's sign-in.

@@ -92,7 +92,11 @@ The copies stay on the server, in the project's git repository, up to 100 for ea
 
 Running sessions are parked, and their waiting approvals are closed. When the server starts again, it resumes them two at a time, the oldest first. A session that was in the middle of a turn is told to look at what is already done and to go on where it stopped. The app marks that prompt as sent by the server. After three restarts in a row without a prompt from you, the session waits instead. To turn this off for a project, set [`continue_after_restart`](project-file.md#continue_after_restart) to `false`.
 
-A session is ended when its project is archived.
+## Archived projects
+
+Archiving a project ends its sessions and takes it out of the project list. Its files stay on the server. **Restore project** in the settings of the archived project brings it back with its files and settings. The ended sessions stay ended; choose **Resume** to go on with one.
+
+A project can be restored while its folder is still there and is still a Git repository.
 
 ## Limits
 

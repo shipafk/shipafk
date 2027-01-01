@@ -14,6 +14,7 @@ import (
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/hosted"
 	"github.com/shipafk/shipafk/internal/identity"
+	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/rpc"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/transport/conn"
@@ -76,6 +77,9 @@ func HostedAdminModule(o HostedAdmin) Module {
 
 		reporter := &hosted.Reporter{DB: db, Server: srv, Clock: o.Clock, Log: d.Log, RootCAs: o.RootCAs}
 		if err := Provide[status.HostedSource](d, reporter); err != nil {
+			return err
+		}
+		if err := Provide[project.LimitSource](d, reporter); err != nil {
 			return err
 		}
 		stopReports := reporter.Start()

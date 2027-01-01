@@ -55,9 +55,17 @@ type RelayUse struct {
 }
 
 // Hosted is the plan of a hosted server; Subscription is active or past_due.
+// Projects is absent when the plan has no limit or it is not known.
 type Hosted struct {
-	Plan         string `json:"plan"`
-	Subscription string `json:"subscription"`
+	Plan         string    `json:"plan"`
+	Subscription string    `json:"subscription"`
+	Projects     *Projects `json:"projects,omitempty"`
+}
+
+// Projects is the number of active projects of the whole server and how many its plan allows.
+type Projects struct {
+	Active int `json:"active"`
+	Max    int `json:"max"`
 }
 
 // RunningSource counts what runs; false when it is not known.
@@ -79,7 +87,7 @@ type HostedSource interface{ Hosted() (Hosted, bool) }
 type Sources struct {
 	Running func(context.Context) (Running, bool)
 	Relay   func() (RelayUse, bool)
-	Hosted  func() (Hosted, bool)
+	Hosted  func(context.Context) (Hosted, bool)
 }
 
 // UpdateSource is the newer version the update module found, "" when none.
@@ -133,7 +141,7 @@ func ServerStatus(start time.Time, available func() string, read func(context.Co
 			}
 		}
 		if sources.Hosted != nil {
-			if v, ok := sources.Hosted(); ok {
+			if v, ok := sources.Hosted(ctx); ok {
 				res.Hosted = &v
 			}
 		}

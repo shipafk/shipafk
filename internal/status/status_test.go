@@ -33,6 +33,7 @@ import (
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/jsonschema"
 	"github.com/shipafk/shipafk/internal/platform"
+	"github.com/shipafk/shipafk/internal/project"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/store"
 	"github.com/shipafk/shipafk/internal/testkit"
@@ -594,6 +595,63 @@ func statusMembers(t *testing.T, extra ...daemon.Module) map[string]any {
 		t.Fatal(err)
 	}
 	return m
+}
+
+type fakeLimit int
+
+func (f fakeLimit) ProjectLimit() (int, bool) { return int(f), f > 0 }
+
+// The project module and the status module of a hosted daemon, with a plan that allows limit
+// projects (0: it has no limit) and three projects of which one is archived.
+func TestF10_serverStatusHasTheProjectsOfAHostedPlan(t *testing.T) {
+	for _, c := range []struct {
+		name, config string
+		limit        fakeLimit
+		want         any
+	}{
+		{"with a limit", `{"hosted":true}`, 3, map[string]any{"active": 2.0, "max": 3.0}},
+		{"over the limit", `{"hosted":true}`, 1, map[string]any{"active": 2.0, "max": 1.0}},
+		{"without a limit", `{"hosted":true}`, 0, nil},
+		{"not hosted", `{}`, 3, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, sec := newEnv(t)
+			if err := os.WriteFile(l.Config, []byte(c.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			plan := daemon.Module{Name: "probe-plan", Order: daemon.OrderHosted, Init: func(d *daemon.Deps) error {
+				return errors.Join(
+					daemon.Provide[status.HostedSource](d, fakeHosted{status.Hosted{Plan: "Solo", Subscription: "active"}, true}),
+					daemon.Provide[project.LimitSource](d, c.limit),
+				)
+			}}
+			r := start(t, l, moduleAt(t, daemon.OrderProject, "the project module"), plan)
+			for i, archived := range []any{nil, nil, 5} {
+				if _, err := r.db.Exec(`INSERT INTO projects (id, slug, name, path, default_branch, created_at, archived_at)
+					VALUES (?, ?, 'P', ?, 'main', 1, ?)`, fmt.Sprintf("p%d", i), fmt.Sprintf("p%d", i), fmt.Sprintf("/p%d", i), archived); err != nil {
+					t.Fatal(err)
+				}
+			}
+			key := newKey(t, sec)
+			a := r.dial(key, r.device(r.member("admin"), 1, key, false), "relay")
+			ans := a.call("server.status", `{}`)
+			if ans.Error != nil {
+				t.Fatalf("server.status answered %q", ans.errCode())
+			}
+			if err := schemas(t).Validate("server.status.result", ans.Result); err != nil {
+				t.Errorf("server.status result does not match its schema: %v", err)
+			}
+			var got struct {
+				Hosted map[string]any `json:"hosted"`
+			}
+			if err := json.Unmarshal(ans.Result, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Hosted["plan"] != "Solo" || !reflect.DeepEqual(got.Hosted["projects"], c.want) {
+				t.Errorf("hosted = %v, want projects %v", got.Hosted, c.want)
+			}
+		})
+	}
 }
 
 func TestF29_serverStatusWithoutSourcesHasNoNewMember(t *testing.T) {
