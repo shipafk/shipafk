@@ -53,4 +53,4 @@ Press `Ctrl-]` to leave. The agent goes on, and the session is on all your devic
 
 A command that the agent itself runs can read sessions, but it cannot allow or deny a question, change a session's permissions or open a session's terminal. Those are refused for every process that Claude Code started.
 
-This stops an agent that tries the obvious way. It is not a sandbox: the agent runs as the same user as the server. See the [threat model](threat-model.md).
+This stops an agent that tries the obvious way. It is not a sandbox: the agent runs as the same user as the server. See [Security and trust](security.md).
