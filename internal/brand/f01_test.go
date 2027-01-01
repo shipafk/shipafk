@@ -139,8 +139,11 @@ func fill(v any, key string) any {
 		if strings.HasPrefix(key, "price_") {
 			return json.Number("9")
 		}
-		if key == "release_public_key" { // the one field with a format: padded Base64 of 32 bytes
+		switch key { // the fields with a format
+		case "release_public_key": // padded Base64 of 32 bytes
 			return base64.StdEncoding.EncodeToString(make([]byte, 32))
+		case "apple_app_store_id": // the number of a store listing
+			return "1234567890"
 		}
 		return "set"
 	}
