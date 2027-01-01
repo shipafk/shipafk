@@ -47,6 +47,7 @@ project.create admin never server
 project.get viewer never project
 project.update admin never project
 project.archive admin never project
+project.restore admin never project
 fs.list viewer never project
 fs.read viewer never project
 fs.write member never project
@@ -401,8 +402,8 @@ func c3bMethodField(e c3bEntry, key string) string {
 
 // ---- tests ----
 
-// The table itself: 138 methods in 22 namespaces, no name twice (127 and the 11 of rewind,
-// fork, review and slash commands; the 127 are 116 plus the
+// The table itself: 139 methods in 22 namespaces, no name twice (127, the 11 of rewind,
+// fork, review and slash commands, and project.restore; the 127 are 116 plus the
 // S13 GitHub repository list, the two member profile methods,
 // session.worktree.remove, landing.continue, github.pr.update_branch,
 // integration.check, db.query.cancel, the two server.packages methods and
@@ -418,8 +419,8 @@ func TestF02_M0_c3b_table_is_the_designed_size(t *testing.T) {
 		seen[r.name] = true
 		ns[c3bFile(r.name)] = true
 	}
-	if len(rows) != 138 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 24 {
-		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 138, 22, 12, 24",
+	if len(rows) != 139 || len(ns) != 22 || len(c3bEvents) != 12 || len(c3bKinds) != 24 {
+		t.Errorf("table has %d methods, %d namespaces, %d events, %d kinds; want 139, 22, 12, 24",
 			len(rows), len(ns), len(c3bEvents), len(c3bKinds))
 	}
 }

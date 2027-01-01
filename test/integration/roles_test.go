@@ -1202,6 +1202,10 @@ func f27Rows() []f27Row {
 		{"project.archive", "", true, f27Admins, func(t *testing.T, w *f27World, _ int) f27Call {
 			return f27Call{params: map[string]any{"project_id": w.spareProject(t)}}
 		}},
+		// Not built yet, so it answers unavailable once the role check has passed.
+		{"project.restore", "", true, f27Code("unavailable", f27Admins), func(t *testing.T, w *f27World, _ int) f27Call {
+			return f27Call{params: map[string]any{"project_id": w.spareProject(t)}}
+		}},
 
 		// Integrations and the agent's sign-in.
 		{"github.repos.list", "", false, f27Workers, none},

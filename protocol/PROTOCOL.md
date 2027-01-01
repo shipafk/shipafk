@@ -313,7 +313,7 @@ JSON-RPC 2.0, one message per DATA frame on channel 0; a message never spans fra
 | `conflict` | the target changed concurrently (stale `if_match`, approval already decided) |
 | `invalid_argument` | malformed request or params |
 | `failed_precondition` | the current state does not allow the call (uncommitted changes, locked connection) |
-| `resource_exhausted` | a limit in SPEC 8.2 is reached |
+| `resource_exhausted` | a limit of the server or of its plan is reached |
 | `unavailable` | temporarily unavailable; the call may be retried |
 | `agent_not_signed_in` | the agent is not signed in |
 | `agent_missing` | the agent is not installed or too old |
@@ -703,7 +703,7 @@ Signed bytes: ASCII `control/1` (`636f6e74726f6c2f31`), one `0x00` byte, then th
 | `POST /v1/wake` | the device signing key (ECDSA P-256, SHA-256, DER) | `server_id`, `device_cert` (305 bytes), `ts` | `{"server_id":"srv_…","device_cert":"…","ts":…,"sig":"…"}` |
 | `POST /v1/server/report` | the server signing key (Ed25519) | `server_id`, `revoked`, `ts` | `{"server_id":"srv_…","revoked":[…],"ts":…,"sig":"…"}` |
 
-The signed field `revoked` is the device ids of the body's `revoked` array, joined with `,` in the order of the body; for an empty array it is empty (length 0). A report answers `200 {"plan":"…","subscription":"…"}`, where `subscription` is `active` or `past_due`.
+The signed field `revoked` is the device ids of the body's `revoked` array, joined with `,` in the order of the body; for an empty array it is empty (length 0). A report answers `200 {"plan":"…","subscription":"…"}`, where `subscription` is `active` or `past_due`. The answer may also have `projects_max`, a whole number of at least 1: how many active projects the plan allows. Without it there is no limit.
 
 The prefix `control/1` differs from `device-cert/1`, `relay/1`, `push/1` and `proof/1`, and each ends at its `0x00` byte, so `control/1` bytes are never bytes of another kind.
 

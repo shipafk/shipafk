@@ -191,6 +191,7 @@ var table = map[string]MethodInfo{
 	"project.create":             {Name: "project.create", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeServer},
 	"project.get":                {Name: "project.get", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"project.list":               {Name: "project.list", MinRole: RoleViewer, Proof: ProofNever, Scope: ScopeServer},
+	"project.restore":            {Name: "project.restore", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"project.update":             {Name: "project.update", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeProject, ScopeKey: "project_id"},
 	"server.packages.get":        {Name: "server.packages.get", MinRole: RoleAdmin, Proof: ProofNever, Scope: ScopeServer},
 	"server.packages.set":        {Name: "server.packages.set", MinRole: RoleOwner, Proof: ProofNever, Scope: ScopeServer},

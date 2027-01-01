@@ -145,6 +145,24 @@
         "required": ["project"],
         "additionalProperties": false
       }
+    },
+    "project.restore": {
+      "description": "Bring an archived project back to the default list; its ended sessions stay ended. resource_exhausted when the plan of a hosted server allows no further active project.",
+      "x-min-role": "admin",
+      "x-proof": "never",
+      "x-scope": "project",
+      "params": {
+        "type": "object",
+        "properties": {"project_id": {"$ref": "common.json#/$defs/ulid"}},
+        "required": ["project_id"],
+        "additionalProperties": false
+      },
+      "result": {
+        "type": "object",
+        "properties": {"project": {"$ref": "#/$defs/project"}},
+        "required": ["project"],
+        "additionalProperties": false
+      }
     }
   }
 }

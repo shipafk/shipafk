@@ -111,7 +111,17 @@
             "description": "The plan of a hosted server; absent when not known.",
             "properties": {
               "plan": {"type": "string"},
-              "subscription": {"enum": ["active", "past_due"]}
+              "subscription": {"enum": ["active", "past_due"]},
+              "projects": {
+                "type": "object",
+                "description": "Active projects of the whole server and how many the plan allows; absent when there is no limit or it is not known. active can be larger than max.",
+                "properties": {
+                  "active": {"type": "integer", "minimum": 0},
+                  "max": {"type": "integer", "minimum": 1}
+                },
+                "required": ["active", "max"],
+                "additionalProperties": false
+              }
             },
             "required": ["plan", "subscription"],
             "additionalProperties": false

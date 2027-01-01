@@ -26,6 +26,7 @@ var (
 	errDenied   = &rpc.Error{Code: serverError, DataCode: "permission_denied", Message: "You do not have access to this."}
 	errNotFound = &rpc.Error{Code: serverError, DataCode: "not_found", Message: "This project does not exist."}
 	errArchived = &rpc.Error{Code: serverError, DataCode: "failed_precondition", Message: "This project is archived."}
+	errNotBuilt = &rpc.Error{Code: serverError, DataCode: "unavailable", Message: "This is not available on this server yet."}
 )
 
 func invalid(reason string) error {
@@ -81,6 +82,7 @@ func (s *Service) Register(r *rpc.Router) {
 	r.Register("project.create", s.createProject)
 	r.Register("project.update", s.update)
 	r.Register("project.archive", s.archive)
+	r.Register("project.restore", s.restore)
 }
 
 // Resolve is the project_id scope resolver: the id must name a projects row.
@@ -249,6 +251,11 @@ func (s *Service) archive(ctx context.Context, req *rpc.Request) (any, error) {
 		return nil, err
 	}
 	return oneResult{pr}, nil
+}
+
+// restore will take archived_at away again. Until it is built it refuses and changes nothing.
+func (s *Service) restore(context.Context, *rpc.Request) (any, error) {
+	return nil, errNotBuilt
 }
 
 // changed maps an UPDATE guarded by archived_at IS NULL that changed no row to not_found or

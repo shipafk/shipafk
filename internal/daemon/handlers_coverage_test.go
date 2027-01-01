@@ -64,6 +64,7 @@ var methodRows = []methodRow{
 	{"S11-M32", "", []string{"server.packages.get", "server.packages.set", "server.restart"}},
 	{"S1-M36", "", []string{"agent.commands", "git.changes", "git.changes.diff", "session.configure", "session.fork", "session.review", "session.rewind"}},
 	{"S1-M36", "", []string{"github.pr.files", "github.pr.thread.reply", "github.pr.thread.resolve", "github.pr.threads"}},
+	{"S2-M37", "", []string{"project.restore"}},
 	// No method is deferred. A new one needs a handler, or a row here with its milestone.
 }
 

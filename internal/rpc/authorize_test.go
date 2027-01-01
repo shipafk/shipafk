@@ -43,6 +43,7 @@ project.create admin
 project.get viewer
 project.update admin
 project.archive admin
+project.restore admin
 fs.list viewer
 fs.read viewer
 fs.write member
@@ -263,8 +264,8 @@ func f27Report(t *testing.T, problems []string) {
 
 func TestF27_A1_gateLevelRoleMatrix(t *testing.T) {
 	table := f27Table(t)
-	if len(table) != 138 {
-		t.Fatalf("the 4.6 table has %d methods, want 138", len(table))
+	if len(table) != 139 {
+		t.Fatalf("the 4.6 table has %d methods, want 139", len(table))
 	}
 	want := slices.Sorted(func(yield func(string) bool) {
 		for k := range table {
