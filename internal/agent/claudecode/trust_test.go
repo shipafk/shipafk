@@ -86,3 +86,15 @@ func TestF13_theTrustQuestionWithALongTextIsFoundAndAnswered(t *testing.T) {
 		t.Error("the text alone is taken for the question")
 	}
 }
+
+// A menu with other words must never get a prompt, because Enter would choose its first answer.
+func TestF13_anUnknownMenuIsAQuestionForTheTerminal(t *testing.T) {
+	a := New(Options{})
+	menu := []string{" New terms", " ❯ Later", "   Accept", " Enter to confirm · Esc to cancel"}
+	if q := a.StartQuestion(menu, "/x"); q == nil || q.Accept != nil {
+		t.Errorf("StartQuestion = %+v", q)
+	}
+	if q := a.StartQuestion([]string{"❯ Try \"fix the tests\"", "  ? for shortcuts"}, "/x"); q != nil {
+		t.Errorf("the line for the prompt is taken for a question: %+v", q)
+	}
+}

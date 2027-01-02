@@ -34,7 +34,9 @@ import (
 )
 
 const (
-	startWait   = 10 * time.Second // for the first start signal of an agent
+	// startWait is for the first start signal of an agent. The very first start on a new
+	// machine took longer than ten seconds, and a prompt typed then answers its question.
+	startWait   = time.Minute
 	confirmWait = 5 * time.Second  // for the hook to report a typed prompt
 	submitWait  = time.Second      // for the report of a prompt, before Enter is pressed again
 	submitTries = 4                // how often it is pressed again

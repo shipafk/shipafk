@@ -610,3 +610,43 @@ func TestF13_theFirstQuestionCanBeAnsweredInTheTerminal(t *testing.T) {
 	h.s.agentStarted(v.ID)
 	h.until("the prompt", func() bool { return strings.HasPrefix(string(proc.Input()), "a task\r") })
 }
+
+// The very first start on a new machine takes long. A prompt typed meanwhile would land in the
+// question whether the folder is trusted, where Enter says no.
+func TestF13_aSlowFirstStartGetsNoPromptEarly(t *testing.T) {
+	clk := clock.NewFake(time.UnixMilli(1_765_000_000_000))
+	h := newRunHarness(t, func(c *Config) { c.Clock = clk })
+	h.silent = true
+	v := h.start(runRequest(storeProject, "slow", "a task"))
+	h.until("the agent", func() bool { return h.fake.Count() == 1 && clk.Pending() > 0 })
+	proc, _ := h.process(v.ID)
+	clk.Advance(startWait - time.Second)
+	time.Sleep(50 * time.Millisecond)
+	if in := string(proc.Input()); in != "" {
+		t.Fatalf("%q was typed before the agent had started", in)
+	}
+	h.s.agentStarted(v.ID)
+	h.until("the prompt", func() bool { return strings.HasPrefix(string(proc.Input()), "a task\r") })
+}
+
+func TestF13_nothingIsTypedIntoAnUnknownQuestion(t *testing.T) {
+	asked := &intakeApprovals{}
+	clk := clock.NewFake(time.UnixMilli(1_765_000_000_000))
+	h := newRunHarness(t, asked.use, func(c *Config) { c.Clock = clk })
+	h.silent, h.adapter.asks, h.adapter.unknown = true, true, true
+	v := h.start(runRequest(storeProject, "unknown", "a task"))
+	h.until("the agent", func() bool { return h.fake.Count() == 1 && clk.Pending() > 0 })
+	proc, _ := h.process(v.ID)
+	h.until("the question is seen", func() bool { return h.adapter.looked.Load() > 0 })
+	time.Sleep(50 * time.Millisecond)
+	clk.Advance(10 * startWait)
+	time.Sleep(50 * time.Millisecond)
+	if in := string(proc.Input()); in != "" {
+		t.Fatalf("%q was typed into the question", in)
+	}
+	if n := len(h.events(v.ID, "approval_requested")); n != 0 {
+		t.Errorf("%d approvals for a question that only the terminal can answer", n)
+	}
+	h.s.agentStarted(v.ID)
+	h.until("the prompt", func() bool { return strings.HasPrefix(string(proc.Input()), "a task\r") })
+}

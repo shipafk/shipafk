@@ -62,6 +62,10 @@ func (s *Service) watchStart(ctx context.Context, r *run, asked chan<- *agent.St
 // device, as an approval, or in the agent's own terminal. It reports whether the agent has
 // started then.
 func (s *Service) answerStart(r *run, q *agent.StartQuestion) bool {
+	if q.Accept == nil {
+		s.log.Warn("an agent asks something unknown before it starts; its terminal has the question", "session_id", r.id)
+		return s.startedInTerminal(r)
+	}
 	ctx := context.WithoutCancel(r.ctx)
 	v, err := s.Get(ctx, r.id)
 	if err != nil {

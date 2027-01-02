@@ -171,7 +171,8 @@ const (
 type StartQuestion struct {
 	Tool  string          // the name the request has for the member
 	Input json.RawMessage // what it is about, an object
-	// Accept answers yes. Any other answer ends the session.
+	// Accept answers yes. Any other answer ends the session. nil: the adapter does not know
+	// the question, so only the agent's own terminal can answer it, and nothing is typed.
 	Accept Dialog
 }
 

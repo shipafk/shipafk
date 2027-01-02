@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,6 +214,8 @@ type runAdapter struct {
 	rewinds   []string // "prompt|skip" of each dialog that was asked for
 	rewindErr error
 	asks      bool // the first screen asks a question
+	unknown   bool // it is one that the adapter does not know
+	looked    atomic.Int32
 	detectErr error
 	noCommand bool
 	settings  string // when set, where the adapter wants its file
@@ -266,6 +269,10 @@ func (a *runAdapter) ForkCommand(from string, spec agent.SessionSpec) agent.Comm
 func (a *runAdapter) StartQuestion([]string, string) *agent.StartQuestion {
 	if !a.asks {
 		return nil
+	}
+	if a.unknown {
+		a.looked.Add(1)
+		return &agent.StartQuestion{}
 	}
 	return &agent.StartQuestion{Tool: "Trust", Input: json.RawMessage(`{"question":"Trust?"}`), Accept: runDialog{line: "<yes>"}}
 }
@@ -853,14 +860,14 @@ func TestF13_hooksCallTheCommandLineProgramBesideTheDaemon(t *testing.T) {
 	}
 }
 
-func TestF13_firstPromptWaitsTenSecondsWithoutAStartSignal(t *testing.T) {
+func TestF13_firstPromptWaitsAMinuteWithoutAStartSignal(t *testing.T) {
 	clk := clock.NewFake(time.UnixMilli(1_765_000_000_000))
 	h := newRunHarness(t, func(c *Config) { c.Clock = clk })
 	h.silent = true
 	v := h.start(runRequest(storeProject, "slow", "a task"))
 	h.until("the wait", func() bool { return h.fake.Count() == 1 && clk.Pending() == 1 })
 	proc, _ := h.process(v.ID)
-	clk.Advance(9 * time.Second)
+	clk.Advance(startWait - time.Second)
 	if len(proc.Input()) != 0 || h.get(v.ID).State != StateStarting {
 		t.Fatal("the prompt was typed too early")
 	}
