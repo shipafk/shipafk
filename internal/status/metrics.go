@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/shipafk/shipafk/internal/balloon"
 )
 
 // Metrics is what the system says about itself. A nil value could not be read.
@@ -359,7 +361,8 @@ func linuxMemory(m *Metrics, src linuxSource, fail failFunc) {
 			fail("memory_used", err)
 			return
 		}
-		setMemory(m, *total, *available)
+		lent := int64(min(balloon.Lent(src.readFile), uint64(*total)))
+		setMemory(m, *total, min(*available+lent, *total))
 		return
 	}
 	used, err := cgroupMemoryUsed(src, v2)

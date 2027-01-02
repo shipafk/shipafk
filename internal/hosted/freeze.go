@@ -5,13 +5,13 @@ import (
 	"os"
 	"time"
 
-	"github.com/shipafk/shipafk/internal/brand"
+	"github.com/shipafk/shipafk/internal/balloon"
 )
 
 // EnvAwakeFile is the variable of a machine that freezes an idle server instead of stopping
 // it. It names the file whose time the server renews while it is needed. The image looks at
 // that time and keeps the machine awake.
-const EnvAwakeFile = brand.EnvPrefix + "AWAKE_FILE"
+const EnvAwakeFile = balloon.EnvAwakeFile
 
 // AwakeFile is the path in EnvAwakeFile; "" on every other machine.
 func AwakeFile() string { return os.Getenv(EnvAwakeFile) }

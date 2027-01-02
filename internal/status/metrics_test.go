@@ -7,12 +7,15 @@ import (
 	"io/fs"
 	"log/slog"
 	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/shipafk/shipafk/internal/balloon"
 )
 
 // ---- helpers ----
@@ -128,6 +131,21 @@ func TestF29_linuxHostSamples(t *testing.T) {
 	wantInt(t, "mem_used", m.MemUsed, 4000000*1024) // total minus available, not minus free
 	wantInt(t, "uptime_s", m.UptimeS, 3600)
 	wantFailed(t, failed)
+}
+
+func TestF33_memoryThatAHostedMachineLentIsNotUsed(t *testing.T) {
+	t.Setenv(balloon.EnvAwakeFile, "/run/awake")
+	files := hostFiles()
+	page := int64(os.Getpagesize())
+	files["/proc/vmstat"] = []string{"balloon_inflate 30000\nballoon_deflate 10000\n"}
+	m, failed := readLinux(files)
+	wantInt(t, "mem_total", m.MemTotal, 16000000*1024)
+	wantInt(t, "mem_used", m.MemUsed, 4000000*1024-20000*page)
+	wantFailed(t, failed)
+
+	files["/proc/vmstat"] = []string{"balloon_inflate 99999999\n"} // more than there is
+	m, _ = readLinux(files)
+	wantInt(t, "mem_used", m.MemUsed, 0)
 }
 
 func TestF29_linuxContainerWithLowerLimits(t *testing.T) {

@@ -6,10 +6,12 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/shipafk/shipafk/internal/balloon"
 )
 
 // systemMemory is the memory in bytes that new processes can use without swapping:
-// MemAvailable of /proc/meminfo.
+// MemAvailable of /proc/meminfo, and what a hosted machine gets back when it needs it.
 func systemMemory() (uint64, error) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
@@ -25,7 +27,7 @@ func systemMemory() (uint64, error) {
 			if err != nil {
 				return 0, err
 			}
-			return kib * 1024, nil
+			return kib*1024 + balloon.Lent(os.ReadFile), nil
 		}
 	}
 	if err := lines.Err(); err != nil {
