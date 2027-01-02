@@ -6,7 +6,7 @@ Plans and sizes are on the [pricing page](/pricing).
 
 ## Get started
 
-1. Choose a plan on the [pricing page](/pricing), sign in, pick a name and a region, and pay.
+1. Choose a plan on the [pricing page](/pricing), sign in, pick a name, and pay. Workspaces run in the US.
 2. The workspace page shows the setup progress.
 3. Scan the pairing code with the app, or choose **Open in app** on your phone. The code works once, for one hour.
 4. In the app, sign in to the coding agent with your own account and add a project.
@@ -27,23 +27,33 @@ Every feature is on from the start, as on a server of your own. You can [turn fe
 
 ## Sleep and wake
 
-A workspace stops after 15 minutes in which nothing needs it. It stays up while:
+A workspace falls asleep after about 5 minutes in which nothing needs it. Everything that runs is frozen, and goes on where it was when you open the app. It stays awake while:
 
 - a device is connected;
-- a session is working, or has asked for an approval in the last 15 minutes;
+- a session is working, or has asked for an approval in the last 5 minutes;
 - an action is running, a landing is running or an upload is being received;
 - a service marked `"keep_alive": true` in [the project file](project-file.md) is running in the main checkout, or waits to be restarted there.
 
-**A command you start in a shell terminal does not keep the workspace up, and neither does a service unless it is marked.** When you disconnect, they can be stopped. A marked service that keeps crashing is restarted 5 times, then shows as Crashed and no longer counts. The mark has no effect on your own server. See [Actions and services](actions.md#keep-a-hosted-workspace-up). A session's background tasks keep it up for at most 4 hours. Scheduled prompts do not.
+**A command you start in a shell terminal does not keep the workspace awake, and neither does a service unless it is marked.** When you disconnect, they freeze until you come back. A marked service that keeps crashing is restarted 5 times, then shows as Crashed and no longer counts. The mark has no effect on your own server. See [Actions and services](actions.md#keep-a-hosted-workspace-up). A session's background tasks keep it awake for at most 4 hours. Scheduled prompts do not.
 
-Before it stops, the running sessions are parked. When you come back they show **Continue**.
+While it sleeps, our provider keeps what your programs had in memory, next to the disk. Connections to other machines do not survive the sleep. Programs that hold one have to connect again.
+
+Sometimes a workspace has to start anew instead of waking: after an update, a restart, or when our provider could not keep what was frozen. Your files are all there. Sessions that ran then show **Continue**, and commands in shell terminals have ended.
+
+The plan **Always on** never sleeps.
 
 To wake it, open the app. You can also choose **Wake workspace** on the workspace page. The app may show:
 
 | Message | What to do |
 |---|---|
 | `Your workspace did not start in time.` | Try again. |
-| `This workspace is paused.` | Check your email and the billing page. |
+| `This workspace is paused.` | Check your email, the workspace page and the billing page. |
+
+## How much your plan includes
+
+Each plan is meant for a number of hours of agent work a month, such as editing, building and testing. The hours are a guide. What counts is what the work uses: processor time, memory and disk. Several agents at once, or long builds, use more of a month than one agent that edits. Nothing counts while the workspace sleeps.
+
+The workspace page shows how much of the month is used. We email you at 80%. When all of it is used, the workspace sleeps until the first day of the next month (UTC), or until you choose a larger plan. Nothing is deleted.
 
 ## No root access
 
@@ -74,7 +84,7 @@ A package shows `Installs at next boot`, `Installed`, `Install failed` or `Remov
 
 ## Updates
 
-A new server version reaches your workspace the next time it starts after being stopped. For a security update we email you, and a workspace that has not stopped is restarted after 7 days. The coding agent updates itself.
+A new server version is installed while your workspace sleeps. It then starts anew the next time. For a security update we email you, and a workspace that has not slept is restarted after 7 days. The coding agent updates itself.
 
 ## Lost devices
 
@@ -97,7 +107,7 @@ Everything written after that snapshot is lost. We do the restore; you cannot st
 
 We run the machine. **We could technically access everything on it, including your code, files and sessions.** End-to-end encryption protects you from the relay and the network, not from whoever runs the machine. See [Security and trust](security.md#who-can-see-what).
 
-The workspace also tells our service which of its devices are revoked, by id, so that they cannot wake it. It gets back your plan and the state of your subscription.
+The workspace also tells our service which of its devices are revoked, by id, so that they cannot wake it. It gets back your plan and the state of your subscription. To count what you have used, we see how much processor time, memory and disk the workspace needs, not what for.
 
 The [privacy policy](/privacy) says what our services store and how access is limited.
 
