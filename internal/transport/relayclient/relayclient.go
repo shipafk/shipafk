@@ -150,6 +150,7 @@ type Client struct {
 	log    *slog.Logger
 	http   *http.Client  // pacedHTTP: control and accept sockets
 	slots  chan struct{} // accept rounds in flight
+	redial chan struct{} // holds the request of Redial
 
 	mu    sync.Mutex
 	usage *Usage    // the newest relay.usage; nil before the first one
@@ -211,7 +212,8 @@ func New(cfg Config) (*Client, error) {
 		return nil, errConfig
 	}
 	c := &Client{base: strings.TrimRight(cfg.URL, "/"), srv: cfg.Identity, serve: cfg.Serve,
-		clk: cfg.Clock, jitter: cfg.Jitter, log: cfg.Logger, slots: make(chan struct{}, maxInFlight)}
+		clk: cfg.Clock, jitter: cfg.Jitter, log: cfg.Logger, slots: make(chan struct{}, maxInFlight),
+		redial: make(chan struct{}, 1)}
 	if c.clk == nil {
 		c.clk = clock.Real{}
 	}
@@ -225,6 +227,31 @@ func New(cfg Config) (*Client, error) {
 	return c, nil
 }
 
+// Redial gives up the control socket, or the try to open one, and opens another soon. It is
+// for a machine that was frozen: its sockets are dead, and nothing has told them.
+func (c *Client) Redial() {
+	select {
+	case c.redial <- struct{}{}:
+	default: // one is asked for already
+	}
+}
+
+// controlOrRedial is control, ended early by Redial.
+func (c *Client) controlOrRedial(ctx context.Context, pipes *sync.WaitGroup) (time.Duration, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		select {
+		case <-c.redial:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	defer func() { cancel(); <-asked }()
+	return c.control(ctx, pipes)
+}
+
 // Run keeps the control socket up, reconnecting with bounded jittered backoff, until ctx
 // ends. When it returns, the control socket, every pipe and every goroutine have ended.
 func (c *Client) Run(ctx context.Context) error {
@@ -232,7 +259,7 @@ func (c *Client) Run(ctx context.Context) error {
 	defer pipes.Wait()
 	retries := 0
 	for {
-		up, err := c.control(ctx, &pipes)
+		up, err := c.controlOrRedial(ctx, &pipes)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -247,6 +274,8 @@ func (c *Client) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			t.Stop()
 			return nil
+		case <-c.redial:
+			t.Stop()
 		case <-t.C():
 		}
 	}

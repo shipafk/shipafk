@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/shipafk/shipafk/internal/config"
+	"github.com/shipafk/shipafk/internal/hosted"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/status"
 	"github.com/shipafk/shipafk/internal/transport/conn"
@@ -51,6 +52,14 @@ func initRelay(d *Deps) error {
 	done := make(chan struct{}, len(clients))
 	for _, c := range clients {
 		go func() { _ = c.Run(ctx); done <- struct{}{} }()
+	}
+	if hosted.AwakeFile() != "" {
+		go hosted.WatchThaw(ctx, func() {
+			d.Log.Info("relay: the machine was frozen, connecting again")
+			for _, c := range clients {
+				c.Redial()
+			}
+		})
 	}
 	d.OnStop(func() error {
 		cancel()

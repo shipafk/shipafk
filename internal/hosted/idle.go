@@ -22,7 +22,8 @@ const (
 )
 
 // Idle stops a server that nothing has needed for After: it blocks new connections, looks
-// once more, parks the sessions and asks for the exit with ExitIdle.
+// once more, parks the sessions and asks for the exit with ExitIdle. With Awake it stops
+// nothing: the machine freezes the server, with everything that runs, once Awake is silent.
 type Idle struct {
 	Clock clock.Clock   // nil: the real clock
 	After time.Duration // 0: never
@@ -37,6 +38,10 @@ type Idle struct {
 	Park   func(context.Context) error // parks the sessions; after an error they run again
 	Resume func()                      // resumes what Park parked
 	Exit   func(code int)
+
+	// Awake tells a machine that freezes an idle server that this one is needed. It is called
+	// at every look until nothing has needed the server for After. nil: the server stops.
+	Awake func() error
 }
 
 // Start looks every IdleLook until stop is called or the exit was asked for. stop waits for
@@ -92,12 +97,18 @@ func (i Idle) run(ctx context.Context, timer clock.Timer) {
 			since = time.Time{}
 		case since.IsZero():
 			since = now
+		case i.Awake != nil:
 		case now.Sub(since) >= i.After:
 			// A stop from outside does not cut the parking short.
 			if i.stop(context.WithoutCancel(ctx)) {
 				return
 			}
 			since, last = time.Time{}, "-"
+		}
+		if i.Awake != nil && (busy || now.Sub(since) < i.After) {
+			if err := i.Awake(); err != nil {
+				i.Log.Warn("idle stop: the machine was not told that the server is needed", "error_type", fmt.Sprintf("%T", err))
+			}
 		}
 		timer.Reset(IdleLook)
 	}

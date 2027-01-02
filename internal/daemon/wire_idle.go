@@ -113,7 +113,7 @@ func landingCheck(db *sql.DB) hosted.Check {
 }
 
 // IdleModule stops a hosted server that nothing has needed for the idle time of
-// config.json, measured on clk. On a server that is not hosted, or with an idle time of 0,
+// config.json, measured on clk, or lets its machine freeze it (hosted.EnvAwakeFile). On a server that is not hosted, or with an idle time of 0,
 // it does nothing. A running service keeps the server up only when it is marked keep-alive
 // and runs in the main checkout; the action module registers that check.
 func IdleModule(clk clock.Clock) Module {
@@ -154,11 +154,15 @@ func IdleModule(clk clock.Clock) Module {
 			own = append(own, landingCheck(db))
 		}
 
+		var awake func() error
+		if file := hosted.AwakeFile(); file != "" {
+			awake = func() error { return hosted.TouchAwake(file) }
+		}
 		stop := hosted.Idle{
 			Clock: clk, After: after, Log: d.Log,
 			Checks: func() []hosted.Check { return append(slices.Clone(own), RegisteredChecks(d)...) },
 			Block:  reg.Block, Unblock: reg.Unblock, Refused: reg.Refused,
-			Park: park, Resume: resume, Exit: d.Exit,
+			Park: park, Resume: resume, Exit: d.Exit, Awake: awake,
 		}.Start()
 		d.OnStop(func() error { stop(); return nil })
 		return nil

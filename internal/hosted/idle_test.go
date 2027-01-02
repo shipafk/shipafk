@@ -266,6 +266,43 @@ func TestF32_aFailedParkingDoesNotExit(t *testing.T) {
 	r.exits(atFifteen)
 }
 
+// A machine that freezes the server is told that it is needed, and nothing is stopped.
+func TestF32_aServerThatIsFrozenIsNotStopped(t *testing.T) {
+	var awake atomic.Int64
+	r := newIdleRig(t, func(i *hosted.Idle) { i.Awake = func() error { awake.Add(1); return nil } })
+	count := func(looks int) int {
+		before := awake.Load()
+		r.stays(looks)
+		return int(awake.Load() - before)
+	}
+	r.set("a session is working")
+	if n := count(80); n != 80 {
+		t.Errorf("told %d times in 80 busy looks", n)
+	}
+	r.set("")
+	if n := count(atFifteen - 1); n != atFifteen-1 {
+		t.Errorf("told %d times in the %d looks of the idle time", n, atFifteen-1)
+	}
+	if n := count(50); n != 0 {
+		t.Errorf("told %d times after the idle time", n)
+	}
+	r.set("a device is connected")
+	if n := count(3); n != 3 {
+		t.Errorf("told %d times in 3 busy looks after a freeze", n)
+	}
+	if got := r.recorded(); len(got) != 0 {
+		t.Errorf("events %v, want none", got)
+	}
+}
+
+func TestF32_aMachineThatCannotBeToldIsLogged(t *testing.T) {
+	r := newIdleRig(t, func(i *hosted.Idle) { i.Awake = func() error { return errors.New("/run/secret-path") } })
+	r.stays(2)
+	if !strings.Contains(r.log.String(), "was not told") || strings.Contains(r.log.String(), "secret-path") {
+		t.Errorf("log %q", r.log.String())
+	}
+}
+
 func TestF32_aCheckThatCannotAskIsBusy(t *testing.T) {
 	for name, mod := range map[string]func(*hosted.Idle){
 		"no checks":   func(i *hosted.Idle) { i.Checks = nil },
