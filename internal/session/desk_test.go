@@ -585,7 +585,7 @@ func TestF13_anAgentThatAsksFirstWaitsForItsMember(t *testing.T) {
 			h.until("the prompt", func() bool { return strings.HasPrefix(string(proc.Input()), c.typed) })
 		}
 		got := h.waitState(v.ID, c.want)
-		if c.want == StateFailed && got.EndReason != errNotTrusted {
+		if c.want == StateFailed && got.EndReason != "not trusted" {
 			t.Errorf("the end reason is %q", got.EndReason)
 		}
 		if r := h.resolved(v.ID); r.State != c.state {
@@ -649,4 +649,40 @@ func TestF13_nothingIsTypedIntoAnUnknownQuestion(t *testing.T) {
 	}
 	h.s.agentStarted(v.ID)
 	h.until("the prompt", func() bool { return strings.HasPrefix(string(proc.Input()), "a task\r") })
+}
+
+// A new installation shows several screens before it starts. The ones that only change how its
+// terminal looks are answered at once, the others by the member, and no prompt lands in one.
+func TestF13_theQuestionsOfANewAgentComeOneAfterAnother(t *testing.T) {
+	asked := &intakeApprovals{}
+	clk := clock.NewFake(time.UnixMilli(1_765_000_000_000))
+	h := newRunHarness(t, asked.use, func(c *Config) { c.Clock = clk })
+	h.silent, h.adapter.asks = true, true
+	h.adapter.first.Store(&agent.StartQuestion{Tool: "Text style", Accept: runDialog{line: "<style>"}, Plain: true})
+	arrived, release := asked.waitsFor(decisionAllow, approvalAllowed)
+	v := h.start(runRequest(storeProject, "new", "a task"))
+	h.until("the agent", func() bool { return h.fake.Count() == 1 })
+	proc, _ := h.process(v.ID)
+	tick := func(what string, ok func() bool) {
+		t.Helper()
+		h.until(what, func() bool { clk.Advance(dialogQuiet); return ok() })
+	}
+	tick("the style", func() bool { return strings.HasSuffix(string(proc.Input()), "<style>") })
+	if n := len(h.events(v.ID, "approval_requested")); n != 0 {
+		t.Fatalf("the member was asked about the style")
+	}
+	h.adapter.first.Store(nil)
+	if err := proc.Output([]byte("next screen")); err != nil {
+		t.Fatal(err)
+	}
+	<-arrived
+	clk.Advance(10 * startWait)
+	time.Sleep(50 * time.Millisecond)
+	if in := string(proc.Input()); strings.Contains(in, "task") || strings.Contains(in, "<yes>") {
+		t.Fatalf("%q was typed before the answer", in)
+	}
+	close(release)
+	tick("the answer", func() bool { return strings.HasSuffix(string(proc.Input()), "<yes>") })
+	h.s.agentStarted(v.ID)
+	h.until("the prompt", func() bool { return strings.Contains(string(proc.Input()), "<yes>a task\r") })
 }

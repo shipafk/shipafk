@@ -174,6 +174,11 @@ type StartQuestion struct {
 	// Accept answers yes. Any other answer ends the session. nil: the adapter does not know
 	// the question, so only the agent's own terminal can answer it, and nothing is typed.
 	Accept Dialog
+	// Plain says that the answer only changes how the agent's terminal looks. Accept is used
+	// then without asking the member.
+	Plain bool
+	// Refused is why the session ended when the member answered no.
+	Refused string
 }
 
 // Dialog walks through a menu that the agent draws in its terminal. The caller shows it the

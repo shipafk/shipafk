@@ -1,6 +1,7 @@
 package claudecode
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -96,5 +97,91 @@ func TestF13_anUnknownMenuIsAQuestionForTheTerminal(t *testing.T) {
 	}
 	if q := a.StartQuestion([]string{"❯ Try \"fix the tests\"", "  ? for shortcuts"}, "/x"); q != nil {
 		t.Errorf("the line for the prompt is taken for a question: %+v", q)
+	}
+}
+
+// The screens of 2.1.332 on a machine where it had never run, 80 columns wide.
+var styleScreen = strings.Split(`
+ Let's get started.
+
+ Choose the text style that looks best with your terminal
+ To change this later, run /theme
+
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+     Light mode
+     Dark mode (colorblind-friendly)
+
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  1  function greet() {
+  Syntax theme: Monokai Extended (ctrl+t to disable)`, "\n")
+
+var notesScreen = strings.Split(`
+ Security notes:
+
+ 1. Claude can make mistakes.
+    You're responsible for Claude's actions and should always
+    review them, especially when running code.
+
+ 2. Due to prompt injection risks, only use it with code you trust
+    Learn more: https://code.claude.com/docs/en/security
+
+ Press Enter to continue`, "\n")
+
+func TestF13_theScreensOfANewInstallationAreKnown(t *testing.T) {
+	a := New(Options{})
+	q := a.StartQuestion(styleScreen, "/x")
+	if q == nil || !q.Plain || q.Accept == nil {
+		t.Fatalf("the style: %+v", q)
+	}
+	if w, _, done, err := q.Accept.Next(styleScreen); string(w) != "\r" || !done || err != nil {
+		t.Errorf("the style gets %q, done %v, %v", w, done, err)
+	}
+	// On the next screens Enter would give another answer.
+	for _, next := range [][]string{notesScreen, trustCheckScreen, {""}} {
+		if w, wait, done, _ := q.Accept.Next(next); len(w) > 0 || !wait || done {
+			t.Errorf("%q is typed into the screen after the style", w)
+		}
+	}
+
+	q = a.StartQuestion(notesScreen, "/x")
+	if q == nil || q.Plain || q.Tool != NoticeTool || q.Accept == nil || q.Refused == "" {
+		t.Fatalf("the notes: %+v", q)
+	}
+	var in struct{ Question, Note string }
+	if err := json.Unmarshal(q.Input, &in); err != nil {
+		t.Fatal(err)
+	}
+	want := "1. Claude can make mistakes. You're responsible for Claude's actions and should always review them, especially when running code.\n" +
+		"2. Due to prompt injection risks, only use it with code you trust\nLearn more: https://code.claude.com/docs/en/security"
+	if in.Note != want || in.Question == "" {
+		t.Errorf("the notes say %q: %q", in.Question, in.Note)
+	}
+	if w, _, done, _ := q.Accept.Next(notesScreen); string(w) != "\r" || !done {
+		t.Errorf("the notes get %q, done %v", w, done)
+	}
+	if w, wait, _, _ := q.Accept.Next(trustCheckScreen); len(w) > 0 || !wait {
+		t.Errorf("%q is typed into the question of trust", w)
+	}
+}
+
+// A menu is one by its list, also without a line that says what Enter does.
+func TestF13_aListWithAPointerIsAMenu(t *testing.T) {
+	a := New(Options{})
+	for _, menu := range [][]string{
+		{"Something new", " ❯ 1. Later", "   2. Now"},
+		{"Something new", "   Later", " ❯ Now", ""},
+	} {
+		if q := a.StartQuestion(menu, "/x"); q == nil || q.Accept != nil {
+			t.Errorf("%q: %+v", menu, q)
+		}
+	}
+	for _, other := range [][]string{
+		{"──────────", "❯ Try \"fix the tests\"", "──────────", "  ? for shortcuts"},
+		{"❯", "  text"}, {"text ❯ more", "  text"}, {"❯ a task", "", "● Done"},
+	} {
+		if q := a.StartQuestion(other, "/x"); q != nil {
+			t.Errorf("%q is taken for a menu: %+v", other, q)
+		}
 	}
 }

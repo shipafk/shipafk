@@ -28,8 +28,7 @@ import (
 
 // F-13 and F-05 end to end: the real daemon with the sessions switch on, stopped and
 // started again on the same data folder, against a stub of the agent's program on PATH.
-// The stub sends no hook, so a session leaves starting only after the daemon's wait for
-// the agent's first signal.
+// The stub only says that it has started; it sends no other hook.
 
 const (
 	restartMember = "01J0000000000000000000000M"
@@ -49,29 +48,9 @@ type restartServer struct {
 	stop   func()
 }
 
-func restartStub(t *testing.T, dir, name string) {
-	t.Helper()
-	file, body := name, "#!/bin/sh\n"+
-		"if [ \"$1\" = \"--version\" ]; then echo 99.0.0; exit 0; fi\n"+
-		"if [ \"$1\" = \"auth\" ]; then echo '{\"email\":\"owner@example.com\"}'; exit 0; fi\n"+
-		"exec cat >/dev/null\n"
-	if runtime.GOOS == "windows" {
-		file, body = name+".cmd", "@echo off\r\n"+
-			"if \"%1\"==\"--version\" (echo 99.0.0& exit /b 0)\r\n"+
-			"if \"%1\"==\"auth\" (echo {\"email\":\"owner@example.com\"}& exit /b 0)\r\n"+
-			":wait\r\n"+
-			"set /p line=\r\n"+
-			"goto wait\r\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func newRestartServer(t *testing.T) *restartServer {
 	t.Helper()
 	stubs := harness.NewStubs(t)
-	restartStub(t, stubs.Dir, agentManifest(t).Detect.Command[0])
 	stubs.Install()
 
 	root := "/tmp" // macOS holds only 103 bytes of socket path
@@ -93,6 +72,7 @@ func newRestartServer(t *testing.T) *restartServer {
 	if _, err := rand.Read(s.key); err != nil {
 		t.Fatal(err)
 	}
+	sessionStub(t, stubs.Dir, agentManifest(t).Detect.Command[0], s.layout.Hook)
 	cfg, err := json.Marshal(map[string]any{
 		"features":       []string{string(feature.Agent), string(feature.Sessions)},
 		"update_check":   false,

@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/shipafk/shipafk/internal/brand"
 	"github.com/shipafk/shipafk/internal/daemon"
 	"github.com/shipafk/shipafk/internal/feature"
 	"github.com/shipafk/shipafk/internal/platform"
@@ -21,9 +23,8 @@ import (
 )
 
 // The session methods of the real daemon with the real adapter, against a stub of the
-// agent's program on PATH. The stub sends no hooks, so a session leaves starting after the
-// ten seconds the daemon waits for one. The program's name and the agent id are read from
-// the bundled manifest at run time.
+// agent's program on PATH. The stub only says that it has started; it sends no other hook.
+// The program's name and the agent id are read from the bundled manifest at run time.
 
 const (
 	sessionProject = "01J0000000000000000000000P"
@@ -84,19 +85,27 @@ func addProject(t *testing.T, r *harness.Rig) {
 }
 
 // sessionStub writes the agent's program: a version, a signed-in status, and otherwise a
-// process that reads what is typed until it is stopped.
-func sessionStub(t *testing.T, dir, name string) {
+// process that reads what is typed until it is stopped. Each of those leaves its session id
+// and hook token in a file, and the start hook is sent for it to the endpoint.
+func sessionStub(t *testing.T, dir, name, endpoint string) {
 	t.Helper()
+	starts := t.TempDir()
+	token := brand.EnvPrefix + "HOOK_TOKEN"
 	file, body := name, "#!/bin/sh\n"+
 		"case \"$1\" in\n"+
-		"--version) echo 99.0.0 ;;\n"+
-		"auth) echo '{\"email\":\"owner@example.com\"}' ;;\n"+
-		"*) exec cat >/dev/null ;;\n"+
-		"esac\n"
+		"--version) echo 99.0.0; exit 0 ;;\n"+
+		"auth) echo '{\"email\":\"owner@example.com\"}'; exit 0 ;;\n"+
+		"esac\n"+
+		"f='"+starts+"'/$$\n"+
+		"echo \"$2 $"+token+"\" > \"$f.part\" && mv \"$f.part\" \"$f.start\"\n"+
+		"exec cat >/dev/null\n"
 	if runtime.GOOS == "windows" {
 		file, body = name+".cmd", "@echo off\r\n"+
 			"if \"%1\"==\"--version\" (echo 99.0.0& exit /b 0)\r\n"+
 			"if \"%1\"==\"auth\" (echo {\"email\":\"owner@example.com\"}& exit /b 0)\r\n"+
+			"set f="+starts+"\\%RANDOM%%RANDOM%\r\n"+
+			"echo %2 %"+token+"%> \"%f%.part\"\r\n"+
+			"move /y \"%f%.part\" \"%f%.start\" >nul\r\n"+
 			":read\r\n"+
 			"set /p line=\r\n"+
 			"goto read\r\n"
@@ -104,6 +113,29 @@ func sessionStub(t *testing.T, dir, name string) {
 	if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(stop); <-stopped })
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			files, _ := filepath.Glob(filepath.Join(starts, "*.start"))
+			for _, f := range files {
+				b, err := os.ReadFile(f)
+				who := strings.Fields(string(b))
+				if err != nil || len(who) != 2 {
+					continue
+				}
+				_ = os.Remove(f)
+				// The daemon may have been stopped meanwhile; the test sees that itself.
+				_, _ = sendHook(endpoint, who[1], who[0], map[string]any{"hook_event_name": "SessionStart", "source": "startup"})
+			}
+		}
+	}()
 }
 
 func sessionCall(c *client.Client, method string, params any) (json.RawMessage, string, error) {
@@ -172,9 +204,8 @@ func TestF13_aWholeDaemonStartsPromptsInterruptsAndEndsASession(t *testing.T) {
 	m := agentManifest(t)
 	stubs := harness.NewStubs(t)
 	stubs.Install()
-	sessionStub(t, stubs.Dir, m.Detect.Command[0])
-
 	r := sessionRig(t, feature.Agent, feature.Sessions)
+	sessionStub(t, stubs.Dir, m.Detect.Command[0], r.Layout.Hook)
 	owner := r.PairOwner(t)
 	addProject(t, r)
 	c := owner.Client
@@ -199,7 +230,7 @@ func TestF13_aWholeDaemonStartsPromptsInterruptsAndEndsASession(t *testing.T) {
 	if prompted.Seq < 1 {
 		t.Errorf("seq = %d", prompted.Seq)
 	}
-	// The stub agent calls no hook. A prompt that it never confirmed does not make the session work.
+	// The stub agent calls no hook for it. A prompt that it never confirmed does not make the session work.
 	waitSession(t, c, id, "awaiting_input")
 
 	var state struct {

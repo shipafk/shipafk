@@ -733,29 +733,41 @@ func (s *Service) openTerminal(r *run, v Session, cmd agent.Command) error {
 }
 
 // awaitStart waits for the agent's first start signal, at most startWait. An agent that asks
-// something first is waited for until its member has answered. It reports false when the run
-// was given up.
+// something first is waited for until its member has answered, and a new one asks several
+// things in a row. It reports false when the run was given up.
 func (s *Service) awaitStart(r *run) bool {
 	timer := s.cfg.Clock.NewTimer(startWait)
 	defer timer.Stop()
-	asked := make(chan *agent.StartQuestion, 1)
+	late := timer.C()
+	asked := make(chan *agent.StartQuestion)
 	look, done := context.WithCancel(r.ctx)
 	defer done()
 	s.spawn(func() { s.watchStart(look, r, asked) })
-	select {
-	case <-r.started:
-	case <-timer.C():
-		// Slow to start, unless its question was found just now.
-		select {
-		case q := <-asked:
-			return s.answerStart(r, q)
-		default:
+	var q *agent.StartQuestion
+	for {
+		if q == nil {
+			select {
+			case <-r.started:
+				return r.ctx.Err() == nil
+			case <-r.ctx.Done():
+				return false
+			case q = <-asked:
+			case <-late:
+				// Slow to start, unless its question was found just now.
+				select {
+				case q = <-asked:
+				default:
+					return r.ctx.Err() == nil
+				}
+			}
 		}
-	case q := <-asked:
-		return s.answerStart(r, q)
-	case <-r.ctx.Done():
+		late = nil // a prompt must not land in the next question
+		next, ok := s.answerStart(r, q, asked)
+		if !ok {
+			return false
+		}
+		q = next
 	}
-	return r.ctx.Err() == nil
 }
 
 // firstPrompt brings a started agent out of starting: it types the prompt, when there is

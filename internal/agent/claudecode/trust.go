@@ -35,16 +35,15 @@ var (
 	trustTitle = regexp.MustCompile(`(?i)\btrust (this|the files in this) (folder|repository|workspace)\?$`)
 	trustCheck = regexp.MustCompile(`(?i)^quick safety check\b`)
 	trustYes   = regexp.MustCompile(`(?i)^(❯\s*)?([0-9]\.\s*)?yes, (i trust|proceed)`)
-	// A menu has this line below it, whatever it asks.
-	menuHint = regexp.MustCompile(`(?i)^enter to (confirm|select|continue)\b`)
 
 	errTrustMenu = errors.New("claudecode: the trust question is not as expected")
 )
 
-// StartQuestion finds the question whether the repository is trusted. Another menu is a
-// question without an answer from here: a prompt typed into it would choose something.
+// StartQuestion finds the question whether the repository is trusted, and the two screens that
+// a new installation shows before it. Another menu is a question without an answer from here:
+// a prompt typed into it would choose something.
 func (a *Adapter) StartQuestion(screen []string, dir string) *agent.StartQuestion {
-	title, yes, menu := "", false, false
+	title, yes := "", false
 	for _, row := range screen {
 		row = strings.TrimSpace(row)
 		switch {
@@ -54,20 +53,17 @@ func (a *Adapter) StartQuestion(screen []string, dir string) *agent.StartQuestio
 			title = trustQuestion
 		}
 		yes = yes || title != "" && trustYes.MatchString(row)
-		menu = menu || menuHint.MatchString(row)
 	}
 	if !yes {
-		if menu {
-			return &agent.StartQuestion{}
-		}
-		return nil
+		return firstScreen(screen)
 	}
 	input, err := json.Marshal(map[string]string{"question": title, "path": dir,
 		"note": "The agent reads this folder's own settings, and they can run programs. Trust it only if you know where it comes from."})
 	if err != nil {
 		return nil
 	}
-	return &agent.StartQuestion{Tool: TrustTool, Input: input, Accept: &trustDialog{}}
+	return &agent.StartQuestion{Tool: TrustTool, Input: input, Accept: &trustDialog{},
+		Refused: "You did not trust this folder, so the agent did not start."}
 }
 
 // trustDialog moves to the yes and confirms it.

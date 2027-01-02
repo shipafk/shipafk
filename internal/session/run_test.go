@@ -216,6 +216,7 @@ type runAdapter struct {
 	asks      bool // the first screen asks a question
 	unknown   bool // it is one that the adapter does not know
 	looked    atomic.Int32
+	first     atomic.Pointer[agent.StartQuestion] // what it asks before that, until the test takes it away
 	detectErr error
 	noCommand bool
 	settings  string // when set, where the adapter wants its file
@@ -270,11 +271,14 @@ func (a *runAdapter) StartQuestion([]string, string) *agent.StartQuestion {
 	if !a.asks {
 		return nil
 	}
+	if q := a.first.Load(); q != nil {
+		return q
+	}
 	if a.unknown {
 		a.looked.Add(1)
 		return &agent.StartQuestion{}
 	}
-	return &agent.StartQuestion{Tool: "Trust", Input: json.RawMessage(`{"question":"Trust?"}`), Accept: runDialog{line: "<yes>"}}
+	return &agent.StartQuestion{Tool: "Trust", Input: json.RawMessage(`{"question":"Trust?"}`), Accept: runDialog{line: "<yes>"}, Refused: "not trusted"}
 }
 
 // RewindDialog types one line that says what it was asked for, or fails.

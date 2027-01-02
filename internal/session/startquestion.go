@@ -12,11 +12,9 @@ import (
 // startQuiet is how long the first screen of an agent has to stand still before it is read.
 const startQuiet = 250 * time.Millisecond
 
-const errNotTrusted = "You did not trust this folder, so the agent did not start."
-
-// watchStart looks at the first screens of an agent until ctx ends, and reports a question
-// that the agent asks there. Its hooks do not run yet, so nothing else tells of it. The time
-// is the real one: it only decides when the screen is read.
+// watchStart looks at the first screens of an agent until ctx ends, and reports each question
+// that the agent asks there, once. Its hooks do not run yet, so nothing else tells of it. The
+// time is the real one: it only decides when the screen is read.
 func (s *Service) watchStart(ctx context.Context, r *run, asked chan<- *agent.StartQuestion) {
 	s.runMu.Lock()
 	terminalID := r.terminalID
@@ -36,6 +34,8 @@ func (s *Service) watchStart(ctx context.Context, r *run, asked chan<- *agent.St
 	defer a.Close()
 	view := screen.New(termCols, termRows)
 	_, _ = view.Write(a.Replay)
+	// A question can still be on the screen shortly after its answer.
+	seen := make(map[string]bool)
 	for {
 		quiet := time.NewTimer(startQuiet)
 		select {
@@ -51,29 +51,49 @@ func (s *Service) watchStart(ctx context.Context, r *run, asked chan<- *agent.St
 			return
 		case <-quiet.C:
 		}
-		if q := r.adapter.StartQuestion(view.Rows(), v.Workdir); q != nil {
-			asked <- q
+		q := r.adapter.StartQuestion(view.Rows(), v.Workdir)
+		if q == nil || seen[q.Tool] {
+			// Nothing is asked, or the screen has to change first: only output brings news.
+			select {
+			case b, ok := <-a.Output:
+				if !ok {
+					return
+				}
+				_, _ = view.Write(b)
+			case <-ctx.Done():
+				return
+			}
+			continue
+		}
+		seen[q.Tool] = true
+		select {
+		case asked <- q:
+		case <-ctx.Done():
 			return
 		}
 	}
 }
 
-// answerStart lets the member answer the question of an agent that has not started: from any
-// device, as an approval, or in the agent's own terminal. It reports whether the agent has
-// started then.
-func (s *Service) answerStart(r *run, q *agent.StartQuestion) bool {
+// answerStart lets the member answer a question of an agent that has not started: from any
+// device, as an approval, or in the agent's own terminal. It reports whether the agent still
+// runs then, and the question that it asks next when that one came meanwhile.
+func (s *Service) answerStart(r *run, q *agent.StartQuestion, asked <-chan *agent.StartQuestion) (next *agent.StartQuestion, ok bool) {
+	ctx := context.WithoutCancel(r.ctx)
 	if q.Accept == nil {
 		s.log.Warn("an agent asks something unknown before it starts; its terminal has the question", "session_id", r.id)
-		return s.startedInTerminal(r)
+		return nil, true
 	}
-	ctx := context.WithoutCancel(r.ctx)
+	if q.Plain {
+		s.acceptStart(ctx, r, q)
+		return nil, true
+	}
 	v, err := s.Get(ctx, r.id)
 	if err != nil {
-		return false
+		return nil, false
 	}
 	held, err := s.requested(ctx, v, r, "start", &agent.ApprovalRequest{Tool: q.Tool, Input: q.Input})
 	if err != nil || held == nil {
-		return s.startedInTerminal(r)
+		return nil, true // the terminal has it
 	}
 	type answer struct {
 		decision agent.Decision
@@ -85,7 +105,7 @@ func (s *Service) answerStart(r *run, q *agent.StartQuestion) bool {
 		d, err := s.cfg.Approvals.Ask(WithApprovalCard(r.ctx, card), held.session, held.req)
 		answered <- answer{d, err}
 	}) {
-		return false
+		return nil, false
 	}
 	var got answer
 	select {
@@ -93,45 +113,44 @@ func (s *Service) answerStart(r *run, q *agent.StartQuestion) bool {
 	case <-r.started: // answered in the terminal
 		s.cfg.Approvals.Withdraw(ctx, r.id, "answered in the terminal")
 		got = <-answered
+	case next = <-asked: // the same, and another question follows
+		s.cfg.Approvals.Withdraw(ctx, r.id, "answered in the terminal")
+		got = <-answered
 	case <-r.ctx.Done():
 		<-answered
-		return false
+		return nil, false
 	}
 	state := card.State
 	if state == "" {
 		state = approvalDeferred
 	}
 	unlock := s.lockLife(r.id)
-	now, ok := s.noteResolved(ctx, r, card, state)
-	if ok && now.State == StateAwaitingApproval {
+	now, noted := s.noteResolved(ctx, r, card, state)
+	if noted && now.State == StateAwaitingApproval {
 		s.moveTo(ctx, r.id, StateWorking)
 	}
 	unlock()
-	if !ok {
-		return false
+	if !noted {
+		return nil, false
 	}
 	switch {
+	case next != nil: // the answer is for a screen that is gone
 	case got.err == nil && got.decision.Behavior == decisionAllow && state == approvalAllowed:
-		r.typing.Lock()
-		err := s.walk(ctx, r, q.Accept)
-		r.typing.Unlock()
-		if err != nil {
-			s.log.Warn("the answer to an agent's first question was not typed", "session_id", r.id, "error", err)
-		}
+		s.acceptStart(ctx, r, q)
 	case got.err == nil && got.decision.Behavior == decisionDeny && state == approvalDenied:
 		// The agent has nothing to do without a yes.
-		s.spawn(func() { s.fail(r, errNotTrusted) })
-		return false
+		s.spawn(func() { s.fail(r, q.Refused) })
+		return nil, false
 	}
-	return s.startedInTerminal(r)
+	return next, true
 }
 
-// startedInTerminal waits until the agent starts, however long its question stands open.
-func (s *Service) startedInTerminal(r *run) bool {
-	select {
-	case <-r.started:
-		return r.ctx.Err() == nil
-	case <-r.ctx.Done():
-		return false
+// acceptStart answers yes to a question of an agent that has not started.
+func (s *Service) acceptStart(ctx context.Context, r *run, q *agent.StartQuestion) {
+	r.typing.Lock()
+	err := s.walk(ctx, r, q.Accept)
+	r.typing.Unlock()
+	if err != nil {
+		s.log.Warn("the answer to an agent's first question was not typed", "session_id", r.id, "error", err)
 	}
 }
