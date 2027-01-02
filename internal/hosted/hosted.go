@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/shipafk/shipafk/internal/brand"
 )
@@ -13,6 +16,23 @@ const (
 	EnvBootstrapToken = brand.EnvPrefix + "BOOTSTRAP_TOKEN"
 	EnvControlURL     = brand.EnvPrefix + "CONTROL_URL"
 )
+
+// EnvServerName is the variable with the name that the owner gave the workspace. A machine
+// has it at every start.
+const EnvServerName = brand.EnvPrefix + "SERVER_NAME"
+
+// maxServerName is the longest name that is taken, in characters.
+const maxServerName = 64
+
+// ServerName is the name of the workspace, or "" when the machine was given none that can be
+// shown.
+func ServerName() string {
+	name := strings.TrimSpace(os.Getenv(EnvServerName))
+	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxServerName || strings.ContainsFunc(name, unicode.IsControl) {
+		return ""
+	}
+	return name
+}
 
 // MetaControlURL is the meta key holding the https origin of the control plane. It is set
 // by the first successful contact; without it a server sends no reports.

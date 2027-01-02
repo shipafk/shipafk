@@ -15,6 +15,7 @@ import (
 	"github.com/shipafk/shipafk/internal/clock"
 	"github.com/shipafk/shipafk/internal/config"
 	"github.com/shipafk/shipafk/internal/feature"
+	"github.com/shipafk/shipafk/internal/hosted"
 	"github.com/shipafk/shipafk/internal/identity"
 	"github.com/shipafk/shipafk/internal/platform"
 	"github.com/shipafk/shipafk/internal/rpc"
@@ -149,10 +150,14 @@ func storeServerID(db *sql.DB, serverID string) error {
 	return nil
 }
 
-// serverName is meta.server_name, else the host name, else the product name.
+// serverName is meta.server_name, else the name of the hosted workspace, else the host name,
+// else the product name.
 func serverName(db *sql.DB) string {
 	var name string
 	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'server_name'`).Scan(&name); err == nil && name != "" {
+		return name
+	}
+	if name := hosted.ServerName(); name != "" {
 		return name
 	}
 	if h, err := os.Hostname(); err == nil && h != "" {
