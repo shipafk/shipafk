@@ -382,10 +382,11 @@ func orNull(s string) any {
 }
 
 func sessionNew(c *console, args []string) int {
-	const usage = "new [PROMPT] [--plan | --accept-edits] [--model M] [--effort E] [--here] [--name N] [--detach]"
+	const usage = "new [PROMPT] [--plan | --accept-edits | --auto] [--model M] [--effort E] [--here] [--name N] [--detach]"
 	fs := newFlags("new")
 	plan := fs.Bool("plan", false, "plan first and change nothing until the plan is accepted")
 	accept := fs.Bool("accept-edits", false, "let the agent edit files without asking")
+	auto := fs.Bool("auto", false, "let the agent judge itself what is safe to run; it can be wrong")
 	model := fs.String("model", "", "the model, for example opus or sonnet")
 	effort := fs.String("effort", "", "how much to think: low, medium, high, xhigh or max")
 	inPlace := fs.Bool("here", false, "work in this checkout instead of a new worktree")
@@ -398,8 +399,8 @@ func sessionNew(c *console, args []string) int {
 	if done {
 		return code
 	}
-	if *plan && *accept {
-		return c.misused("new", usage, "choose one of --plan and --accept-edits")
+	if *plan && *accept || *plan && *auto || *accept && *auto {
+		return c.misused("new", usage, "choose one of --plan, --accept-edits and --auto")
 	}
 	prompt, err := c.readPrompt(words)
 	if err != nil {
@@ -420,6 +421,8 @@ func sessionNew(c *console, args []string) int {
 		mode = "plan"
 	case *accept:
 		mode = "acceptEdits"
+	case *auto:
+		mode = "auto"
 	}
 	var made struct {
 		Session json.RawMessage `json:"session"`

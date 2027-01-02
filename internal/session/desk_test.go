@@ -246,17 +246,17 @@ func TestF14_theModeOfTheAgentIsFollowed(t *testing.T) {
 	}
 }
 
-// A mode that asks nobody is shown, but no agent is started in it from here.
-func TestF14_aModeThatAsksNobodyIsShownAndNotPassedOn(t *testing.T) {
+// A mode that checks nothing is shown, but no agent is started in it from here.
+func TestF14_aModeThatChecksNothingIsShownAndNotPassedOn(t *testing.T) {
 	h := newRunHarness(t)
-	v := h.settled("auto")
+	v := h.settled("bypass")
 	unlock := h.s.lockLife(v.ID)
-	h.s.followMode(context.Background(), v.ID, "auto") // the member's own default
+	h.s.followMode(context.Background(), v.ID, "bypassPermissions") // the member's own default
 	unlock()
-	if got := h.get(v.ID).PermissionMode; got != "auto" || len(h.events(v.ID, kindSettings)) != 0 {
+	if got := h.get(v.ID).PermissionMode; got != "bypassPermissions" || len(h.events(v.ID, kindSettings)) != 0 {
 		t.Errorf("mode %q with %d events, want the default without one", got, len(h.events(v.ID, kindSettings)))
 	}
-	for _, mode := range []string{"auto", "dontAsk", "bypassPermissions", "something new"} {
+	for _, mode := range []string{"dontAsk", "bypassPermissions", "something new"} {
 		if got := launchMode(Session{PermissionMode: mode}); got != "" {
 			t.Errorf("an agent would be started in %q", got)
 		}
@@ -265,8 +265,31 @@ func TestF14_aModeThatAsksNobodyIsShownAndNotPassedOn(t *testing.T) {
 	if _, _, err := h.s.Configure(context.Background(), v.ID, Change{Model: &model}); err != nil {
 		t.Fatal(err)
 	}
-	if a := h.argv(v.ID); strings.Contains(a, "auto") || !strings.HasSuffix(a, " haiku") {
+	if a := h.argv(v.ID); strings.Contains(a, "bypass") || !strings.HasSuffix(a, " haiku") {
 		t.Errorf("the agent runs with %q", a)
+	}
+}
+
+func TestF14_autoIsChosenAndStaysWhenTheAgentStartsAgain(t *testing.T) {
+	h := newRunHarness(t)
+	v := h.settled("auto")
+	mode, model := "auto", "haiku"
+	got, applied, err := h.s.Configure(context.Background(), v.ID, Change{PermissionMode: &mode})
+	if err != nil || !applied || got.PermissionMode != "auto" {
+		t.Fatalf("Configure = %+v, %v, %v", got, applied, err)
+	}
+	if _, _, err := h.s.Configure(context.Background(), v.ID, Change{Model: &model}); err != nil {
+		t.Fatal(err)
+	}
+	if a := h.argv(v.ID); !strings.HasSuffix(a, v.ID+" auto haiku") {
+		t.Errorf("the agent runs with %q", a)
+	}
+	// Where the mode is not available the agent asks, and says so with its next event.
+	unlock := h.s.lockLife(v.ID)
+	h.s.followMode(context.Background(), v.ID, "default")
+	unlock()
+	if got := h.get(v.ID).PermissionMode; got != "default" {
+		t.Errorf("mode %q, want the one in force", got)
 	}
 }
 

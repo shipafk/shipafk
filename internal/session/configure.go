@@ -104,9 +104,9 @@ func (s *Service) Configure(ctx context.Context, id string, c Change) (v Session
 
 // startModes are the permission modes that a session is started in from here; "" is the
 // agent's own default.
-var startModes = []string{"", "default", "acceptEdits", "plan"}
+var startModes = []string{"", "default", "acceptEdits", "plan", "auto"}
 
-// launchMode is the mode to start the agent of v in. A mode that asks nobody comes from the
+// launchMode is the mode to start the agent of v in. A mode that checks nothing comes from the
 // member's own settings or from their terminal, and is never passed on.
 func launchMode(v Session) string {
 	if slices.Contains(startModes, v.PermissionMode) {

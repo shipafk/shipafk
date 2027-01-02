@@ -73,8 +73,14 @@ func TestF41_1_newStartsInTheProjectOfTheFolder(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("session.start %s\nwant %s", b, want)
 	}
-	if _, _, code := f.run(sessionNew, "", "x", "--plan", "--accept-edits"); code != 2 {
-		t.Errorf("two modes: exit %d", code)
+	for _, two := range [][]string{{"--plan", "--accept-edits"}, {"--plan", "--auto"}, {"--accept-edits", "--auto"}} {
+		if _, _, code := f.run(sessionNew, "", append([]string{"x"}, two...)...); code != 2 {
+			t.Errorf("%v: exit %d", two, code)
+		}
+	}
+	f = &fakeDaemon{answers: f.answers}
+	if _, _, code := f.run(sessionNew, "", "x", "--auto"); code != 0 || f.called("session.start")["permission_mode"] != "auto" {
+		t.Errorf("--auto: exit %d, %v", code, f.called("session.start"))
 	}
 }
 

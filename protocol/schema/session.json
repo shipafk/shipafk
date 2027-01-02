@@ -291,7 +291,7 @@
         "type": "object",
         "properties": {
           "session_id": {"$ref": "common.json#/$defs/session_id"},
-          "permission_mode": {"enum": ["default", "acceptEdits", "plan"]},
+          "permission_mode": {"enum": ["default", "acceptEdits", "plan", "auto"]},
           "model": {"type": ["string", "null"], "maxLength": 200},
           "effort": {"oneOf": [{"$ref": "#/$defs/effort"}, {"type": "null"}]}
         },

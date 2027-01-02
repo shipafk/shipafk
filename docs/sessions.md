@@ -8,7 +8,16 @@ A session is one run of Claude Code in a project, which you can follow and steer
 
 1. Open a project and choose **New session**.
 2. Write what you want done, or leave it empty.
-3. Choose the **Mode**: default, accept edits or plan. The mode that skips all permissions is not offered. You can also choose a model and an effort.
+3. Choose the **Mode**. You can also choose a model and an effort.
+
+   | Mode | What it means |
+   | --- | --- |
+   | **Ask first** | Claude Code asks before it changes a file or runs a command. |
+   | **Accept edits** | Files change without a question. Commands still ask. |
+   | **Plan first** | Claude Code reads and plans. It changes nothing until you agree. |
+   | **Auto mode** | Claude Code judges itself what is safe to run, and stops what it finds risky. You are asked much less. |
+
+   **Auto mode can be wrong.** Use it for work whose direction you trust, and not for anything that touches live systems or data you cannot restore. It may use more of your Claude plan. If it is not available to you, Claude Code asks first instead, and the line under the message box says so. The mode that skips all permissions is not offered.
 4. Leave **Isolated worktree** on to give the session [its own folder and branch](worktrees.md). With it off, the session works in the main checkout, and only one such session can run in a project.
 5. Choose **Start session**.
 

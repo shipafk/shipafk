@@ -244,7 +244,7 @@ func (a *Adapter) Normalize(raw agent.HookEvent) ([]agent.Event, *agent.Approval
 }
 
 // modeInForce names the mode that the agent runs in, also one that no session is started in
-// from here: the member has to see that it asks nobody. A mode that is not known is left out.
+// from here: the member has to see that it asks less, or nobody. A mode that is not known is left out.
 func modeInForce(mode string) string {
 	switch mode {
 	case "manual":

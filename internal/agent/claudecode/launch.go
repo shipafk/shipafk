@@ -117,10 +117,11 @@ func sessionCommand(spec agent.SessionSpec, session ...string) agent.Command {
 	return agent.Command{Argv: argv, Env: spec.Env, Dir: spec.Dir}
 }
 
-// startMode says whether an agent may be started in mode. The modes that ask nobody are left
-// out on purpose.
+// startMode says whether an agent may be started in mode. In "auto" the agent judges itself
+// what is safe to run, and it falls back to asking where that mode is not available. The modes
+// that check nothing are left out on purpose.
 func startMode(mode string) bool {
-	return mode == "default" || mode == "acceptEdits" || mode == "plan"
+	return mode == "default" || mode == "acceptEdits" || mode == "plan" || mode == "auto"
 }
 
 // HookConfig lists the one settings file to write before launch, which registers the

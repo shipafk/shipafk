@@ -34,8 +34,20 @@ var localMethods = []string{
 	"session.resume", "session.rewind", "session.start",
 }
 
-// byAgentRefused are the methods an agent must not use on itself.
-var byAgentRefused = []string{"approval.decide", "session.configure"}
+// byAgentRefused says whether an agent must not make this call: it would answer for the
+// member, or get a session that asks less than its own.
+func byAgentRefused(method string, params json.RawMessage) bool {
+	switch method {
+	case "approval.decide", "session.configure":
+		return true
+	case "session.start":
+		var p struct {
+			PermissionMode *string `json:"permission_mode"`
+		}
+		return json.Unmarshal(params, &p) != nil || p.PermissionMode != nil && *p.PermissionMode == "auto"
+	}
+	return false
+}
 
 // localOwner is the owner of the server at its own command line (D-73).
 type localOwner struct{ memberID string }
@@ -117,7 +129,7 @@ func (l *localCommands) call(ctx context.Context, raw json.RawMessage) (any, err
 	if json.Unmarshal(raw, &p) != nil || !slices.Contains(localMethods, p.Method) {
 		return nil, localError("invalid_argument", "This is not a command for the terminal.")
 	}
-	if slices.Contains(byAgentRefused, p.Method) {
+	if byAgentRefused(p.Method, p.Params) {
 		mine, err := l.sessions.FromAgent(ctx, ctl.PeerPID(ctx), ctl.ParentPID)
 		if err != nil {
 			return nil, err
